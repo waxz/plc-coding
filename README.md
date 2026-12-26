@@ -9,8 +9,8 @@ All material is from public vendor documentation and public forums, read in Dece
 | Folder | What is in it |
 |---|---|
 | [`reports/`](reports/) | Technical due-diligence reports on TIA MCP (Beneš Automation), T-IA Connect, AnyAutomation Studio and Coilmind (each compared with TIA MCP), plus a cross-product note on workflow, roles and assurance |
-| [`deck/`](deck/) | The competitor analysis and business plan slide deck (60 slides). [`OUTLINE.md`](deck/OUTLINE.md) is a readable version with speaker notes; `slides/*.html` is the source |
-| [`market_survey/`](market_survey/) | How PLC engineers talk about AI: 1,326 posts and comments from 31 r/PLC threads (2023–2025), with theme counts, findings and limits |
+| [`deck/`](deck/) | The competitor analysis and business plan slide deck (69 slides, including a 9-slide "Voice of the market" section). [`OUTLINE.md`](deck/OUTLINE.md) is a readable version with speaker notes; `slides/*.html` is the source |
+| [`market_survey/`](market_survey/) | How PLC engineers talk about AI: 1,326 posts and comments from 31 r/PLC threads (2023–2025). It holds a hand-labelled validation sample of 151 comments, pain weights with bootstrap ranges, a pain-weighted re-rating of each product, the charts and the scripts. Read the correction note at the top of its README |
 | [`guidance/`](guidance/) | Business-plan and competitive-analysis guidance (CMU Swartz Center and others), with a check of the deck against it |
 
 ## Reports
@@ -27,4 +27,4 @@ The reports were exported from editable documents. Diagrams are kept as text, an
 - **The raw text of the Reddit comments.** `market_survey/threads_index.csv` lists the threads and `extract.py` rebuilds the dataset from Internet Archive copies.
 
 ## Rendering the deck
-The slides are 1920×1080 HTML sections styled by `deck/deck.css`, ordered by `deck/deck.json`. The robot_studio simulator screenshots in `deck/images/` are our own.
+The slides are 1920×1080 HTML sections styled by `deck/deck.css`, ordered by `deck/deck.json`. The robot_studio simulator screenshots in `deck/images/` are our own. Survey charts are referenced as `/_blob/...` in the slides; the same PNGs are in `market_survey/figures/`.

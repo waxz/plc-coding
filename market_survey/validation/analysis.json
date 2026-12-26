@@ -1,0 +1,389 @@
+{
+ "validation": {
+  "scripts": {
+   "tp": 6,
+   "fp": 7,
+   "fn": 3,
+   "precision": 0.46153846153846156,
+   "recall": 0.6666666666666666,
+   "n_hand": 9
+  },
+  "explain": {
+   "tp": 1,
+   "fp": 6,
+   "fn": 1,
+   "precision": 0.14285714285714285,
+   "recall": 0.5,
+   "n_hand": 2
+  },
+  "lookup": {
+   "tp": 5,
+   "fp": 3,
+   "fn": 2,
+   "precision": 0.625,
+   "recall": 0.7142857142857143,
+   "n_hand": 7
+  },
+  "gencode": {
+   "tp": 11,
+   "fp": 10,
+   "fn": 10,
+   "precision": 0.5238095238095238,
+   "recall": 0.5238095238095238,
+   "n_hand": 21
+  },
+  "ladder": {
+   "tp": 8,
+   "fp": 2,
+   "fn": 1,
+   "precision": 0.8,
+   "recall": 0.8888888888888888,
+   "n_hand": 9
+  },
+  "debug": {
+   "tp": 2,
+   "fp": 6,
+   "fn": 0,
+   "precision": 0.25,
+   "recall": 1.0,
+   "n_hand": 2
+  },
+  "wrong": {
+   "tp": 3,
+   "fp": 3,
+   "fn": 12,
+   "precision": 0.5,
+   "recall": 0.2,
+   "n_hand": 15
+  },
+  "verify": {
+   "tp": 5,
+   "fp": 1,
+   "fn": 6,
+   "precision": 0.8333333333333334,
+   "recall": 0.45454545454545453,
+   "n_hand": 11
+  },
+  "safety": {
+   "tp": 5,
+   "fp": 2,
+   "fn": 2,
+   "precision": 0.7142857142857143,
+   "recall": 0.7142857142857143,
+   "n_hand": 7
+  },
+  "confid": {
+   "tp": 3,
+   "fp": 2,
+   "fn": 1,
+   "precision": 0.6,
+   "recall": 0.75,
+   "n_hand": 4
+  },
+  "context": {
+   "tp": 8,
+   "fp": 9,
+   "fn": 5,
+   "precision": 0.47058823529411764,
+   "recall": 0.6153846153846154,
+   "n_hand": 13
+  },
+  "effort": {
+   "tp": 3,
+   "fp": 2,
+   "fn": 2,
+   "precision": 0.6,
+   "recall": 0.6,
+   "n_hand": 5
+  },
+  "data": {
+   "tp": 3,
+   "fp": 2,
+   "fn": 2,
+   "precision": 0.6,
+   "recall": 0.6,
+   "n_hand": 5
+  },
+  "juniors": {
+   "tp": 0,
+   "fp": 6,
+   "fn": 2,
+   "precision": 0.0,
+   "recall": 0.0,
+   "n_hand": 2
+  },
+  "hype": {
+   "tp": 7,
+   "fp": 1,
+   "fn": 8,
+   "precision": 0.875,
+   "recall": 0.4666666666666667,
+   "n_hand": 15
+  }
+ },
+ "topics": {
+  "2023": {
+   "E": 22,
+   "J": 7,
+   "O": 18,
+   "P": 3
+  },
+  "2024": {
+   "E": 34,
+   "P": 11,
+   "O": 5
+  },
+  "2025": {
+   "J": 8,
+   "E": 22,
+   "O": 8,
+   "P": 13
+  }
+ },
+ "stance_E": {
+  "2023": {
+   "+": 9,
+   "-": 8,
+   "m": 2,
+   "0": 3
+  },
+  "all": {
+   "+": 22,
+   "-": 32,
+   "m": 13,
+   "0": 11
+  },
+  "2024": {
+   "-": 15,
+   "m": 7,
+   "0": 5,
+   "+": 7
+  },
+  "2025": {
+   "+": 6,
+   "-": 9,
+   "m": 4,
+   "0": 3
+  }
+ },
+ "prevalence_E": {
+  "n": 78,
+  "codes": {
+   "gencode": [
+    0.24358974358974358,
+    0.16185113739317142,
+    0.3493998645422746,
+    19
+   ],
+   "juniors": [
+    0.02564102564102564,
+    0.007059945446585378,
+    0.08875440813398978,
+    2
+   ],
+   "hype": [
+    0.07692307692307693,
+    0.03572997725324493,
+    0.15783417594024104,
+    6
+   ],
+   "explain": [
+    0.02564102564102564,
+    0.007059945446585378,
+    0.08875440813398978,
+    2
+   ],
+   "wrong": [
+    0.19230769230769232,
+    0.12015101048823744,
+    0.2933501918342978,
+    15
+   ],
+   "data": [
+    0.0641025641025641,
+    0.027688907083923665,
+    0.14143779620633457,
+    5
+   ],
+   "effort": [
+    0.0641025641025641,
+    0.027688907083923665,
+    0.14143779620633457,
+    5
+   ],
+   "debug": [
+    0.02564102564102564,
+    0.007059945446585378,
+    0.08875440813398978,
+    2
+   ],
+   "verify": [
+    0.1282051282051282,
+    0.0711524611999346,
+    0.22016149160646212,
+    10
+   ],
+   "ladder": [
+    0.11538461538461539,
+    0.06190440604142225,
+    0.2049720968617468,
+    9
+   ],
+   "context": [
+    0.10256410256410256,
+    0.05289271527803498,
+    0.18954633772190638,
+    8
+   ],
+   "lookup": [
+    0.08974358974358974,
+    0.044152447186411065,
+    0.1738491559103026,
+    7
+   ],
+   "safety": [
+    0.05128205128205128,
+    0.020120686846503345,
+    0.1245685665405272,
+    4
+   ],
+   "confid": [
+    0.05128205128205128,
+    0.020120686846503345,
+    0.1245685665405272,
+    4
+   ],
+   "scripts": [
+    0.11538461538461539,
+    0.06190440604142225,
+    0.2049720968617468,
+    9
+   ]
+  }
+ },
+ "gen_with_wrong_or_verify": [
+  0.24,
+  0.11496157730326725,
+  0.43430059955238565,
+  6,
+  25
+ ],
+ "gen_stance": {
+  "+": 7,
+  "m": 8,
+  "0": 5,
+  "-": 5
+ },
+ "tools": {
+  "2023": {
+   "ChatGPT/OpenAI": 12.0,
+   "Rockwell/FactoryTalk": 4.2,
+   "Siemens": 2.6
+  },
+  "2024": {
+   "Copilot (generic)": 6.1,
+   "ChatGPT/OpenAI": 13.1,
+   "Rockwell/FactoryTalk": 6.1,
+   "Siemens": 4.2,
+   "Claude": 1.4,
+   "Gemini/Google": 0.3,
+   "Grok/DeepSeek/other LLM": 0.3
+  },
+  "2025": {
+   "Copilot (generic)": 3.5,
+   "ChatGPT/OpenAI": 6.3,
+   "Siemens": 4.7,
+   "Rockwell/FactoryTalk": 5.8,
+   "Claude": 1.4,
+   "Grok/DeepSeek/other LLM": 1.2,
+   "Gemini/Google": 0.4
+  }
+ },
+ "n_by_year": {
+  "2023": 192,
+  "2024": 360,
+  "2025": 774
+ },
+ "weights": {
+  "Understand existing code": 18.9,
+  "Proof before trust": 19.6,
+  "Safety and liability": 12.6,
+  "Confidential data, no cloud": 14.7,
+  "Specification effort": 18.9,
+  "Ladder and vendor formats": 15.4
+ },
+ "weights_threads": {
+  "Understand existing code": 27,
+  "Proof before trust": 28,
+  "Safety and liability": 18,
+  "Confidential data, no cloud": 21,
+  "Specification effort": 27,
+  "Ladder and vendor formats": 22
+ },
+ "scores": {
+  "TIA MCP": 83.2,
+  "T-IA Connect": 51.4,
+  "AnyAutomation": 67.1,
+  "Coilmind": 66.1,
+  "Siemens Eigen": 69.6,
+  "Ours (planned)": 64.0
+ },
+ "boot": {
+  "TIA MCP": {
+   "lo": 81.7,
+   "med": 83.2,
+   "hi": 84.9
+  },
+  "T-IA Connect": {
+   "lo": 49.3,
+   "med": 51.4,
+   "hi": 53.4
+  },
+  "AnyAutomation": {
+   "lo": 64.9,
+   "med": 67.1,
+   "hi": 69.5
+  },
+  "Coilmind": {
+   "lo": 63.4,
+   "med": 66.1,
+   "hi": 68.9
+  },
+  "Siemens Eigen": {
+   "lo": 67.4,
+   "med": 69.5,
+   "hi": 72.0
+  },
+  "Ours (planned)": {
+   "lo": 61.7,
+   "med": 64.0,
+   "hi": 66.0
+  }
+ },
+ "p_first": {
+  "TIA MCP": 1.0
+ },
+ "rank_dist": {
+  "TIA MCP": {
+   "1": 1.0
+  },
+  "T-IA Connect": {
+   "5": 1.0
+  },
+  "AnyAutomation": {
+   "2": 0.126,
+   "3": 0.585,
+   "4": 0.289
+  },
+  "Coilmind": {
+   "2": 0.002,
+   "3": 0.287,
+   "4": 0.711
+  },
+  "Siemens Eigen": {
+   "2": 0.872,
+   "3": 0.128
+  },
+  "Ours (planned)": {}
+ }
+}

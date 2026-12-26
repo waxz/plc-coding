@@ -1,8 +1,6 @@
 # Competitor analysis and business plan: AI for PLC programming (slide outline)
 
-Generated from `deck/slides/*.html` in deck order. Each slide: headline, on-slide text, speaker notes.
-
-Live deck: https://claude.ai/artifact/5faAe3Z1cvTYWuSRmEXfwZ (private to the owner unless shared)
+Generated from `deck/slides/*.html` in deck order (69 slides). Each slide: headline, on-slide text, speaker notes. Survey charts are in `market_survey/figures/`.
 
 
 ## 1. A safety-first AI assistant for TIA Portal
@@ -12,7 +10,7 @@ Live deck: https://claude.ai/artifact/5faAe3Z1cvTYWuSRmEXfwZ (private to the own
 What five competitors, Siemens included, do well, where they stop, and the product we propose to build
 [Project name] · [Team] · [Date]
 
-> **Notes:** Good morning. Today we present two things together: an analysis of the AI tools that now work inside Siemens TIA Portal, and a proposal for our own product. Our position is simple: PLC automation is safety first, so the programmer must stay the author of every change. We will show where the four main competitors are strong, where they stop, and how we would close that gap.
+> **Notes:** Good morning. Today we present two things together: an analysis of the AI tools that now work inside Siemens TIA Portal, and a proposal for our own product. Our position is simple: PLC automation is safety first, so the programmer must stay the author of every change. We will show where the five competitors, Siemens included, are strong, where they stop, and how we would close that gap.
 
 
 ## 2. What a PLC does: the same small program, in a fast loop, for years
@@ -31,7 +29,8 @@ every 1–100 ms:
 3 · write outputs
 Actuators
 motors, valves, robots
-The machine:  parts move, motors turn, people work next to it
+The machine: parts move, motors turn, people work next to it
+[Chart: A simulated conveyor line with parcels, sensors and a robot cell]
 A conveyor line (view from our simulator)
 A wrong line of PLC code acts on real motors within milliseconds. That is why every step before the download matters.
 
@@ -66,7 +65,7 @@ Wrong logic, if tests exist
 Wrong sequences on the real machine
 Timing, wiring, real sensors
 Rare faults, wear
-Cost to fix a mistake  rises with every step: on site, a bug stops a line and people wait next to it
+Cost to fix a mistake rises with every step: on site, a bug stops a line and people wait next to it
 
 Source line: Typical flow for machine builders and integrators; bars are qualitative, not measured
 
@@ -85,7 +84,7 @@ Emergency stops and guards run as certified safety programs (F-blocks), validate
 A download to a running PLC can stop production. Changes are planned, tested and signed off, often at night.
 4 · Correct only with the plant
 Logic is right or wrong relative to motors, sensors and timing. Tests without the plant miss sequence faults.
-So the key question for an AI tool is not “can it write code?” but  “who decides what reaches the machine, and with what evidence?”
+So the key question for an AI tool is not “can it write code?” but “who decides what reaches the machine, and with what evidence?”
 
 Source line: EU Machinery Regulation 2023/1230 applies from 20 Jan 2027 and covers software with safety functions
 
@@ -96,12 +95,12 @@ Source line: EU Machinery Regulation 2023/1230 applies from 20 Jan 2027 and cove
 
 *Background 4 · the technology*
 
-Model  · The LLM that writes text and code: cloud (Claude, GPT, Gemini, Siemens) or local
-Agent  · Plans the steps, calls tools, reads results, tries again
-Tools  · Named actions: “create block”, “compile”, “run test”, offered over MCP or an API
-Openness  · Siemens’ official programming interface into TIA Portal
-TIA Portal, PLC  · Project → compile → PLCSIM (virtual PLC) → download to the real PLC
-Online access  · OPC UA, S7 or Web API: reads (or writes) the running PLC directly
+Model · The LLM that writes text and code: cloud (Claude, GPT, Gemini, Siemens) or local
+Agent · Plans the steps, calls tools, reads results, tries again
+Tools · Named actions: “create block”, “compile”, “run test”, offered over MCP or an API
+Openness · Siemens’ official programming interface into TIA Portal
+TIA Portal, PLC · Project → compile → PLCSIM (virtual PLC) → download to the real PLC
+Online access · OPC UA, S7 or Web API: reads (or writes) the running PLC directly
 TIA MCP
 yours
 your client
@@ -144,7 +143,7 @@ tools + review
 TIA
 + plant sim
 read only
-■  supplied by the product ·  ┅  your choice ·  ■  Siemens TIA Portal for all ·  □  ours, planned
+■ supplied by the product · ┅ your choice · ■ Siemens TIA Portal for all · □ ours, planned
 
 Source line: MCP: Model Context Protocol, an open standard for giving an AI agent a set of tools
 
@@ -155,16 +154,16 @@ Source line: MCP: Model Context Protocol, an open standard for giving an AI agen
 
 *Background 5 · words used in this deck*
 
-TIA Portal  · Siemens’ engineering software for PLCs, HMIs and drives
-PLCSIM Advanced  · A virtual Siemens PLC on a PC, for testing without hardware
-Openness  · Siemens’ API that lets programs read and change TIA projects
-LAD, FBD, SCL  · Ladder and function-block diagrams; SCL is a Pascal-like text language
-F-blocks  · The certified safety program: emergency stops, guards
-FAT, SAT  · Factory and site acceptance tests, signed with the customer
-Download  · Loading the compiled program into the real PLC
-LLM, agent  · The AI model, and the loop that lets it plan and call tools
-MCP  · Model Context Protocol: an open standard for AI tools
-Virtual commissioning  · Testing PLC code against a simulated machine before site
+TIA Portal · Siemens’ engineering software for PLCs, HMIs and drives
+PLCSIM Advanced · A virtual Siemens PLC on a PC, for testing without hardware
+Openness · Siemens’ API that lets programs read and change TIA projects
+LAD, FBD, SCL · Ladder and function-block diagrams; SCL is a Pascal-like text language
+F-blocks · The certified safety program: emergency stops, guards
+FAT, SAT · Factory and site acceptance tests, signed with the customer
+Download · Loading the compiled program into the real PLC
+LLM, agent · The AI model, and the loop that lets it plan and call tools
+MCP · Model Context Protocol: an open standard for AI tools
+Virtual commissioning · Testing PLC code against a simulated machine before site
 
 Source line: Product names and features come from each vendor’s public pages
 
@@ -373,7 +372,7 @@ The gap
 In the public documentation of the five tools we studied, Siemens’ included, review and release are left to the customer’s own process.
 Our proposal
 An assistant where the programmer accepts every change and each change is tested on a simulated plant. Today we have the simulator; the assistant is a plan.
-Decision we ask for:  fund a three-month phase 0 with design partners, [€__] and [__] people.
+Decision we ask for: fund a three-month phase 0 with design partners, [€__] and [__] people.
 
 Source line: Sources: vendor documentation read 26 Dec 2026; our desk review, nothing installed
 
@@ -546,11 +545,11 @@ Data leaves
 1 · Siemens cloud only
 2 · local, no telemetry
 Floor met?
-No  (writes)
-No  (3 hazards)
-No  (safety, plant)
-No  (writes, proof)
-No  (safety code)
+No (writes)
+No (3 hazards)
+No (safety, plant)
+No (writes, proof)
+No (safety code)
 Designed to
 
 Source line: Grades: 3 inherent · 2 default guard · 1 optional or partial · 0 instructions or none. TIA Portal’s own F-password applies to all. Our column is planned.
@@ -824,6 +823,7 @@ Source line: Applied to each competitor: promise → assessment → rating table
 
 *What they sell · TIA MCP, in its own words*
 
+[Chart: TIA MCP web interface: a four-step workplan proposed by the agent, waiting for approval, with Approve, Run and Discard buttons]
 Official screenshot (benesl-automation.cz): a multi-step plan waits for approval
 Their promise
 607 tools your AI client calls inside TIA Portal V17–V21.1
@@ -832,7 +832,7 @@ WinCC Unified, Comfort migration, hardware and networks
 Service diagnostics: why the machine stopped, with live values
 Virtual FAT in PLCSIM Advanced with process models
 Backup before every write, plans with approval, read-only lock
-Sold to:  integrators and machine builders ·  Price:  €295 per seat per year
+Sold to: integrators and machine builders · Price: €295 per seat per year
 
 Source line: Source: benesl-automation.cz/en/tia-mcp (26 Dec 2026); claims are the vendor’s
 
@@ -843,10 +843,13 @@ Source line: Source: benesl-automation.cz/en/tia-mcp (26 Dec 2026); claims are t
 
 *A closer look · TIA MCP, from its own screenshots*
 
-1 ·  Dashboard: TIA connection, write mode, snapshots before writes, plans waiting for approval
-2 ·  Project browser: ladder drawn as in TIA; edits go through tools that take a snapshot
-3 ·  Copilot on a local model, offline; its changes also arrive as plans to approve
-How work flows:  your AI client (Claude, Copilot, Cursor) → TIA MCP’s tools → a plan → your approval → snapshot and write → compile, test in PLCSIM, virtual FAT
+[Chart: TIA MCP dashboard: TIA Portal connected, write mode enabled with snapshots, one workplan waiting for approval, licence and signed updates]
+1 · Dashboard: TIA connection, write mode, snapshots before writes, plans waiting for approval
+[Chart: TIA MCP project browser showing a ladder block drawn as in TIA Portal, with tabs for blocks, tags, UDTs, hardware and HMI]
+2 · Project browser: ladder drawn as in TIA; edits go through tools that take a snapshot
+[Chart: TIA MCP copilot using a local Ollama model offline, listing PLC tags after a tool call]
+3 · Copilot on a local model, offline; its changes also arrive as plans to approve
+How work flows: your AI client (Claude, Copilot, Cursor) → TIA MCP’s tools → a plan → your approval → snapshot and write → compile, test in PLCSIM, virtual FAT
 
 Source line: Screenshots: benesl-automation.cz/en/tia-mcp (Czech interface, v2.8.x)
 
@@ -872,7 +875,7 @@ Data control
 4
 Maturity
 2
-━ TIA MCP  (scores) ·  ╍ Our target
+━ TIA MCP (scores) · ╍ Our target
 Delivers on the promise
 Breadth is real: 607 tools, three languages, WinCC, diagnostics
 Write lock and backup enforced in the server, not in a prompt
@@ -881,7 +884,7 @@ Stops short
 Public only since Oct 2026; one-person vendor, very fast releases
 By default the AI may write and approve its own plans
 Telemetry on by default
-Best for:  A Siemens integrator who wants the widest toolset in their own AI client and will set the guards
+Best for: A Siemens integrator who wants the widest toolset in their own AI client and will set the guards
 
 Source line: Scores = criteria met on the score sheet. Source: benesl-automation.cz, EULA 1.3, user guide 2.22 (26 Dec 2026)
 
@@ -902,87 +905,87 @@ Criterion 5
 Breadth
 4
 SCL plus LAD or FBD
-✓  SCL, LAD, FBD
+✓ SCL, LAD, FBD
 HMI screens or scripts
-✓  WinCC Unified, Comfort
+✓ WinCC Unified, Comfort
 Hardware, network or drives
-✓  Hardware and networks
+✓ Hardware and networks
 Project work: libraries, Git or migration
-✓  Git; Comfort migration
+✓ Git; Comfort migration
 Beyond one TIA project: other PLC or ECAD
-✗  TIA Portal only
+✗ TIA Portal only
 Write safety
 2
 Automatic backup before each write
-✓  Atomic backup, rollback
+✓ Atomic backup, rollback
 Diff or preview before a change lands
-✓  Plan preview; download preview
+✓ Plan preview; download preview
 Compile gate: failing code not applied
-✗  Compile-fix loop, no gate stated
+✗ Compile-fix loop, no gate stated
 Consent for every write, on by default
-✗  Write lock off by default
+✗ Write lock off by default
 No mode lets the AI write unconfirmed
-✗  AI may self-approve
+✗ AI may self-approve
 Human in loop
 2
 AI shows a plan before it acts
-✓  Multi-step plans
+✓ Multi-step plans
 Human approval on by default
-✗  Approval optional
+✗ Approval optional
 Human accepts or rejects each change
-✗  Approve per plan, not per change
+✗ Approve per plan, not per change
 Second-person review in the tool
-✗  Not offered
+✗ Not offered
 Every AI write kept in a log or history
-✓  Audit log of every write
+✓ Audit log of every write
 Verification
 5
 Compiles generated code in TIA
-✓  Compile-fix loop
+✓ Compile-fix loop
 Generates and runs unit tests on PLCSIM
-✓  UT_ test blocks in PLCSIM
+✓ UT_ test blocks in PLCSIM
 Tests run automatically: CI, Test Suite, migration check
-✓  Excel scenarios, Test Suite
+✓ Excel scenarios, Test Suite
 Plant-level check with a process model
-✓  Closed-loop process models
+✓ Closed-loop process models
 Test report kept as evidence
-✓  Virtual FAT report
+✓ Virtual FAT report
 Live diagnostics
 4
 Reads live values from a PLC
-✓  Live values
+✓ Live values
 Own client, without TIA online
-✓  OPC UA, Web API, PUT/GET
+✓ OPC UA, Web API, PUT/GET
 Trace or logging over time
-✗  Not stated
+✗ Not stated
 AI explains faults from live data
-✓  Why the machine stopped
+✓ Why the machine stopped
 Two or more protocols
-✓  Three protocols
+✓ Three protocols
 Data control
 4
 Project files stay on the workstation
-✓  Runs locally
+✓ Runs locally
 Choice of AI provider or client
-✓  Any MCP client
+✓ Any MCP client
 Local model supported
-✓  Local model
+✓ Local model
 Nothing sent to the vendor by default
-✗  Telemetry on by default
+✗ Telemetry on by default
 Offline licence
-✓  Licence checked offline
+✓ Licence checked offline
 Maturity
 2
 On the market over 12 months
-✗  Public since Oct 2026
+✗ Public since Oct 2026
 A team or company, not one person
-✗  One-person vendor
+✗ One-person vendor
 Published customers or pilots
-✗  None published
+✗ None published
 Versioned or signed releases, changelog
-✓  Signed updates, changelog
+✓ Signed updates, changelog
 Formal terms: EULA and support
-✓  EULA 1.3
+✓ EULA 1.3
 
 Source line: ✓ point earned, with the feature that earns it · ✗ no point, with the reason. Evidence: benesl-automation.cz, user guide 2.22, EULA 1.3 (26 Dec 2026)
 
@@ -1016,7 +1019,7 @@ Adopt PLCSIM runs · fix: physics plant
 Safety code, download
 Download behind three human steps
 Off by default; F-code needs login and confirm
-Grade 2 each  (default guard); not 3: the path exists
+Grade 2 each (default guard); not 3: the path exists
 Fix: rules 2 and 3
 Diagnose live plant
 Why the machine stopped, with live values
@@ -1028,8 +1031,8 @@ Local; any AI client or local model
 Runs locally; telemetry on by default
 Data control 4 : has local files, AI choice, local model, offline licence; lacks nothing sent
 Match any client · no telemetry
-Breadth 4 : has code, HMI, hardware, project work; lacks beyond TIA ·  Maturity 2 : has releases, terms; lacks 12 months, team, customers
-Loop closed →  we adopt: server-side backup, PLCSIM test runs, read-only diagnostics · we fix: self-approval (rules 1, 4), download path (rule 3), telemetry (rule 6) · re-scored at each release
+Breadth 4 : has code, HMI, hardware, project work; lacks beyond TIA · Maturity 2 : has releases, terms; lacks 12 months, team, customers
+Loop closed → we adopt: server-side backup, PLCSIM test runs, read-only diagnostics · we fix: self-approval (rules 1, 4), download path (rule 3), telemetry (rule 6) · re-scored at each release
 
 Source line: Reviewed: v2.28.1, user guide 2.22, EULA 1.3 (26 Dec 2026). Grades: 3 inherent · 2 default · 1 optional · 0 none
 
@@ -1040,6 +1043,7 @@ Source line: Reviewed: v2.28.1, user guide 2.22, EULA 1.3 (26 Dec 2026). Grades:
 
 *What they sell · T-IA Connect, in its own words*
 
+[Chart: T-IA Connect Desktop showing the workplan view: a list of workplans, phase counters for implemented, verified and blocked, and a verification panel]
 Official screenshot (t-ia-connect.com): T-IA Connect Desktop, workplans with verification
 Their promise
 577 REST endpoints and 500 MCP tools over TIA Openness
@@ -1048,7 +1052,7 @@ PLCSIM Advanced control, test harness, FAT and SAT reports
 Git source control and CI/CD pipelines for PLC projects
 Built-in Copilot with your own key or a local model
 CODESYS V3 and a VS Code extension; 100% on premises
-Sold to:  integrators, OEMs, DevOps teams ·  Price:  €149 per seat per month
+Sold to: integrators, OEMs, DevOps teams · Price: €149 per seat per month
 
 Source line: Source: t-ia-connect.com (26 Dec 2026); claims are the vendor’s
 
@@ -1059,10 +1063,13 @@ Source line: Source: t-ia-connect.com (26 Dec 2026); claims are the vendor’s
 
 *A closer look · T-IA Connect, from its own screenshots*
 
-1 ·  Block editor: SCL with comments, compile from the desktop app
-2 ·  Ladder networks edited directly, with an instruction palette
-3 ·  Reports: customer, developer, FAT and SAT, generated as PDF
-How work flows:  scripts, CI pipelines or an AI client → REST API or MCP → T-IA Connect service → TIA Portal → workplan with verification → reports and Git
+[Chart: T-IA Connect Desktop block editor showing an SCL function block for a conveyor with commented sections and a Compile button]
+1 · Block editor: SCL with comments, compile from the desktop app
+[Chart: T-IA Connect Desktop ladder editor with two networks, running lamp and fault lamp]
+2 · Ladder networks edited directly, with an instruction palette
+[Chart: T-IA Connect project reports screen with customer, developer, FAT and SAT report types and selectable sections]
+3 · Reports: customer, developer, FAT and SAT, generated as PDF
+How work flows: scripts, CI pipelines or an AI client → REST API or MCP → T-IA Connect service → TIA Portal → workplan with verification → reports and Git
 
 Source line: Screenshots: t-ia-connect.com (French interface; they show API v2.8.907, newer than the v2.7.365 we reviewed)
 
@@ -1088,7 +1095,7 @@ Data control
 3
 Maturity
 3
-━ T-IA Connect  (scores) ·  ╍ Our target
+━ T-IA Connect (scores) · ╍ Our target
 Delivers on the promise
 Documented REST API: scripts, CI and MES can drive TIA
 18 months on the market; CODESYS and VS Code
@@ -1097,7 +1104,7 @@ Stops short
 134 write tools need no approval
 A real-PLC download after a single approval
 Online activation only; the highest price
-Best for:  A DevOps-minded team putting PLC projects into pipelines
+Best for: A DevOps-minded team putting PLC projects into pipelines
 
 Source line: Scores = criteria met on the score sheet. Source: t-ia-connect.com, terms and llms.txt (26 Dec 2026)
 
@@ -1118,87 +1125,87 @@ Criterion 5
 Breadth
 4
 SCL plus LAD or FBD
-✓  SCL, LAD, FBD blocks
+✓ SCL, LAD, FBD blocks
 HMI screens or scripts
-✗  WinCC not stated
+✗ WinCC not stated
 Hardware, network or drives
-✓  Network and hardware
+✓ Network and hardware
 Project work: libraries, Git or migration
-✓  Libraries; Git
+✓ Libraries; Git
 Beyond one TIA project: other PLC or ECAD
-✓  CODESYS V3
+✓ CODESYS V3
 Write safety
 1
 Automatic backup before each write
-✓  Snapshots and archives
+✓ Snapshots and archives
 Diff or preview before a change lands
-✗  Not stated
+✗ Not stated
 Compile gate: failing code not applied
-✗  Not stated
+✗ Not stated
 Consent for every write, on by default
-✗  134 write tools ungated
+✗ 134 write tools ungated
 No mode lets the AI write unconfirmed
-✗  Writes run unconfirmed
+✗ Writes run unconfirmed
 Human in loop
 2
 AI shows a plan before it acts
-✓  Workplan: plan, act, verify
+✓ Workplan: plan, act, verify
 Human approval on by default
-✗  Not enforced
+✗ Not enforced
 Human accepts or rejects each change
-✗  Not stated
+✗ Not stated
 Second-person review in the tool
-✗  Not offered
+✗ Not offered
 Every AI write kept in a log or history
-✓  Action history
+✓ Action history
 Verification
 4
 Compiles generated code in TIA
-✓  Compile with diagnostics
+✓ Compile with diagnostics
 Generates and runs unit tests on PLCSIM
-✓  Test harness on PLCSIM
+✓ Test harness on PLCSIM
 Tests run automatically: CI, Test Suite, migration check
-✓  CI/CD pipelines
+✓ CI/CD pipelines
 Plant-level check with a process model
-✗  No plant model
+✗ No plant model
 Test report kept as evidence
-✓  FAT and SAT reports
+✓ FAT and SAT reports
 Live diagnostics
 1
 Reads live values from a PLC
-✓  Watch tables via TIA
+✓ Watch tables via TIA
 Own client, without TIA online
-✗  Needs TIA online
+✗ Needs TIA online
 Trace or logging over time
-✗  Not stated
+✗ Not stated
 AI explains faults from live data
-✗  Not stated
+✗ Not stated
 Two or more protocols
-✗  Through TIA only
+✗ Through TIA only
 Data control
 3
 Project files stay on the workstation
-✓  100% on premises
+✓ 100% on premises
 Choice of AI provider or client
-✓  Own key or MCP client
+✓ Own key or MCP client
 Local model supported
-✓  Ollama, vLLM
+✓ Ollama, vLLM
 Nothing sent to the vendor by default
-✗  Online activation
+✗ Online activation
 Offline licence
-✗  Online activation
+✗ Online activation
 Maturity
 3
 On the market over 12 months
-✓  About 18 months
+✓ About 18 months
 A team or company, not one person
-✗  Team size not stated
+✗ Team size not stated
 Published customers or pilots
-✗  None published
+✗ None published
 Versioned or signed releases, changelog
-✓  v2.7.365, changelog
+✓ v2.7.365, changelog
 Formal terms: EULA and support
-✓  Terms published
+✓ Terms published
 
 Source line: ✓ point earned, with the feature that earns it · ✗ no point, with the reason. Evidence: t-ia-connect.com, docs, terms, llms.txt (26 Dec 2026)
 
@@ -1244,8 +1251,8 @@ Copilot, own key or local model; on premises
 Local; licence activation needs internet
 Data control 3 : has local files, AI choice, local model; lacks nothing sent, offline licence
 Fix: rule 6, offline licence
-Breadth 4 : has code, hardware, project work, beyond TIA; lacks HMI ·  Maturity 3 : has 12 months, releases, terms; lacks team, customers
-Loop closed →  we adopt: an API for CI pipelines, workplan phases, FAT/SAT report format · we fix: ungated writes (rule 1), one-approval download (rule 3), safety code (rule 2) · re-scored at each release
+Breadth 4 : has code, hardware, project work, beyond TIA; lacks HMI · Maturity 3 : has 12 months, releases, terms; lacks team, customers
+Loop closed → we adopt: an API for CI pipelines, workplan phases, FAT/SAT report format · we fix: ungated writes (rule 1), one-approval download (rule 3), safety code (rule 2) · re-scored at each release
 
 Source line: Reviewed: v2.7.365, terms and llms.txt (26 Dec 2026). Grades: 3 inherent · 2 default · 1 optional · 0 none
 
@@ -1256,6 +1263,7 @@ Source line: Reviewed: v2.7.365, terms and llms.txt (26 Dec 2026). Grades: 3 inh
 
 *What they sell · AnyAutomation Studio, in its own words*
 
+[Chart: AnyAutomation Studio: a TIA project tree on the left, an SCL function block in the editor, and the AI chat on the right reviewing where the block is called and what happens when a conveyor faults]
 Official screenshot (anyautomation.ch): project tree, SCL editor and the agent reviewing a block
 Their promise
 An agentic IDE with full project context and any AI model
@@ -1264,7 +1272,7 @@ SCL unit tests on PLCSIM Advanced or a real S7, in CI
 Built-in OPC UA and S7 client: watch, trace, data logger
 TIA Portal V15–V21, CODESYS, OMRON, ABB robots, EPLAN
 Git client, block library, FUXA SCADA; no telemetry
-Sold to:  PLC programmers and commissioning teams ·  Price:  CHF 110–550 per seat per year
+Sold to: PLC programmers and commissioning teams · Price: CHF 110–550 per seat per year
 
 Source line: Source: anyautomation.ch/en/studio and llms.txt (26 Dec 2026); claims are the vendor’s
 
@@ -1275,9 +1283,11 @@ Source line: Source: anyautomation.ch/en/studio and llms.txt (26 Dec 2026); clai
 
 *A closer look · AnyAutomation Studio, from its own screenshots*
 
-1 ·  IDE: project tree with hardware, blocks and an EPLAN plant; SCL editor with completion
-2 ·  Test bench: 36 unit tests passed on PLCSIM, with assertions and a signal timeline
-How work flows:  you ask in the chat → the agent reads the project → proposes SCL as a diff → you approve → import and compile → unit tests on PLCSIM or a real S7 → commit to Git
+[Chart: AnyAutomation Studio editor: TIA project tree with hardware, blocks, EPLAN plant and library folders; SCL function block with code completion]
+1 · IDE: project tree with hardware, blocks and an EPLAN plant; SCL editor with completion
+[Chart: AnyAutomation Studio test bench: 36 unit tests passed on PLCSIM, with assertions and a signal timeline]
+2 · Test bench: 36 unit tests passed on PLCSIM, with assertions and a signal timeline
+How work flows: you ask in the chat → the agent reads the project → proposes SCL as a diff → you approve → import and compile → unit tests on PLCSIM or a real S7 → commit to Git
 
 Source line: Screenshots: anyautomation.ch (Editor, UnitTesting); the agent chat appears on the previous slide
 
@@ -1303,7 +1313,7 @@ Data control
 4
 Maturity
 3
-━ AnyAutomation  (scores) ·  ╍ Our target
+━ AnyAutomation (scores) · ╍ Our target
 Delivers on the promise
 Four platforms plus EPLAN in one IDE
 Own S7 and OPC UA clients; the best test runner
@@ -1312,7 +1322,7 @@ Stops short
 “Allow all tools” mode skips confirmations
 Tests can run on real PLCs; the agent clicks in other apps
 An IDE to adopt; EULA bars high-risk sectors
-Best for:  Programmers and commissioning teams who want one workbench across vendors
+Best for: Programmers and commissioning teams who want one workbench across vendors
 
 Source line: Scores = criteria met on the score sheet. Source: anyautomation.ch, docs, EULA, llms.txt (26 Dec 2026)
 
@@ -1333,87 +1343,87 @@ Criterion 5
 Breadth
 5
 SCL plus LAD or FBD
-✓  SCL, STL, LAD, FBD
+✓ SCL, STL, LAD, FBD
 HMI screens or scripts
-✓  WinCC Unified, FUXA
+✓ WinCC Unified, FUXA
 Hardware, network or drives
-✓  Hardware; EPLAN import
+✓ Hardware; EPLAN import
 Project work: libraries, Git or migration
-✓  Git client, block library
+✓ Git client, block library
 Beyond one TIA project: other PLC or ECAD
-✓  CODESYS, OMRON, ABB, EPLAN
+✓ CODESYS, OMRON, ABB, EPLAN
 Write safety
 3
 Automatic backup before each write
-✗  Not stated
+✗ Not stated
 Diff or preview before a change lands
-✓  Diff before import
+✓ Diff before import
 Compile gate: failing code not applied
-✓  Compile gate
+✓ Compile gate
 Consent for every write, on by default
-✓  Asks per tool
+✓ Asks per tool
 No mode lets the AI write unconfirmed
-✗  “Allow all tools” mode
+✗ “Allow all tools” mode
 Human in loop
 3
 AI shows a plan before it acts
-✗  Not stated
+✗ Not stated
 Human approval on by default
-✓  Per-tool approval
+✓ Per-tool approval
 Human accepts or rejects each change
-✓  Approve the diff
+✓ Approve the diff
 Second-person review in the tool
-✗  Not offered
+✗ Not offered
 Every AI write kept in a log or history
-✓  Chat and Git history
+✓ Chat and Git history
 Verification
 4
 Compiles generated code in TIA
-✓  Compile gate
+✓ Compile gate
 Generates and runs unit tests on PLCSIM
-✓  SCL unit tests
+✓ SCL unit tests
 Tests run automatically: CI, Test Suite, migration check
-✓  Tests in CI
+✓ Tests in CI
 Plant-level check with a process model
-✗  Device simulation only
+✗ Device simulation only
 Test report kept as evidence
-✓  CI test results
+✓ CI test results
 Live diagnostics
 5
 Reads live values from a PLC
-✓  Watch tables
+✓ Watch tables
 Own client, without TIA online
-✓  Own OPC UA and S7 client
+✓ Own OPC UA and S7 client
 Trace or logging over time
-✓  Trace, data logger
+✓ Trace, data logger
 AI explains faults from live data
-✓  AI analyses PLC data
+✓ AI analyses PLC data
 Two or more protocols
-✓  OPC UA, S7, MQTT
+✓ OPC UA, S7, MQTT
 Data control
 4
 Project files stay on the workstation
-✓  Local-first processing
+✓ Local-first processing
 Choice of AI provider or client
-✓  20+ providers
+✓ 20+ providers
 Local model supported
-✓  Ollama, LM Studio
+✓ Ollama, LM Studio
 Nothing sent to the vendor by default
-✓  No telemetry
+✓ No telemetry
 Offline licence
-✗  Account-bound licence
+✗ Account-bound licence
 Maturity
 3
 On the market over 12 months
-✓  Since 2025
+✓ Since 2025
 A team or company, not one person
-✗  One owner
+✗ One owner
 Published customers or pilots
-✗  None published
+✗ None published
 Versioned or signed releases, changelog
-✓  Versioned, changelog
+✓ Versioned, changelog
 Formal terms: EULA and support
-✓  EULA published
+✓ EULA published
 
 Source line: ✓ point earned, with the feature that earns it · ✗ no point, with the reason. Evidence: anyautomation.ch, docs, EULA, llms.txt (26 Dec 2026)
 
@@ -1459,8 +1469,8 @@ Any model, 20+ providers or local; no telemetry
 Credentials in the Windows vault; nothing leaves
 Data control 4 : has local files, AI choice, local model, nothing sent; lacks offline licence
 Match, plus admin-locked policy
-Breadth 5 : has code, HMI, hardware, project work, beyond TIA ·  Maturity 3 : has 12 months, releases, terms; lacks team, customers
-Loop closed →  we adopt: diff before import, unit tests in CI, multi-vendor reach, read-only trace · we fix: allow-all mode (rule 1), real-PLC tests (rule 3), safety code (rule 2) · re-scored at each release
+Breadth 5 : has code, HMI, hardware, project work, beyond TIA · Maturity 3 : has 12 months, releases, terms; lacks team, customers
+Loop closed → we adopt: diff before import, unit tests in CI, multi-vendor reach, read-only trace · we fix: allow-all mode (rule 1), real-PLC tests (rule 3), safety code (rule 2) · re-scored at each release
 
 Source line: Reviewed: docs, EULA, llms.txt (26 Dec 2026). Grades: 3 inherent · 2 default · 1 optional · 0 none
 
@@ -1481,7 +1491,7 @@ Unit tests on PLCSIM Advanced; never downloads to real hardware
 STL to SCL or LAD, checked by the original’s tests
 WinCC Unified screens, scripts and tags
 AI included, or your own key or a local model; works for Claude Code
-Sold to:  individual PLC engineers ·  Price:  €29–149 per month, task-capped
+Sold to: individual PLC engineers · Price: €29–149 per month, task-capped
 
 Source line: Source: svghmi.pro/coilmind via search excerpts (26 Dec 2026); claims are the vendor’s
 
@@ -1507,7 +1517,7 @@ Data control
 3
 Maturity
 0
-━ Coilmind  (scores) ·  ╍ Our target
+━ Coilmind (scores) · ╍ Our target
 Delivers on the promise
 AI included, from €29 per month
 Compile gate; never touches a real PLC
@@ -1516,7 +1526,7 @@ Stops short
 Its inner model runs whole tasks out of sight
 Default inference in the US
 No Git, audit trail or team features
-Best for:  A single engineer who wants quick ladder help at low cost
+Best for: A single engineer who wants quick ladder help at low cost
 
 Source line: Scores = criteria met on the score sheet; weakest evidence (vendor site blocks automated access)
 
@@ -1537,87 +1547,87 @@ Criterion 5
 Breadth
 3
 SCL plus LAD or FBD
-✓  LAD and SCL
+✓ LAD and SCL
 HMI screens or scripts
-✓  WinCC Unified
+✓ WinCC Unified
 Hardware, network or drives
-✗  No hardware
+✗ No hardware
 Project work: libraries, Git or migration
-✓  STL migration
+✓ STL migration
 Beyond one TIA project: other PLC or ECAD
-✗  TIA Portal only
+✗ TIA Portal only
 Write safety
 2
 Automatic backup before each write
-✓  Snapshot per change
+✓ Snapshot per change
 Diff or preview before a change lands
-✗  Not stated
+✗ Not stated
 Compile gate: failing code not applied
-✓  Applied only if it compiles
+✓ Applied only if it compiles
 Consent for every write, on by default
-✗  Whole tasks run unseen
+✗ Whole tasks run unseen
 No mode lets the AI write unconfirmed
-✗  Not stated
+✗ Not stated
 Human in loop
 0
 AI shows a plan before it acts
-✗  Not stated
+✗ Not stated
 Human approval on by default
-✗  No per-change approval
+✗ No per-change approval
 Human accepts or rejects each change
-✗  Restore after, not accept before
+✗ Restore after, not accept before
 Second-person review in the tool
-✗  Not offered
+✗ Not offered
 Every AI write kept in a log or history
-✗  No audit trail
+✗ No audit trail
 Verification
 3
 Compiles generated code in TIA
-✓  Compile gate
+✓ Compile gate
 Generates and runs unit tests on PLCSIM
-✓  PLCSIM unit tests
+✓ PLCSIM unit tests
 Tests run automatically: CI, Test Suite, migration check
-✓  STL checked by original tests
+✓ STL checked by original tests
 Plant-level check with a process model
-✗  No plant model
+✗ No plant model
 Test report kept as evidence
-✗  Not stated
+✗ Not stated
 Live diagnostics
 0
 Reads live values from a PLC
-✗  Not offered
+✗ Not offered
 Own client, without TIA online
-✗  Not offered
+✗ Not offered
 Trace or logging over time
-✗  Not offered
+✗ Not offered
 AI explains faults from live data
-✗  Not offered
+✗ Not offered
 Two or more protocols
-✗  Not offered
+✗ Not offered
 Data control
 3
 Project files stay on the workstation
-✓  Desktop app
+✓ Desktop app
 Choice of AI provider or client
-✓  Own key
+✓ Own key
 Local model supported
-✓  Ollama
+✓ Ollama
 Nothing sent to the vendor by default
-✗  Default AI in the US
+✗ Default AI in the US
 Offline licence
-✗  Not stated
+✗ Not stated
 Maturity
 0
 On the market over 12 months
-✗  Not stated
+✗ Not stated
 A team or company, not one person
-✗  One developer
+✗ One developer
 Published customers or pilots
-✗  None published
+✗ None published
 Versioned or signed releases, changelog
-✗  Not readable
+✗ Not readable
 Formal terms: EULA and support
-✗  Terms not readable
+✗ Terms not readable
 
 Source line: ✓ point earned, with the feature that earns it · ✗ no point, with the reason. Evidence: svghmi.pro via search excerpts (site blocks automated access) (26 Dec 2026)
 
@@ -1663,8 +1673,8 @@ AI included; own key or Ollama
 Default inference in the US
 Data control 3 : has local files, AI choice, local model; lacks nothing sent, offline licence
 Fix: rule 6, local by default
-Breadth 3 : has code, HMI, project work; lacks hardware, beyond TIA ·  Maturity 0 : lacks 12 months, team, customers, releases, terms
-Loop closed →  we adopt: no path to the plant, safety code excluded, migration equivalence tests · we fix: whole tasks out of sight (rule 1), no record (rules 4, 5), US default (rule 6) · re-scored at each release
+Breadth 3 : has code, HMI, project work; lacks hardware, beyond TIA · Maturity 0 : lacks 12 months, team, customers, releases, terms
+Loop closed → we adopt: no path to the plant, safety code excluded, migration equivalence tests · we fix: whole tasks out of sight (rule 1), no record (rules 4, 5), US default (rule 6) · re-scored at each release
 
 Source line: Reviewed: search excerpts of svghmi.pro (26 Dec 2026). Grades: 3 inherent · 2 default · 1 optional · 0 none
 
@@ -1675,12 +1685,14 @@ Source line: Reviewed: search excerpts of svghmi.pro (26 Dec 2026). Grades: 3 in
 
 *What they sell · Siemens Eigen Engineering Agent, in its own words*
 
+[Chart: Siemens key visual: an engineer at a desk with TIA Portal on one monitor and the Eigen chat window asking How can I help you today on the other]
 Official key visual (siemens.com): TIA Portal next to the Eigen chat window
 Their promise
+[Chart: Siemens banner: Eigen Engineering Agent, AI built for TIA Portal, not adapted for it; 2 to 5x faster task execution, 80% higher solution quality, 50% greater engineering efficiency]
 SCL, LAD and FBD; fixes compile errors; tests verified with Test Suite and PLCSIM Advanced
 WinCC Unified scripts, SINAMICS drives, hardware, ECAD import
 Projects generated to Siemens standards from a description
-Sold to:  the 600,000 TIA Portal users ·  Price:  annual seat on DEX, 1-month trial
+Sold to: the 600,000 TIA Portal users · Price: annual seat on DEX, 1-month trial
 
 Source line: Source: siemens.com product page, press releases (20 Apr, 17 Jun 2026), docs v2.3.0, Xcelerator blog (May 2026); figures are Siemens’ own, method not shown
 
@@ -1706,7 +1718,7 @@ Data control
 1
 Maturity
 4
-━ Siemens Eigen  (scores) ·  ╍ Our target
+━ Siemens Eigen (scores) · ╍ Our target
 Delivers on the promise
 Siemens frameworks, drives and ECAD import built in
 Verifies code with Test Suite and PLCSIM Advanced
@@ -1715,7 +1727,7 @@ Stops short
 Siemens cloud only; no model choice or local AI
 No stated limit for safety code or download
 No review gate or release record; V19 and up
-Best for:  Siemens-standard shops that accept Siemens’ cloud AI
+Best for: Siemens-standard shops that accept Siemens’ cloud AI
 
 Source line: Scores = criteria met on the score sheet. Source: siemens.com, press releases (Apr, Jun 2026), docs.tia.siemens.cloud v2.3.0 (26 Dec 2026)
 
@@ -1736,87 +1748,87 @@ Criterion 5
 Breadth
 5
 SCL plus LAD or FBD
-✓  SCL, LAD, FBD
+✓ SCL, LAD, FBD
 HMI screens or scripts
-✓  WinCC Unified JavaScript
+✓ WinCC Unified JavaScript
 Hardware, network or drives
-✓  SINAMICS, PROFINET
+✓ SINAMICS, PROFINET
 Project work: libraries, Git or migration
-✓  VB migration; SAF generation
+✓ VB migration; SAF generation
 Beyond one TIA project: other PLC or ECAD
-✓  ECAD XML/AML import
+✓ ECAD XML/AML import
 Write safety
 1
 Automatic backup before each write
-✗  Not stated
+✗ Not stated
 Diff or preview before a change lands
-✗  Not stated
+✗ Not stated
 Compile gate: failing code not applied
-✗  Fixes errors; no gate stated
+✗ Fixes errors; no gate stated
 Consent for every write, on by default
-✓  Asks permission per action
+✓ Asks permission per action
 No mode lets the AI write unconfirmed
-✗  Not stated
+✗ Not stated
 Human in loop
 3
 AI shows a plan before it acts
-✗  Not stated
+✗ Not stated
 Human approval on by default
-✓  Permission by default
+✓ Permission by default
 Human accepts or rejects each change
-✓  Allow or deny each action
+✓ Allow or deny each action
 Second-person review in the tool
-✗  Not offered
+✗ Not offered
 Every AI write kept in a log or history
-✓  Local chat history
+✓ Local chat history
 Verification
 4
 Compiles generated code in TIA
-✓  Fixes compile errors
+✓ Fixes compile errors
 Generates and runs unit tests on PLCSIM
-✓  Generates tests, PLCSIM Adv.
+✓ Generates tests, PLCSIM Adv.
 Tests run automatically: CI, Test Suite, migration check
-✓  TIA Test Suite
+✓ TIA Test Suite
 Plant-level check with a process model
-✗  No plant model
+✗ No plant model
 Test report kept as evidence
-✓  Test Suite results
+✓ Test Suite results
 Live diagnostics
 0
 Reads live values from a PLC
-✗  None documented
+✗ None documented
 Own client, without TIA online
-✗  None documented
+✗ None documented
 Trace or logging over time
-✗  None documented
+✗ None documented
 AI explains faults from live data
-✗  None documented
+✗ None documented
 Two or more protocols
-✗  None documented
+✗ None documented
 Data control
 1
 Project files stay on the workstation
-✓  Project files local
+✓ Project files local
 Choice of AI provider or client
-✗  Siemens AI only
+✗ Siemens AI only
 Local model supported
-✗  No local model
+✗ No local model
 Nothing sent to the vendor by default
-✗  Prompts to Siemens cloud
+✗ Prompts to Siemens cloud
 Offline licence
-✗  Online SaaS seat
+✗ Online SaaS seat
 Maturity
 4
 On the market over 12 months
-✗  GA April 2026
+✗ GA April 2026
 A team or company, not one person
-✓  Siemens
+✓ Siemens
 Published customers or pilots
-✓  100+ pilots; ANDRITZ
+✓ 100+ pilots; ANDRITZ
 Versioned or signed releases, changelog
-✓  Changelog 1.0–2.3
+✓ Changelog 1.0–2.3
 Formal terms: EULA and support
-✓  DEX terms, support
+✓ DEX terms, support
 
 Source line: ✓ point earned, with the feature that earns it · ✗ no point, with the reason. Evidence: siemens.com, press releases, docs.tia.siemens.cloud v2.3.0 (26 Dec 2026)
 
@@ -1862,15 +1874,320 @@ Siemens cloud AI; no training on your data
 Files stay local; prompts go to Siemens cloud; no local model
 Data control 1 : has local files; lacks AI choice, local model, nothing sent, offline licence
 Fix: rule 6
-Breadth 5 : has code, HMI, hardware, project work, beyond TIA ·  Maturity 4 : has team, customers, releases, terms; lacks 12 months
-Loop closed →  we adopt: Test Suite and PLCSIM verification, consent before acting, Siemens standards · we fix: safety code and download (rules 2, 3), no review or record (rules 4, 5), cloud only (rule 6) · re-scored at each release
+Breadth 5 : has code, HMI, hardware, project work, beyond TIA · Maturity 4 : has team, customers, releases, terms; lacks 12 months
+Loop closed → we adopt: Test Suite and PLCSIM verification, consent before acting, Siemens standards · we fix: safety code and download (rules 2, 3), no review or record (rules 4, 5), cloud only (rule 6) · re-scored at each release
 
 Source line: Reviewed: docs v2.3.0, press releases (26 Dec 2026). Grades: 3 inherent · 2 default · 1 optional · 0 none
 
 > **Notes:** For Siemens Eigen, permission per action earns the consent point, but no backup, diff or compile gate is documented, so write safety is one. Verification earns four with Siemens' own Test Suite and PLCSIM Advanced, but not on safety PLCs and without a plant. Its documentation makes no claim about safety code or downloading. Files stay local, but the AI runs only in Siemens' cloud, so data control is one. We adopt the test integration and the consent prompt, and our rules two to six answer the rest.
 
 
-## 45. gap
+## 45. We added a fourth lens: what engineers say hurts
+
+*Voice of the market · method*
+
+1 · Promise · each vendor in its own words and screenshots
+2 · Built · six hazards, 35-point rubric, products as shipped
+3 · Loop · each feature against the workflow step, our response
+4 · Voice (new) · the pains engineers name, then every product re-rated on them
+How we listened
+1 · Find
+Internet Archive index of r/PLC: 36 threads that name AI, ChatGPT, Claude, Copilot, agents
+2 · Collect
+Archived copies only; sites that block bots were respected. 31 threads, 1,326 posts
+3 · Label
+151 comments, 50 a year at random, read and labelled by hand
+4 · Validate
+Keyword rules checked against the labels; weak rules dropped
+5 · Weigh
+Pain weights from the labels; 95% ranges by resampling threads
+6 · Re-rate
+Each product, and our plan, scored on the six pains
+Why this is a strength
+Repeatable: one script, one afternoon, rerun every quarter
+Checkable: every thread is public and listed in our repo
+Self-correcting: the hand check overturned our first keyword result
+The same lens for every vendor, our own plan included
+Its limits
+One forum: self-selected, Rockwell-heavy, often sarcastic
+Ends Aug 2025, before Eigen and the MCP agents
+One coder so far; nothing on willingness to pay: interviews next
+
+Source line: Data, scripts and thread list: github.com/waxz/plc-coding, folder market_survey
+
+> **Notes:** So far we judged each product three ways: what it promises, what it actually ships against the same hazards and rubric, and how each feature serves a step of the workflow. All three look at products. None asks the people who would use them. So we added a fourth lens: what PLC engineers themselves say about AI. We used the Internet Archive's index of the r/PLC forum to find thirty-six threads about AI, ChatGPT, Claude, Copilot and agents, and read only archived copies; where a site blocks automated readers, we respected that. Thirty-one threads came through, with one thousand three hundred and twenty-six posts and comments. Then we drew a random sample of one hundred and fifty-one comments, fifty from each year, and read and labelled every one by hand. We checked our keyword rules against those labels and dropped the weak ones; in fact the check overturned one of our first results. The pain weights come from the hand labels, with ninety-five percent ranges from resampling the threads, and every product, and our own plan, is re-rated on them. We think the method is a strength: it is cheap, repeatable every quarter, public and checkable, it corrects itself, and it applies the same lens to everyone, including us. Its limits are real: one forum, self-selected and often sarcastic, one coder so far, ending before the agentic tools of 2026, and silent on willingness to pay. That is what our interviews are for.
+
+
+## 46. What the evidence is, and what it is not
+
+*Voice of the market · the evidence*
+
+36
+r/PLC threads about AI found in the archive index
+1,326
+posts and comments from 31 threads, 2023–2025
+151
+read and labelled by hand: 50 a year, random
+78
+about AI for engineering work, from 19 threads
+14%
+precision of our first “explain code” keyword rule
+Only about half of the talk is about our topic (hand-labelled sample)
+[Chart: Stacked bars by year: AI for engineering work 44% in 2023, 68% in 2024, 43% in 2025; the rest is AI inside the plant, jobs, and off-topic banter]
+Keyword rules against hand labels
+Theme
+Precision
+Recall
+Ladder logic
+0.80
+0.89
+Must check, can’t trust
+0.83
+0.45
+Safety, liability
+0.71
+0.71
+Generating code
+0.52
+0.52
+Wrong output
+0.50
+0.20
+Explain existing code
+0.14
+0.50
+Rules over- or under-count. All weights now come from the hand labels.
+
+Source line: Sample: 151 comments, stratified by year, seed fixed; labelled by one coder (our AI assistant). A second, human coder is still needed
+
+> **Notes:** Before we draw conclusions, here is exactly what the evidence is. We found thirty-six r/PLC threads about AI in the Internet Archive's index and read thirty-one, with one thousand three hundred and twenty-six posts and comments. Then we did what keyword counting cannot do: we drew a random sample of one hundred and fifty-one comments, fifty from each year, and read and labelled every one by hand. Two lessons. First, only about half of the talk is about our topic, AI for engineering work. The rest is about AI inside the plant, such as vision and predictive maintenance, about jobs, or plain banter; in 2025 a quarter of the comments are about AI in the plant. So raw counts over the whole forum mislead. Second, our own first keyword rules were unreliable. The rule for "explaining code" had a precision of fourteen percent: it caught words like documentation. Our earlier slide said explaining code was the most widespread need. The hand labels show it is raised in only two of seventy-eight comments. We were wrong, and we corrected it. From here on, every weight comes from the hand labels. One caveat: the labels were made by one coder, our AI assistant. A second, human coder is the next step.
+
+
+## 47. The talk is about generated code, and whether it can be trusted
+
+*Voice of the market · what engineers talk about*
+
+[Chart: Dot plot with 95% ranges, share of 78 engineering-work comments: generating PLC code 24%, wrong or broken output 19%, must check 13%, scripts 12%, ladder quality 12%, lacks context 10%, manuals 9%, hype 8%, prompting effort 6%, training data 6%, confidential data 5%, safety 5%, troubleshooting 3%, explain existing code 3%, deskilling 3%]
+1 · Proof is the core pain
+Wrong output (19%) and “must check” (13%) are the top concerns. Of 25 comments on generating code, only 7 are positive.
+2 · Then context and ladder
+The AI lacks the process and customer context (10%); ladder output is poor (12%); too little PLC code to learn from (6%).
+3 · Rare, but decisive
+Safety and confidentiality: 5% each. Few raise them, but when they do, they end the discussion.
+4 · We were wrong
+Explaining existing code: 2 of 78 comments, not the top need our keyword count suggested.
+
+Source line: Hand-labelled: 78 comments on AI for engineering work (19 threads, r/PLC 2023–2025); lines are 95% Wilson ranges; a comment can carry several themes
+
+> **Notes:** Here is what engineers actually talk about, from the seventy-eight hand-labelled comments on AI for engineering work. Each dot is the share of comments raising a theme, and the line is its ninety-five percent range; with seventy-eight comments these ranges are wide, so read the order of the top themes, not the decimals. The conversation is dominated by one thing: generating PLC code, and whether the result works. Wrong or broken output is the top concern, nineteen percent, and "I have to check everything, I can't trust it" is next, thirteen percent. Of twenty-five comments about generating code, only seven are positive. Next come missing process and customer context, poor ladder logic, and too little public PLC code to learn from. Engineers do use AI, for scripts, emails, Excel and looking things up in manuals. Safety and confidentiality are raised in only five percent of comments each, but when they come up they are deal-breakers, so we weigh them by severity as well as frequency. And one correction: explaining existing code, which our first keyword count called the top need, appears in only two of seventy-eight comments.
+
+
+## 48. More negative than positive, and no warming trend yet
+
+*Voice of the market · mood and tools*
+
+Stance of comments on AI for engineering work (hand-labelled)
+[Chart: Diverging bars: 2023 36% negative, 41% positive (n 22); 2024 44% negative, 21% positive (n 34); 2025 41% negative, 27% positive (n 22); all years 41% negative, 28% positive (n 78)]
+Brands and tools named (all 1,326 posts)
+[Chart: Line chart, mentions per 100 posts: ChatGPT 12, 13, 6 in 2023 to 2025; Rockwell 4, 6, 6; Siemens 3, 4, 5; Copilot 0, 6, 3.5; Claude 0, 1.4, 1.4]
+41% negative, 28% positive. After the 2023 novelty, the critics outnumber the fans. The yearly samples are small (22–34) and their ranges overlap: no proven trend.
+ChatGPT is the reference point. Vendor copilots appear in 2024 (Rockwell’s FactoryTalk Copilot); Claude is rare. Rockwell is named more than Siemens: this forum leans Rockwell.
+Before the agents. The data ends in mid-2025, before Siemens Eigen and the TIA MCP tools shipped. Whether they changed the mood is unknown.
+
+Source line: Stance: 78 hand-labelled comments; tool mentions: keyword counts over all posts, per 100 posts per year (2023: 192, 2024: 360, 2025: 774)
+
+> **Notes:** What is the mood? Among the hand-labelled comments on AI for engineering work, forty-one percent are negative and twenty-eight percent positive; the rest are mixed or neutral. In 2023, when ChatGPT was new, fans and critics were about even. In 2024 and 2025 the critics outnumber the fans. But be careful: each year has only twenty-two to thirty-four labelled comments, and the ranges overlap, so we cannot claim a trend, only that there is no sign of warming. On the right, which tools and brands people name. ChatGPT is the reference point throughout. Copilot appears in 2024, partly Microsoft's and partly Rockwell's FactoryTalk Design Studio Copilot. Claude is rarely named. Rockwell is mentioned more often than Siemens, which tells us this forum leans toward Rockwell users, a bias to remember. Most importantly, the data ends in mid-2025, before Siemens Eigen and the TIA MCP tools shipped. Whether agents with compile and test gates change the mood is exactly what our interviews and the next survey round must find out.
+
+
+## 49. What PLC engineers say about AI
+
+*Voice of the market · in their words*
+
+Where it helps
+“I have made so many AI-generated Python scripts… it’s like AI just handed me a scripting language.”
+“Take an existing program and have it write out a sequence of operations based on the old code… that could be huge.”
+Where it fails
+“All the LLMs I’ve tried were useless at writing ladder and bad at STX.”
+“I’ve seen AI muck up a basic starter circuit with a seal-in.”
+What blocks it
+“Show me proof it never hallucinates and I’ll look at it as something other than a child’s toy.”
+“Machinery that WILL kill someone if it doesn’t work properly. It’s my name, my license, my liberty on the line.”
+“A non-starter for damn near every client I work with is that it’s cloud.”
+What it costs
+“It would be easier to code it yourself than go through the hassle of explaining what you want.”
+“Programming is not really where I lose most of my time.”
+“Look at AI more like an intern than an engineer. You delegate low-value tasks and you check the result carefully.”
+
+Source line: r/PLC threads 2024–2025 (Copilot, “AI tools for PLC programming”, “Using AI as a controls engineer” and others); lightly trimmed, usernames omitted
+
+> **Notes:** Numbers are easier to believe with voices behind them, so here are ten comments, lightly trimmed. Where AI helps: scripts, and turning an old program into a readable sequence of operations. Where it fails: ladder logic, even a basic start-stop circuit with a seal-in. What blocks it is the strongest column. Show me proof it never hallucinates. Machinery that will kill someone if it is wrong: my name, my license, my liberty. And for many clients, anything in the cloud is a non-starter. What it costs: explaining what you want can take longer than writing it, and programming is often not where the time goes. The last quote is the attitude we want to design for: treat the AI like an intern, give it low-value tasks, and check the result carefully. That is the programmer-in-the-loop principle in the engineers' own words.
+
+
+## 50. Where the pain sits in the PLC workflow
+
+*Voice of the market · the workflow, recapped*
+
+1 · Specify
+2 · Write
+3 · Compile
+4 · Simulate
+5 · FAT
+6 · Commission
+7 · Run, change
+Engineers say
+Lacks context 10%, prompting effort 6%: “easier to code it yourself”
+Generating code is 24% of the talk; ladder poor 12%
+Rarely raised: already solved by TIA Portal
+Biggest pain: wrong output 19%, must check 13%
+AI lacks “real world context from the application layer”
+Safety 5%: rare, but “my license on the line”
+Rarely raised: explain code 3%, troubleshooting 3%
+Tools today
+Eigen: description to project, ECAD import. Others: little
+All five generate; LAD via SimaticML
+All five: compile gate
+PLCSIM unit tests in all; TIA MCP adds process models
+TIA MCP virtual FAT; T-IA, AnyAutomation reports
+Download gated (TIA MCP), one approval, or never (Coilmind)
+All explain code; Rockwell’s Copilot praised for it
+Our plan
+Our biggest gap. Idea to test: spec to test cases first
+Same Openness route; no edge claimed
+Compile gate
+Plant-simulator run as evidence (simulator built)
+Plant scenarios to prepare FAT
+AI never downloads; programmer does
+Read-only explain as a low-risk entry; weak demand
+
+Source line: Shares: 78 hand-labelled r/PLC comments, 2023–2025; tool cells: vendor documentation, Dec 2026; our row is a plan, only the simulator exists
+
+> **Notes:** Let us recap the workflow from the start of the deck, now with the engineers' voice on top, as shares of the seventy-eight hand-labelled comments. In the first row, what engineers say at each step; in the second, what today's AI tools cover; in the third, our plan. The tools crowd into writing and compiling code. Engineers do talk most about generating code, a quarter of all comments, but mainly about whether it works. The biggest pain sits in testing: wrong output nineteen percent, and "I must check everything" thirteen percent. The second pain is at the start: the AI lacks the process and customer context, and explaining what you want takes effort; only Siemens Eigen attacks that, with project generation and electrical-plan import. Safety is raised rarely, five percent, but it is decisive when it is. And explaining existing code, which we first thought was the top need, is rarely raised, three percent. Our plan meets the biggest pain with something we have built: a plant-simulator run as evidence. Its biggest gap is the specification step. We keep read-only explanation only as a low-risk entry point, not because engineers ask for it.
+
+
+## 51. Re-rated on the pains engineers name, the order changes
+
+*Voice of the market · re-evaluation*
+
+Pain · weight (95% range)
+TIA MCP
+T-IA Connect
+AnyAutomation
+Coilmind
+Siemens Eigen
+Ours (planned)
+Proof before trust
+38 (29–51)
+● Unit tests, virtual FAT with process models
+◐ Black-box PLCSIM harness
+● Test runner, coverage, mutation
+◐ Compile gate, PLCSIM tests
+● Test Suite, PLCSIM Adv. (claimed)
+● Plant-simulator evidence
+Specification and context
+22 (14–32)
+◐ Guided workflows, templates
+◐ Workplans, 40 block patterns
+○ Not addressed
+◐ Tests scaffolded from a spec
+● Description to project; ECAD import
+○ Open question
+Ladder and vendor formats
+22 (13–31)
+● LAD, FBD via SimaticML, compiled
+● SCL, LAD, FBD, GRAPH
+◐ SCL first
+● LAD with topology check
+● SCL, LAD, FBD
+◐ Same Openness route, unproven
+Safety and liability
+7 (2–14)
+● Download off by default; F-code read-only
+○ 134 writes unapproved; 1-approval download
+◐ Approvals can be loosened
+● Never downloads; no F-blocks
+◐ Asks per action; download not documented
+● Programmer authors; AI never downloads
+Confidential data, no cloud
+7 (0–13)
+◐ Local, offline; telemetry on by default
+◐ On premises; online activation, usage stats
+● No telemetry; local models
+○ Default model in a US cloud
+○ Siemens cloud AI, online seat
+● Local model, no telemetry
+Understand existing code
+3 (0–6)
+● Reading, cross refs, review
+◐ Block reading, doc search
+● Explorer, where-used, offline projects
+● Explains blocks, call graphs
+◐ Project-aware chat; not detailed
+◐ Read-only explain, planned
+Pain-weighted score
+85
+first in 27%
+58
+63
+63
+88
+first in 73%
+65 planned
+Feature rubric, for comparison
+23 / 35
+18 / 35
+27 / 35
+11 / 35
+18 / 35
+25 / 35
+● meets it by default ◐ partly or optional ○ no or not stated. Score = sum of weight × (2, 1, 0) ÷ 2. Weights: share of 78 hand-labelled comments raising each pain.
+
+Source line: Weights: r/PLC hand-labelled sample; cells: vendor documentation, Dec 2026; Eigen’s test claims are Siemens’ own; our column is a design target
+
+> **Notes:** Now the re-evaluation, with weights taken from what engineers actually raise. Proof before trust carries thirty-eight of a hundred points; specification and context, and ladder and vendor formats, twenty-two each; safety and confidential data seven each; understanding existing code only three. A full dot means a product meets the pain by default, a half dot partly or as an option, an empty dot not at all or not stated. On these weights Siemens Eigen scores 88 and TIA MCP 85. Both are strong on proof and ladder; Eigen is the only one that really reduces specification effort, with project generation from a description and electrical-plan import, and TIA MCP is stronger on safety and local use. AnyAutomation and Coilmind score 63: AnyAutomation is the strongest on confidentiality and testing but has nothing for specification; Coilmind fits safety but sends data to a US cloud by default. T-IA Connect scores 58, mainly because writes run without approval. Our plan scores 65, as a plan only. Compare the feature rubric below: AnyAutomation had the most features, but features are not what engineers ask about first. And the platform owner, Siemens, is best placed against the real pains.
+
+
+## 52. A framework built on data, with its uncertainty shown
+
+*Voice of the market · our framework*
+
+Weights from engineers. Share of hand-labelled comments raising each pain, with 95% ranges
+Scores from documents. Each product 2, 1 or 0 per pain, from vendor documentation
+Uncertainty from resampling. Threads redrawn 4,000 times; weights and ranks recomputed
+Pain weights
+[Chart: Pain weights: proof before trust 38 (range 29 to 51), specification and context 22, ladder and vendor formats 22, safety 7, confidential data 7, understand existing code 3]
+Pain-weighted score, 0–100
+[Chart: Scores with 95% bands: Siemens Eigen 88, first in 73% of resamples; TIA MCP 86, first in 27%; AnyAutomation 63; Coilmind 63; T-IA Connect 58; ours planned 65, range 56 to 75]
+Robust: Eigen and TIA MCP lead and cannot be separated; AnyAutomation and Coilmind tie; T-IA Connect is last in 80% of resamples. Our plan sits in the middle, with the widest range.
+
+Source line: 78 hand-labelled comments, 19 threads; product points in the speaker notes of the previous slide; Eigen’s test claims are Siemens’ own
+
+> **Notes:** This is our evaluation framework, rebuilt on real data. It has three inputs, each with a stated source. The weights come from engineers: the share of hand-labelled comments that raise each pain. Proof before trust carries thirty-eight of a hundred points, with a ninety-five percent range from twenty-nine to fifty-one; specification and context, and ladder and vendor formats, twenty-two each; safety and confidential data seven each; understanding existing code three. The product scores come from vendor documentation, two, one or zero per pain, as on the previous slide. And the uncertainty comes from resampling: we redraw the threads four thousand times, recompute the weights and the ranks, and see what holds. What holds: Siemens Eigen and TIA MCP lead, and we cannot separate them; Eigen comes first in seventy-three percent of resamples, TIA MCP in twenty-seven. Both cover proof and ladder well; Eigen also covers specification effort. AnyAutomation and Coilmind tie in the low sixties. T-IA Connect is last in eighty percent of resamples. Our plan scores about sixty-five, with the widest range, from fifty-six to seventy-five, because our biggest gap, specification and context, sits on a heavily weighted pain. That is an honest picture, and it tells us where to work.
+
+
+## 53. What the evidence changes in our plan
+
+*Voice of the market · what changes*
+
+Confirmed: keep
+Proof first. The largest pain (38 of 100). Plant-simulator evidence answers it with a run, not a promise
+Programmer authors, AI never downloads. Rarely raised, but decisive when it is
+Local first. Cloud is a deal-breaker where it matters
+Changed
+Specification and context become a priority (22 of 100): our biggest gap, and Eigen’s strength
+Ladder output matters (22 of 100): import as SimaticML and compile, never ASCII ladder
+Read-only explain is downgraded to a low-risk entry: demand is weak (3%)
+Unknown: test next
+Does “spec to test cases first” cut the effort? Try it with design partners
+A second, human coder for the 151 labels
+After the agents: 10 interviews in Q1 and a survey rerun each quarter, including who pays
+On the pains engineers name, Siemens Eigen and TIA MCP lead today. We score about 65 as a plan. To matter, we must win on proof and close the specification gap.
+
+Source line: Based on 78 hand-labelled r/PLC comments and the pain-weighted re-rating; everything in our plan is design, not product
+
+> **Notes:** So what does the evidence change? Some of our plan is confirmed. Proof first: it is by far the largest pain, thirty-eight of a hundred points, and a plant-simulator run answers it with evidence rather than a promise. The programmer stays the author and the AI never downloads: safety is rarely raised in numbers, but when it is, it decides. And local-first stays, because the cloud is a deal-breaker where it matters. Some things change. Specification and context become a priority: twenty-two points, our biggest gap, and exactly where Siemens Eigen is strongest. Ladder output matters: twenty-two points; we will import ladder as SimaticML through Openness and compile it, never paste text-art ladder. And read-only explanation is downgraded: we keep it only as a low-risk way in, because engineers rarely ask for it. Some things we do not know. Whether turning a specification into test cases first really cuts the effort; that needs design partners. Whether a second, human coder agrees with our labels. And how views have changed since the agentic tools of 2026, and who pays; that is what ten interviews in the first quarter and a quarterly survey rerun are for. The honest summary: on the pains engineers name, Siemens Eigen and TIA MCP lead today; our plan scores about sixty-five. To matter, we must win on proof and close the specification gap.
+
+
+## 54. gap
 
 *The gap*
 
@@ -1889,7 +2206,7 @@ Source line: From the public documentation of all five tools, Siemens Eigen incl
 > **Notes:** So here is the gap, in one sentence. Every tool speeds up the middle of the work. Review and release are left to the customer. In the public documentation, four things are missing: authorship, a required second programmer, a release record tied to the downloaded code, and protection against text inside the project steering the AI. In PLC automation, where safety comes first, these are not extras. We believe a safety-minded customer needs them; our first phase is to check that belief with real customers.
 
 
-## 46. [Project name]: the programmer’s AI assistant for TIA Portal
+## 55. [Project name]: the programmer’s AI assistant for TIA Portal
 
 *Our proposal*
 
@@ -1907,7 +2224,7 @@ Source line: Working name and scope to be confirmed by the team
 > **Notes:** Here is our proposal. Working name to be decided. It is an AI assistant for TIA Portal built around the programmer. The AI drafts and checks. The programmer designs, accepts, tests and releases every change, and safety code and the running plant are out of the AI's reach by design. For the programmer it means faster work under their own name. For the safety and quality lead it means a required second review and a signed record of every release. For the plant owner it means no AI path to the machines and data that stays in-house. Technically we build on TIA Openness and the Model Context Protocol, and we bring our own plant simulator with a PLC gateway, which works today. Plant simulation itself is not new, as the next slides show; what we add is making it a routine step for every change.
 
 
-## 47. We have a plant simulator. The assistant itself is still a plan.
+## 56. We have a plant simulator. The assistant itself is still a plan.
 
 *Where we are today*
 
@@ -1933,7 +2250,7 @@ Source line: From here on, “planned” means design, not product. Built items:
 > **Notes:** Before the proposal, an honest status. What we have built and measured is a physics-based plant simulator with a fieldbus gateway, so a real PLC program can drive a simulated plant, with round trips between three and fifteen milliseconds. We have a library of twenty-two assets and eight robot models, and a generator for input and output code and test vectors, today for Siemens SIMATIC AX, not yet for TIA Portal. What we have not built is the assistant itself: no TIA Portal integration, no drafting, no review workflow, no signed release, no customers. And we have open questions that only users can answer. Every competitor in this deck ships a working product today; we do not. So the plan starts by testing our assumptions with design partners before we build much.
 
 
-## 48. Work like each of them, with one safety core underneath
+## 57. Work like each of them, with one safety core underneath
 
 *Flexible by design*
 
@@ -1959,7 +2276,7 @@ Source line: Modes are planned; the simulated plant and gateway exist today
 > **Notes:** We do not need to be different in every respect. Each competitor found a way of working that its users like, and we can offer the same convenience. A server for the AI client you already use, like TIA MCP. An interface for scripts and build pipelines, like T-IA Connect. Work inside your editor, like AnyAutomation. Quick one-off tasks with a bundled or local model, like Coilmind. What stays the same in every mode is the safety core: the programmer accepts each write, safety code is fenced, the AI never writes to a PLC, and every release is signed. And underneath all of it sits our simulated plant and PLC gateway, which exist today. So we learn from what they do well, and add what we think is missing.
 
 
-## 49. Six design rules, meant as product rules rather than settings
+## 58. Six design rules, meant as product rules rather than settings
 
 *What we intend to build*
 
@@ -1981,7 +2298,7 @@ Source line: Design goals, not yet built or tested; competitors already offer pa
 > **Notes:** These are six design rules we intend to build. Competitors already offer parts of them, often as settings: TIA MCP has gated downloads and backups, Coilmind never downloads, AnyAutomation keeps data local. Our intent is to make them rules the product enforces. None of this is built or tested yet. One: the programmer accepts every change, and there is no autonomous mode to switch on. Two: safety code is read-only to the AI. Three: the product has no path to the plant at all; downloads stay in TIA Portal. Four: a second programmer must review before release. Five: every release carries a signed record, including which AI model drafted what, and the block checksums we can check at the machine. Six: the customer keeps their data, with any AI client or a local model and an offline licence.
 
 
-## 50. Virtual commissioning already exists; here is where our simulator fits
+## 59. Virtual commissioning already exists; here is where our simulator fits
 
 *Plant simulation is not new*
 
@@ -2020,7 +2337,7 @@ Source line: Vendor product pages; capabilities summarised, not compared in dept
 > **Notes:** Our simulator is not a new idea, and we should say so. Siemens alone offers PLCSIM Advanced, a virtual PLC; SIMIT for signal and process simulation; and NX Mechatronics Concept Designer and Process Simulate for 3D machines and robot cells. Rockwell has Emulate3D. And among our competitors, TIA MCP already runs closed-loop process models for a virtual factory test. These tools are more complete than ours. What we try is narrower: make a plant test a cheap, routine step for every AI-assisted change, for any PLC brand that can open a TCP socket. Whether that is valuable enough is one of the questions our first phase has to answer.
 
 
-## 51. The real PLC program runs against a simulated plant before it meets the machine
+## 60. The real PLC program runs against a simulated plant before it meets the machine
 
 *What we have built: a plant simulator with a PLC gateway*
 
@@ -2030,6 +2347,7 @@ Fieldbus gateway
 I/O over TCP, layout check, watchdog to safe state
 Plant simulator
 Robots, conveyors, parcels, sensors, in real time
+[Chart: Merge line in our simulator: two feeder belts with laser scanners merging parcels onto a main belt that ends in chutes]
 Median PLC round trip, ms, by the PLC’s communication task
 14.9
 8.3
@@ -2045,10 +2363,11 @@ Source line: Measured on SIMATIC AX PLCSIM, Dec 2026 (our docs/fieldbus.md). Cod
 > **Notes:** This is what we have actually built, and it works. The real PLC program, on a real CPU, in PLCSIM, or on any PLC that can open a TCP socket, runs in closed loop against a simulated plant. On the left you see one of our lines: two feeders with laser scanners merging parcels onto a main belt. Our gateway exchanges the I/O images, refuses a PLC program whose layout is out of date, and puts the line into a safe state if the PLC stops talking. The chart on the right is measured, not promised: with the PLC's communication task at one millisecond, the median round trip is under three milliseconds. So we verify logic and algorithms, sequencing, interlocks and throughput, before anyone stands at the machine. One honest limit: the code generator writes SIMATIC AX today; TIA Portal and CODESYS are next.
 
 
-## 52. A starting library of plant assets
+## 61. A starting library of plant assets
 
 *Simulation assets*
 
+[Chart: Conveyor line in our simulator: a parcel source, belts, a lift, a pusher diverter with a reject chute and roller conveyors carrying parcels]
 What a plant is built from (count)
 Robot models
 Conveyors
@@ -2062,13 +2381,15 @@ Safety
 5
 4
 1
+[Chart: A two-level elevator between a belt conveyor and roller conveyors in a factory layout in our simulator]
+[Chart: Six industrial and collaborative robot arms side by side in our simulator]
 
 Source line: Our robot_studio repo: 22 library assets, 8 robot models (ABB, FANUC, KUKA, UR, Franka, …); MuJoCo or Isaac Sim physics
 
 > **Notes:** The simulation assets are a strength in their own right. Every line we test is built from a library: conveyors of every kind, from belts and rollers to diverters and wheel sorters; equipment such as lifts and chutes; devices like panels, emergency stops and signal towers; sensors such as light barriers and laser scanners; and eight robot models from ABB, FANUC, KUKA, Universal Robots and Franka. On the left is a full conveyor line with a reject diverter. Each asset carries its physics and its I/O signals, so a new customer line is assembled, not modelled from scratch. It is a starting library, small next to commercial simulation tools, but every project can make it larger.
 
 
-## 53. From a layout to evidence in the release record
+## 62. From a layout to evidence in the release record
 
 *The plant evaluation workflow*
 
@@ -2090,6 +2411,7 @@ faults, jams, restarts, peak load
 planned
 6 · Sign the evidence
 results into the release record
+[Chart: Top view of a factory layout in our simulator: walls from a DXF plan, two conveyor lines and sketch lines being edited]
 Catches before site
 Wrong sequences, interlock gaps, throughput limits, lost communication
 Reuses every asset
@@ -2100,7 +2422,7 @@ Source line: Steps 1–4 exist in our robot_studio repo; 5–6 are the plan
 > **Notes:** Here is how a plant evaluation runs. One: we build the plant from the asset library or from the customer's DXF layout; you see a layout being drawn at the bottom left. Two: we map the I/O channels, and a report checks every signal. Three: we generate the PLC's I/O code with unit-test vectors. Four: the real PLC program runs against the plant, in PLCSIM or on a real CPU. These four steps work today. Five and six are the plan: scripted scenarios such as faults, jams, restarts and peak load, and the results signed into the release record. What it catches is exactly what usually surfaces on site: wrong sequences, interlock gaps, throughput limits and lost communication. And every line we build stays in the library for the next customer.
 
 
-## 54. Every step has a human owner
+## 63. Every step has a human owner
 
 *How it works*
 
@@ -2126,7 +2448,7 @@ Source line: Any failed compile, test or review returns to the programmer, never
 > **Notes:** This is the workflow. Six steps, and every one has a human owner. The programmer designs the change. The AI drafts one small change. The programmer reads it, edits it and accepts it. TIA Portal compiles, and the program runs in closed loop against our simulated plant. A second programmer reviews the evidence. And the programmer releases and downloads. Below: what our product enforces, and what deliberately stays with people and TIA Portal. Any failure goes back to the programmer, never to the AI.
 
 
-## 55. What we plan to match, and what we plan to add
+## 64. What we plan to match, and what we plan to add
 
 *How we compare*
 
@@ -2206,7 +2528,7 @@ Source line: Competitor cells from vendor documentation (Dec 2026); our column i
 > **Notes:** Here is the comparison, now with Siemens Eigen. Where competitors have good safeguards, we plan to match them: TIA MCP backs up every write and gates downloads, Coilmind never downloads, most let the customer choose the AI. Where the public documentation shows nothing, we plan to add: required acceptance of each write, a required second reviewer, a signed release record, and routine tests on a simulated plant. Only the simulator exists today. Everything else in our column is a design target, and competitors may well add the same things; these are features others can copy, so our advantage would have to come from doing them well and early.
 
 
-## 56. Close our three gaps without loosening the safety core
+## 65. Close our three gaps without loosening the safety core
 
 *Strengthening our weak axes*
 
@@ -2225,7 +2547,7 @@ Data control
 5
 Maturity
 0 → 2
-╍ 2027 target  ·  ━ Strengthened plan
+╍ 2027 target · ━ Strengthened plan
 Breadth: one simulator, every brand
 TIA Portal SCL code, then CODESYS and Beckhoff adapters; a Modbus TCP fallback for any PLC.
 Live diagnostics: read, never write
@@ -2238,7 +2560,7 @@ Source line: Scores 0–5, our assessment; strengthened values are a plan, not b
 > **Notes:** Our radar also has a shape, and we should be honest about its weak side: breadth, live diagnostics and maturity. Each can be strengthened without loosening the safety core. Breadth: our simulator gateway already works with any PLC that speaks TCP. We add TIA Portal code generation first, then CODESYS and Beckhoff, which both have Openness-class interfaces, and a Modbus fallback for every other brand. Live diagnostics: we add reading, never writing, through OPC UA, the CPU web interface and traces in our gateway. Maturity cannot be bought, so we earn it in public: design partners, an external security assessment, an open protocol, and clear terms. The solid shape is where that plan takes us.
 
 
-## 57. Sell to teams that must prove their PLC changes are safe
+## 66. Sell to teams that must prove their PLC changes are safe
 
 *Business model*
 
@@ -2268,33 +2590,33 @@ Source line: Tiers and prices are hypotheses to test with design partners; ancho
 > **Notes:** Who pays? Teams that must prove their PLC changes are safe: machine builders under the new EU Machinery Regulation, system integrators who hand over FAT and SAT documents, and regulated plants in energy, water and process industries, where one competitor's licence even excludes use. We propose three tiers. A seat tier for the assistant, a team tier that adds the review workflow and signed releases, and an enterprise tier. The prices are blank on purpose: we will test them with design partners. For reference, the market today runs from about three hundred to eighteen hundred euros per seat and year.
 
 
-## 58. Four phases, each with a gate before the next
+## 67. Four phases, each with a gate before the next
 
 *Plan*
 
 Q1 2027 · proposed
 0 · Discover
 Interview programmers and safety leads; sign 3–5 design partners; check secure-development needs.
-Gate:  partners signed
+Gate: partners signed
 Q2 2027 · proposed
 1 · Read-only assistant
 Explain, review and check against the company standard, on project copies only.
-Gate:  weekly use by partners
+Gate: weekly use by partners
 Q3 2027 · proposed
 2 · Drafting with acceptance
 Diff-and-accept writes, safety fence, tests on our plant simulator, second review.
-Gate:  no unaccepted write in pilots
+Gate: no unaccepted write in pilots
 Q4 2027 · proposed
 3 · Signed releases
 Release record with checksums, team admin and policy lock; external security assessment.
-Gate:  first paying team
+Gate: first paying team
 
 Source line: Timing and scope are our proposal, to be confirmed after phase 0
 
 > **Notes:** The plan has four phases, and each ends with a gate. Phase zero: we talk to programmers and safety leads and sign three to five design partners. Phase one: a read-only assistant that explains and reviews, on project copies. Phase two: drafting, where every write is shown as a diff and accepted, with the safety fence and the second review. Phase three: signed releases and team administration, plus an external security assessment. We start reading-only on purpose, the same way we would ask any customer to start.
 
 
-## 59. What could stop us, and how we answer it
+## 68. What could stop us, and how we answer it
 
 *Risks*
 
@@ -2322,7 +2644,7 @@ Source line: Our assessment; to be revisited at each phase gate
 > **Notes:** Eight risks. The first is plain: every competitor ships a working product and we do not, so we start narrow and let design partners judge each phase. The second biggest is Siemens itself. Our answer is to stay where Siemens does not go: customers' own or local AI, older TIA versions, offline sites, and release records. Competitors could copy our safeguards; we make them the core of the product and back them with an external assessment. TIA's interface changes with each release, so we support fewer versions well. On liability we never claim to validate safety. If programmers find acceptance too slow, we will see it early with design partners. Plant models may cost too much per customer, so we measure modelling hours early and are ready to stop. And because the market is small, we charge where the audit value sits: the team tier.
 
 
-## 60. ask
+## 69. ask
 
 *The decision we need*
 

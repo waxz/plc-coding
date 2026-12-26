@@ -1,0 +1,18 @@
+<section id="v_robust">
+<p class="eyebrow">Voice of the market · our framework</p>
+<h2>A framework built on data, with its uncertainty shown</h2>
+<div style="position:absolute; left:128px; top:258px; width:1664px; display:grid; grid-template-columns:repeat(3,1fr); gap:16px;">
+<div class="card" style="padding:14px 20px; border-top:6px solid #A4561A;"><p style="font-size:20px;"><b>Weights from engineers.</b> Share of hand-labelled comments raising each pain, with 95% ranges</p></div>
+<div class="card" style="padding:14px 20px; border-top:6px solid #14213D;"><p style="font-size:20px;"><b>Scores from documents.</b> Each product 2, 1 or 0 per pain, from vendor documentation</p></div>
+<div class="card" style="padding:14px 20px; border-top:6px solid #12707F;"><p style="font-size:20px;"><b>Uncertainty from resampling.</b> Threads redrawn 4,000 times; weights and ranks recomputed</p></div>
+</div>
+<p style="position:absolute; left:128px; top:392px; font-size:22px; color:#18212F;"><b>Pain weights</b></p>
+<img src="/_blob/a9baad8f5095ea866564bdadcbb71b28" alt="Pain weights: proof before trust 38 (range 29 to 51), specification and context 22, ladder and vendor formats 22, safety 7, confidential data 7, understand existing code 3" style="position:absolute; left:128px; top:432px; width:800px;">
+<p style="position:absolute; left:980px; top:392px; font-size:22px; color:#18212F;"><b>Pain-weighted score, 0–100</b></p>
+<img src="/_blob/b0fb8a62911c08e56fd7bb038c79c2dc" alt="Scores with 95% bands: Siemens Eigen 88, first in 73% of resamples; TIA MCP 86, first in 27%; AnyAutomation 63; Coilmind 63; T-IA Connect 58; ours planned 65, range 56 to 75" style="position:absolute; left:980px; top:432px; width:812px;">
+<div style="position:absolute; left:128px; top:822px; width:1664px; box-sizing:border-box; background:#14213D; border-radius:14px; padding:16px 28px;">
+<p style="font-size:22px; color:#F2EFE8;">Robust: Eigen and TIA MCP lead and cannot be separated; AnyAutomation and Coilmind tie; T-IA Connect is last in 80% of resamples. Our plan sits in the middle, with the widest range.</p>
+</div>
+<div class="foot"><p>78 hand-labelled comments, 19 threads; product points in the speaker notes of the previous slide; Eigen’s test claims are Siemens’ own</p><p class="pg"></p></div>
+<aside>This is our evaluation framework, rebuilt on real data. It has three inputs, each with a stated source. The weights come from engineers: the share of hand-labelled comments that raise each pain. Proof before trust carries thirty-eight of a hundred points, with a ninety-five percent range from twenty-nine to fifty-one; specification and context, and ladder and vendor formats, twenty-two each; safety and confidential data seven each; understanding existing code three. The product scores come from vendor documentation, two, one or zero per pain, as on the previous slide. And the uncertainty comes from resampling: we redraw the threads four thousand times, recompute the weights and the ranks, and see what holds. What holds: Siemens Eigen and TIA MCP lead, and we cannot separate them; Eigen comes first in seventy-three percent of resamples, TIA MCP in twenty-seven. Both cover proof and ladder well; Eigen also covers specification effort. AnyAutomation and Coilmind tie in the low sixties. T-IA Connect is last in eighty percent of resamples. Our plan scores about sixty-five, with the widest range, from fifty-six to seventy-five, because our biggest gap, specification and context, sits on a heavily weighted pain. That is an honest picture, and it tells us where to work.</aside>
+</section>

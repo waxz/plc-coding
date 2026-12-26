@@ -1,0 +1,28 @@
+<section id="v_data">
+<p class="eyebrow">Voice of the market · the evidence</p>
+<h2>What the evidence is, and what it is not</h2>
+<div style="position:absolute; left:128px; top:262px; width:1664px; display:grid; grid-template-columns:repeat(5,1fr); gap:12px;">
+<div class="card" style="padding:14px 18px;"><p class="big" style="font-size:44px;">36</p><p style="font-size:19px;">r/PLC threads about AI found in the archive index</p></div>
+<div class="card" style="padding:14px 18px;"><p class="big" style="font-size:44px;">1,326</p><p style="font-size:19px;">posts and comments from 31 threads, 2023–2025</p></div>
+<div class="card" style="padding:14px 18px;"><p class="big" style="font-size:44px;">151</p><p style="font-size:19px;">read and labelled by hand: 50 a year, random</p></div>
+<div class="card ours" style="padding:14px 18px;"><p class="big" style="font-size:44px; color:#12707F;">78</p><p style="font-size:19px; color:#18212F;">about AI for engineering work, from 19 threads</p></div>
+<div class="card con" style="padding:14px 18px;"><p class="big" style="font-size:44px; color:#A4561A;">14%</p><p style="font-size:19px;">precision of our first “explain code” keyword rule</p></div>
+</div>
+<p style="position:absolute; left:128px; top:448px; font-size:22px; color:#18212F;"><b>Only about half of the talk is about our topic</b> (hand-labelled sample)</p>
+<img src="/_blob/4e192662cfd5c2a8a258698cef851619" alt="Stacked bars by year: AI for engineering work 44% in 2023, 68% in 2024, 43% in 2025; the rest is AI inside the plant, jobs, and off-topic banter" style="position:absolute; left:128px; top:494px; width:930px;">
+<div class="card" style="position:absolute; left:1110px; top:448px; width:682px; padding:20px 26px;">
+<h3 style="font-size:25px;">Keyword rules against hand labels</h3>
+<table style="font-size:19px; line-height:1.3; margin-top:10px; width:100%; border-collapse:collapse;">
+<tr style="color:#5F6878;"><td>Theme</td><td>Precision</td><td>Recall</td></tr>
+<tr><td>Ladder logic</td><td>0.80</td><td>0.89</td></tr>
+<tr><td>Must check, can’t trust</td><td>0.83</td><td>0.45</td></tr>
+<tr><td>Safety, liability</td><td>0.71</td><td>0.71</td></tr>
+<tr><td>Generating code</td><td>0.52</td><td>0.52</td></tr>
+<tr><td>Wrong output</td><td>0.50</td><td>0.20</td></tr>
+<tr style="color:#A4561A;"><td>Explain existing code</td><td>0.14</td><td>0.50</td></tr>
+</table>
+<p style="font-size:19px; margin-top:12px;">Rules over- or under-count. All weights now come from the hand labels.</p>
+</div>
+<div class="foot"><p>Sample: 151 comments, stratified by year, seed fixed; labelled by one coder (our AI assistant). A second, human coder is still needed</p><p class="pg"></p></div>
+<aside>Before we draw conclusions, here is exactly what the evidence is. We found thirty-six r/PLC threads about AI in the Internet Archive's index and read thirty-one, with one thousand three hundred and twenty-six posts and comments. Then we did what keyword counting cannot do: we drew a random sample of one hundred and fifty-one comments, fifty from each year, and read and labelled every one by hand. Two lessons. First, only about half of the talk is about our topic, AI for engineering work. The rest is about AI inside the plant, such as vision and predictive maintenance, about jobs, or plain banter; in 2025 a quarter of the comments are about AI in the plant. So raw counts over the whole forum mislead. Second, our own first keyword rules were unreliable. The rule for "explaining code" had a precision of fourteen percent: it caught words like documentation. Our earlier slide said explaining code was the most widespread need. The hand labels show it is raised in only two of seventy-eight comments. We were wrong, and we corrected it. From here on, every weight comes from the hand labels. One caveat: the labels were made by one coder, our AI assistant. A second, human coder is the next step.</aside>
+</section>

@@ -1,0 +1,43 @@
+<section id="v_recap">
+<p class="eyebrow">Voice of the market · the workflow, recapped</p>
+<h2>Where the pain sits in the PLC workflow</h2>
+<div style="position:absolute; left:128px; top:258px; width:1664px; display:grid; grid-template-columns:190px repeat(7,1fr); gap:10px; font-size:18px; line-height:1.28;">
+<div></div>
+<div class="card" style="padding:12px 14px; background:#14213D; border-color:#14213D;"><h3 style="font-size:21px; color:#F2EFE8;">1 · Specify</h3></div>
+<div class="card" style="padding:12px 14px; background:#14213D; border-color:#14213D;"><h3 style="font-size:21px; color:#F2EFE8;">2 · Write</h3></div>
+<div class="card" style="padding:12px 14px; background:#14213D; border-color:#14213D;"><h3 style="font-size:21px; color:#F2EFE8;">3 · Compile</h3></div>
+<div class="card" style="padding:12px 14px; background:#14213D; border-color:#14213D;"><h3 style="font-size:21px; color:#F2EFE8;">4 · Simulate</h3></div>
+<div class="card" style="padding:12px 14px; background:#14213D; border-color:#14213D;"><h3 style="font-size:21px; color:#F2EFE8;">5 · FAT</h3></div>
+<div class="card" style="padding:12px 14px; background:#14213D; border-color:#14213D;"><h3 style="font-size:21px; color:#F2EFE8;">6 · Commission</h3></div>
+<div class="card" style="padding:12px 14px; background:#14213D; border-color:#14213D;"><h3 style="font-size:21px; color:#F2EFE8;">7 · Run, change</h3></div>
+
+<p style="font-size:20px; font-weight:600; color:#A4561A; padding-top:10px;">Engineers say</p>
+<div class="card con" style="padding:12px 14px; border-width:3px;"><p style="font-size:18px;"><b>Lacks context 10%,</b> prompting effort 6%: “easier to code it yourself”</p></div>
+<div class="card con" style="padding:12px 14px;"><p style="font-size:18px;">Generating code is 24% of the talk; ladder poor 12%</p></div>
+<div class="card" style="padding:12px 14px;"><p style="font-size:18px;">Rarely raised: already solved by TIA Portal</p></div>
+<div class="card con" style="padding:12px 14px; border-width:3px;"><p style="font-size:18px;"><b>Biggest pain:</b> wrong output 19%, must check 13%</p></div>
+<div class="card con" style="padding:12px 14px;"><p style="font-size:18px;">AI lacks “real world context from the application layer”</p></div>
+<div class="card con" style="padding:12px 14px;"><p style="font-size:18px;">Safety 5%: rare, but “my license on the line”</p></div>
+<div class="card" style="padding:12px 14px;"><p style="font-size:18px;">Rarely raised: explain code 3%, troubleshooting 3%</p></div>
+
+<p style="font-size:20px; font-weight:600; color:#18212F; padding-top:10px;">Tools today</p>
+<div class="card" style="padding:12px 14px;"><p style="font-size:18px;">Eigen: description to project, ECAD import. Others: little</p></div>
+<div class="card" style="padding:12px 14px;"><p style="font-size:18px;">All five generate; LAD via SimaticML</p></div>
+<div class="card" style="padding:12px 14px;"><p style="font-size:18px;">All five: compile gate</p></div>
+<div class="card" style="padding:12px 14px;"><p style="font-size:18px;">PLCSIM unit tests in all; TIA MCP adds process models</p></div>
+<div class="card" style="padding:12px 14px;"><p style="font-size:18px;">TIA MCP virtual FAT; T-IA, AnyAutomation reports</p></div>
+<div class="card" style="padding:12px 14px;"><p style="font-size:18px;">Download gated (TIA MCP), one approval, or never (Coilmind)</p></div>
+<div class="card" style="padding:12px 14px;"><p style="font-size:18px;">All explain code; Rockwell’s Copilot praised for it</p></div>
+
+<p style="font-size:20px; font-weight:600; color:#12707F; padding-top:10px;">Our plan</p>
+<div class="card ours" style="padding:12px 14px; border-width:3px;"><p style="font-size:18px;"><b>Our biggest gap.</b> Idea to test: spec to test cases first</p></div>
+<div class="card ours" style="padding:12px 14px;"><p style="font-size:18px;">Same Openness route; no edge claimed</p></div>
+<div class="card ours" style="padding:12px 14px;"><p style="font-size:18px;">Compile gate</p></div>
+<div class="card ours" style="padding:12px 14px; border-width:3px;"><p style="font-size:18px;"><b>Plant-simulator run</b> as evidence (simulator built)</p></div>
+<div class="card ours" style="padding:12px 14px;"><p style="font-size:18px;">Plant scenarios to prepare FAT</p></div>
+<div class="card ours" style="padding:12px 14px;"><p style="font-size:18px;">AI never downloads; programmer does</p></div>
+<div class="card ours" style="padding:12px 14px;"><p style="font-size:18px;">Read-only explain as a low-risk entry; weak demand</p></div>
+</div>
+<div class="foot"><p>Shares: 78 hand-labelled r/PLC comments, 2023–2025; tool cells: vendor documentation, Dec 2026; our row is a plan, only the simulator exists</p><p class="pg"></p></div>
+<aside>Let us recap the workflow from the start of the deck, now with the engineers' voice on top, as shares of the seventy-eight hand-labelled comments. In the first row, what engineers say at each step; in the second, what today's AI tools cover; in the third, our plan. The tools crowd into writing and compiling code. Engineers do talk most about generating code, a quarter of all comments, but mainly about whether it works. The biggest pain sits in testing: wrong output nineteen percent, and "I must check everything" thirteen percent. The second pain is at the start: the AI lacks the process and customer context, and explaining what you want takes effort; only Siemens Eigen attacks that, with project generation and electrical-plan import. Safety is raised rarely, five percent, but it is decisive when it is. And explaining existing code, which we first thought was the top need, is rarely raised, three percent. Our plan meets the biggest pain with something we have built: a plant-simulator run as evidence. Its biggest gap is the specification step. We keep read-only explanation only as a low-risk entry point, not because engineers ask for it.</aside>
+</section>

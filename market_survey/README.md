@@ -1,5 +1,12 @@
 # Market survey: how PLC engineers talk about AI (r/PLC, 2023–2025)
 
+> **Correction (2026-12-27): read this first.** A hand-labelled validation sample showed that the keyword counts below over- and under-count:
+> - The "explain/document code" rule had a precision of 0.14.
+> - Explaining existing code appears in only 2 of 78 engineering-work comments, so it is **not** a top need.
+>
+> Use the hand-labelled results in the "Validated analysis" section. The keyword sections below are kept for transparency.
+
+
 Collected 2026-12-27 for the competitor analysis / business plan deck.
 
 ## Method
@@ -8,7 +15,7 @@ Collected 2026-12-27 for the competitor analysis / business plan deck.
   The thread list comes from the Wayback CDX index; wiring threads about "AI" (analog input) cards were dropped.
 - 36 threads found, 33 downloaded, 31 with text: **1,326 posts and comments**, Jan 2023 – Aug 2025, plus one Jan 2026 post.
 - `extract.py` turns the archived HTML into a JSON file of posts and comments; `themes.py` counts themes with keyword rules.
-- `threads_index.csv` lists every thread (date, comment count, URL). The comment text itself is not redistributed here; rerun `extract.py` on Wayback copies to rebuild it.
+- `threads_index.csv` lists every thread (date, comment count, URL). The comment text itself is not redistributed here; rerun `extract.py` on Wayback copies to rebuild it, then `code.py` to rebuild the sample (`validation/sample_ids.json` indexes into its output).
 - Keyword counts are rough (they overcount and undercount); the top comments of every thread were also read by hand.
 
 ## Limits
@@ -84,3 +91,63 @@ Collected 2026-12-27 for the competitor analysis / business plan deck.
 
 ## Sources
 Thread URLs and dates are in `threads_index.csv`. Quotes are from those threads; usernames are omitted.
+
+## Validated analysis (2026-12-27)
+
+### Method
+1. `code.py` applies a rule codebook to all 1,326 posts and draws a random sample stratified by year: 151 comments, about 50 per year, seed 20261227.
+2. Each sampled comment was read and labelled by hand for topic, stance and themes (`validation/hand_labels.txt`).
+   - Topic: E = AI for engineering work, P = AI inside the plant, J = jobs, O = off-topic.
+   - Stance: + positive, − negative, m mixed, 0 neutral.
+   - Labelled by one coder, an AI assistant. A second, human coder is still needed.
+3. `analyse.py` checks rule precision and recall against the hand labels, estimates prevalence with Wilson ranges, and counts tool mentions.
+4. `weights_hand.py` derives the pain weights from the hand labels and bootstraps them by thread (4,000 draws) to rank the products.
+5. `figs.py` draws the charts in `figures/`.
+
+### Results
+- **Topic.** 78 of 151 comments (52%) are about AI for engineering work. The rest are about AI inside the plant (18%), jobs (10%) or off-topic (20%).
+- **Stance** (engineering work, n = 78): 41% negative, 28% positive, 17% mixed, 14% neutral.
+  - 2023 was evenly split.
+  - 2024 and 2025 lean negative, but the yearly samples are small and no trend is proven.
+- **Themes** (share of the 78):
+
+  | Theme | Share |
+  |---|---|
+  | Generating code | 24% |
+  | Wrong output | 19% |
+  | Must check | 13% |
+  | Scripts | 12% |
+  | Ladder quality | 12% |
+  | Lacks context | 10% |
+  | Manuals | 9% |
+  | Hype | 8% |
+  | Prompting effort | 6% |
+  | Training data | 6% |
+  | Safety | 5% |
+  | Confidentiality | 5% |
+  | Explain code | 3% |
+
+- **Generated code.** Of 25 comments about generating code, 7 are positive.
+- **Pain weights** (sum to 100, 95% range):
+
+  | Pain | Weight | 95% range |
+  |---|---|---|
+  | Proof before trust | 38 | 29–51 |
+  | Specification and context | 22 | 14–32 |
+  | Ladder and vendor formats | 22 | 13–31 |
+  | Safety | 7 | 2–14 |
+  | Confidential data | 7 | 0–13 |
+  | Understanding existing code | 3 | 0–6 |
+
+- **Pain-weighted product scores:**
+
+  | Product | Score | Note |
+  |---|---|---|
+  | Siemens Eigen | 88 | First in 73% of resamples |
+  | TIA MCP | 85 | First in 27% |
+  | AnyAutomation | 63 | |
+  | Coilmind | 63 | |
+  | T-IA Connect | 58 | |
+  | Our plan | 65 | Range 56–75; a plan, not a product |
+
+  Product points (2, 1 or 0) come from vendor documentation; see `weights_hand.py`.

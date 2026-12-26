@@ -69,6 +69,15 @@
     "eigen",
     "eigen_rating",
     "eigen_loop",
+    "v_method",
+    "v_data",
+    "v_voice",
+    "v_stance",
+    "v_quotes",
+    "v_recap",
+    "v_pain",
+    "v_robust",
+    "v_impact",
     "gap",
     "proposal",
     "n_today",
@@ -113,6 +122,10 @@
     "s5": {
       "description": "Rating method and score sheet, then each competitor as a closed loop: promise, assessment, rating table, reasons and our response",
       "start": "rating_method"
+    },
+    "s5v": {
+      "description": "Voice of the market: how we listened to PLC engineers, the evidence and its limits, what they say and feel, where the pain sits in the workflow, every product re-rated on those pains with uncertainty, and what it changes for us",
+      "start": "v_method"
     },
     "s6": {
       "description": "The gap: review and release are left to the customer",
