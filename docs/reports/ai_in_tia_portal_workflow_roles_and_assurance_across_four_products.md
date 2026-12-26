@@ -18,7 +18,7 @@ Dec 26, 2026
 
 None of them makes the programmer the author by default. All four can let the AI write to the project before the programmer has read the change, and none ties a programmer-signed, independently reviewed release to the download. Those controls must come from configuration and from the team’s own process, set out in the last two sections.
 
-This note builds on four earlier due-diligence reports ([TIA MCP](https://claude.ai/artifact/AULEfstXwJZkc5x1BMLZsn), [T-IA Connect](https://claude.ai/artifact/7QRdGmL73J8sQR5y3FBY3E), [AnyAutomation Studio](https://claude.ai/artifact/2MmV2RYBtkTqRqmPDhHoMM), [Coilmind](https://claude.ai/artifact/AY3joxYUvj8BFodLHPHjR9)). It is based on vendor documentation, not hands-on tests; Coilmind’s evidence is the weakest.
+This note builds on four earlier due-diligence reports ([TIA MCP](tia_mcp_benesl_automation_technical_due_diligence_report.md), [T-IA Connect](t_ia_connect_vs_tia_mcp_technical_due_diligence_comparison.md), [AnyAutomation Studio](anyautomation_studio_vs_tia_mcp_technical_due_diligence_comparison.md), [Coilmind](coilmind_vs_tia_mcp_technical_due_diligence_comparison.md)). It is based on vendor documentation, not hands-on tests; Coilmind’s evidence is the weakest.
 
 ## Principle: the programmer owns every change
 
@@ -59,27 +59,27 @@ The products split into three patterns, depending on who supplies the AI and whe
 
 *Diagram: Where the write rules live: in the server, in IDE settings, or inside the vendor agent (three workflow patterns · engineer, AI, product, TIA Portal, PLC)*
 
-Your AI + tool server\
-TIA MCP, T-IA Connect\
-IDE with built-in agent\
-AnyAutomation Studio\
-Delegated task agent\
-Coilmind\
-Engineer · states task, approves plans\
-Your AI client · Claude, Copilot, Cursor, local\
-Tool server · TIA MCP: lock and snapshot here\
-TIA Portal · compiles, holds the project\
-PLC · TIA MCP: only if a person enables\
-Engineer in the IDE · reads diffs, approves calls\
-Agent inside Studio · model of your choice\
-Studio tools · approval levels, user-set\
-TIA Portal, S7, OPC UA · compiles; live data direct\
-PLC · download after approval\
-Engineer or outer agent · hands over a whole task\
-Coilmind's inner model · bundled, own key or local\
-Coilmind executor · compile gate, snapshots\
-TIA Portal · attached open project\
-PLC · never touched\
+Your AI + tool server<br>
+TIA MCP, T-IA Connect<br>
+IDE with built-in agent<br>
+AnyAutomation Studio<br>
+Delegated task agent<br>
+Coilmind<br>
+Engineer · states task, approves plans<br>
+Your AI client · Claude, Copilot, Cursor, local<br>
+Tool server · TIA MCP: lock and snapshot here<br>
+TIA Portal · compiles, holds the project<br>
+PLC · TIA MCP: only if a person enables<br>
+Engineer in the IDE · reads diffs, approves calls<br>
+Agent inside Studio · model of your choice<br>
+Studio tools · approval levels, user-set<br>
+TIA Portal, S7, OPC UA · compiles; live data direct<br>
+PLC · download after approval<br>
+Engineer or outer agent · hands over a whole task<br>
+Coilmind's inner model · bundled, own key or local<br>
+Coilmind executor · compile gate, snapshots<br>
+TIA Portal · attached open project<br>
+PLC · never touched<br>
 Highlighted: where write rules are enforced. Dashed: no connection.
 
 In the tool-server pattern the AI is interchangeable and the server is the trust boundary; how strict it is depends on the vendor (TIA MCP enforces a lock, T-IA Connect marks tools). In the IDE pattern the rules are settings the engineer controls. In the delegated pattern the vendor’s own model plans and acts, and the scope is narrow enough that it never reaches a PLC. For a programmer-in-the-loop workflow the first two patterns fit better, because the programmer can see and accept each write; the delegated pattern hides the steps inside the vendor’s model.
@@ -104,24 +104,24 @@ A change is safe to deploy only after it passes a chain of steps. In a safety-fi
 
 *Diagram: The programmer owns every step; the AI only drafts and checks (assurance chain · 13 steps from intent to plant, by owner)*
 
-Responsible programmer\
-AI assistant\
-TIA Portal and PLCSIM\
-Reviewer and safety\
-Designs the change\
-Drafts one change\
-Reads, edits, accepts\
-Backup, then compile\
-Checks the standard\
-Defines the tests\
-Runs tests in PLCSIM\
-Signs off the change\
-Independent review\
-Safety engineer check\
-Records the release\
-Downloads from TIA\
-Checks at the machine\
-Dashed: no product enforces this step today. Highlighted: only the programmer downloads.\
+Responsible programmer<br>
+AI assistant<br>
+TIA Portal and PLCSIM<br>
+Reviewer and safety<br>
+Designs the change<br>
+Drafts one change<br>
+Reads, edits, accepts<br>
+Backup, then compile<br>
+Checks the standard<br>
+Defines the tests<br>
+Runs tests in PLCSIM<br>
+Signs off the change<br>
+Independent review<br>
+Safety engineer check<br>
+Records the release<br>
+Downloads from TIA<br>
+Checks at the machine<br>
+Dashed: no product enforces this step today. Highlighted: only the programmer downloads.<br>
 Any failed check returns to the programmer, not to the AI. The safety check applies when a safety function is near the change.
 
 Bold steps are the programmer’s. The AI never moves a change forward on its own: every arrow out of the AI lane goes back to the programmer or to TIA Portal under the programmer’s control. The four dashed steps are pure process today: sign-off, independent review, the safety check and the release record. No product enforces them.
@@ -151,20 +151,20 @@ Risk grows with two things: how much the AI may do without asking, and how close
 
 *Diagram: TIA MCP gates plant reach by default; T-IA Connect and Studio rely on settings (AI autonomy vs reach into the plant · four products)*
 
-Sandboxed autonomy\
-Highest exposure\
-Contained\
-Plant reach, gated\
-Coilmind · inner model acts; simulator only\
-TIA MCP · reads plant; writes need 3 gates\
-T-IA Connect · 134 unapproved writes; 1-click download\
-AnyAutomation · Studio · asks per tool · by default · if auto-approve\
-Reach into the plant\
-project and simulator only\
-writes to live PLCs\
-Default AI autonomy\
-every write gated\
-acts without asking\
+Sandboxed autonomy<br>
+Highest exposure<br>
+Contained<br>
+Plant reach, gated<br>
+Coilmind · inner model acts; simulator only<br>
+TIA MCP · reads plant; writes need 3 gates<br>
+T-IA Connect · 134 unapproved writes; 1-click download<br>
+AnyAutomation · Studio · asks per tool · by default · if auto-approve<br>
+Reach into the plant<br>
+project and simulator only<br>
+writes to live PLCs<br>
+Default AI autonomy<br>
+every write gated<br>
+acts without asking<br>
 Positions are qualitative, from each vendor's documented defaults (Dec 2026).
 
 Coilmind limits reach; TIA MCP limits both by default; Studio’s position depends on how its approvals are set; T-IA Connect’s defaults sit in the riskiest corner unless approvals or a proxy are added. For safety-first use, every product should be configured into the lower half: the programmer gates every write, and nothing reaches the plant through the AI.
@@ -218,9 +218,9 @@ The AI makes each step faster but owns none of them. A team that follows this mo
 
 This note synthesises four reports written from the vendors’ public material on 2026-12-26. Each lists its own sources:
 
-- [TIA MCP (Benešl Automation) technical due diligence report](https://claude.ai/artifact/AULEfstXwJZkc5x1BMLZsn)
-- [T-IA Connect vs TIA MCP](https://claude.ai/artifact/7QRdGmL73J8sQR5y3FBY3E)
-- [AnyAutomation Studio vs TIA MCP](https://claude.ai/artifact/2MmV2RYBtkTqRqmPDhHoMM)
-- [Coilmind vs TIA MCP](https://claude.ai/artifact/AY3joxYUvj8BFodLHPHjR9): based on search excerpts and competitor pages, because the vendor site blocks automated access
+- [TIA MCP (Benešl Automation) technical due diligence report](tia_mcp_benesl_automation_technical_due_diligence_report.md)
+- [T-IA Connect vs TIA MCP](t_ia_connect_vs_tia_mcp_technical_due_diligence_comparison.md)
+- [AnyAutomation Studio vs TIA MCP](anyautomation_studio_vs_tia_mcp_technical_due_diligence_comparison.md)
+- [Coilmind vs TIA MCP](coilmind_vs_tia_mcp_technical_due_diligence_comparison.md): based on search excerpts and competitor pages, because the vendor site blocks automated access
 
 No product was installed or tested. Statements about defaults and gates reflect vendor documentation as of that date.

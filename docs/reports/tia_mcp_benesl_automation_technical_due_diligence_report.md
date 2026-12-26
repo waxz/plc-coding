@@ -176,22 +176,22 @@ Everything except the cloud AI, the plant PLCs and the licence server runs on on
 
 *Diagram: TIA MCP sits between the AI and TIA Portal; plant writes stay off by default (TIA MCP architecture · reconstructed from vendor pages)*
 
-Engineering workstation, Windows 10/11\
-TIA MCP (Python, local)\
-Tool core · 607 tools in profiles · lock, snapshots, plans · audit log, Git export\
-Web UI and copilot · 127.0.0.1:8000 with token · Dashboard, Workplans\
-Remote MCP endpoint · 127.0.0.1:8765/mcp · read-only by default\
-TIA Portal V17–V21.1 · Openness API (.NET) · Siemens.Engineering.dll · loaded through pythonnet\
-TIA-MCP Copilot add-in · runs inside TIA, read-only · passes the selection\
-PLCSIM Advanced, SIMIT · Simulation .NET API, SIMIT RCI\
-WinCC Unified runtime · GraphQL, Open Pipe, Playwright\
-Plant PLCs · S7-1500, S7-1200, S7-300/400 · read: OPC UA, Web API, PUT/GET · download, live write: off by default\
-benesl-automation.cz · licence activation · signed updates · telemetry, on by default\
-Local MCP clients · Claude, Cursor, VS Code · Codex, Gemini CLI · same PC, stdio\
-Copilot model · cloud key in .env, or · Ollama, LM Studio, vLLM\
-Cloud MCP clients · ChatGPT, Claude.ai, · M365 Copilot · via tunnel and OAuth\
-Openness\
-plant network\
+Engineering workstation, Windows 10/11<br>
+TIA MCP (Python, local)<br>
+Tool core · 607 tools in profiles · lock, snapshots, plans · audit log, Git export<br>
+Web UI and copilot · 127.0.0.1:8000 with token · Dashboard, Workplans<br>
+Remote MCP endpoint · 127.0.0.1:8765/mcp · read-only by default<br>
+TIA Portal V17–V21.1 · Openness API (.NET) · Siemens.Engineering.dll · loaded through pythonnet<br>
+TIA-MCP Copilot add-in · runs inside TIA, read-only · passes the selection<br>
+PLCSIM Advanced, SIMIT · Simulation .NET API, SIMIT RCI<br>
+WinCC Unified runtime · GraphQL, Open Pipe, Playwright<br>
+Plant PLCs · S7-1500, S7-1200, S7-300/400 · read: OPC UA, Web API, PUT/GET · download, live write: off by default<br>
+benesl-automation.cz · licence activation · signed updates · telemetry, on by default<br>
+Local MCP clients · Claude, Cursor, VS Code · Codex, Gemini CLI · same PC, stdio<br>
+Copilot model · cloud key in .env, or · Ollama, LM Studio, vLLM<br>
+Cloud MCP clients · ChatGPT, Claude.ai, · M365 Copilot · via tunnel and OAuth<br>
+Openness<br>
+plant network<br>
 HTTPS
 
 The tool core is the trust boundary: the write lock, snapshots and plans are enforced there, whichever client calls. Ports 8000 and 8765, pythonnet and the add-in are stated by the vendor. The stdio transport for local clients is inferred.

@@ -1,0 +1,14 @@
+title: "AI for PLC programming: survey and business plan"
+description: "Competitor due diligence, an engineer survey and a business plan for a safety-first AI assistant for Siemens TIA Portal"
+theme: minima
+markdown: kramdown
+plugins:
+  - jekyll-relative-links
+  - jekyll-optional-front-matter
+  - jekyll-titles-from-headings
+relative_links:
+  enabled: true
+  collections: false
+kramdown:
+  input: GFM
+  hard_wrap: false

@@ -1,6 +1,6 @@
 # Competitor analysis and business plan: AI for PLC programming (slide outline)
 
-Generated from `deck/slides/*.html` in deck order (69 slides). Each slide: headline, on-slide text, speaker notes. Survey charts are in `market_survey/figures/`.
+Generated from [`deck/slides/*.html`](https://github.com/waxz/plc-coding/blob/main/deck/slides) in deck order (69 slides). Each slide: headline, on-slide text, speaker notes. Survey charts are on the [market survey](market-survey.md) page.
 
 
 ## 1. A safety-first AI assistant for TIA Portal

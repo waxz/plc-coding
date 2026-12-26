@@ -35,7 +35,7 @@ Dec 26, 2026
 
 ## Scope, method and evidence levels
 
-This comparison applies the method of the [TIA MCP due diligence report](https://claude.ai/artifact/AULEfstXwJZkc5x1BMLZsn) to AnyAutomation Studio. It covers all 118 English pages in the anyautomation.ch sitemap (product pages, 70 documentation pages, blog guides, legal pages) and the site’s 119 KB `llms.txt`, all fetched on 2026-12-26. T-IA Connect appears as a third column where it helps, with figures from the [T-IA Connect comparison](https://claude.ai/artifact/7QRdGmL73J8sQR5y3FBY3E). No product was installed or run, and no vendor was contacted.
+This comparison applies the method of the [TIA MCP due diligence report](tia_mcp_benesl_automation_technical_due_diligence_report.md) to AnyAutomation Studio. It covers all 118 English pages in the anyautomation.ch sitemap (product pages, 70 documentation pages, blog guides, legal pages) and the site’s 119 KB `llms.txt`, all fetched on 2026-12-26. T-IA Connect appears as a third column where it helps, with figures from the [T-IA Connect comparison](t_ia_connect_vs_tia_mcp_technical_due_diligence_comparison.md). No product was installed or run, and no vendor was contacted.
 
 **Evidence levels** are the same as in the earlier reports:
 
@@ -134,26 +134,26 @@ Studio is one desktop IDE that holds the agent, the Openness tools, its own PLC 
 
 *Diagram: Studio puts the agent, Openness and its own PLC clients in one desktop app (AnyAutomation Studio architecture · reconstructed from vendor pages)*
 
-Engineering workstation, Windows 10/11\
-AnyAutomation Studio (desktop IDE)\
-AI agent and chat · per-tool approvals · diff before import · skills, sub-agents\
-MCP client · external stdio/HTTP · servers, GitHub MCP · not an MCP server\
-TIA tools (Openness) · V15–V21, import, compile · offline .ap reader\
-PLC clients · S7 Native (TLS), OPC UA · MQTT, trace, logger\
-Test runner · PLCSIM or real S7 PLC · tia-test-runner CLI\
-Other platforms · CODESYS, OMRON, ABB · EPLAN P8, FUXA SCADA\
-Visual Context · reads and clicks apps\
-Secrets · OS vault, AES-256 vault\
-TIA Portal V15–V21 · Openness API · downloads go through TIA\
-PLCSIM Advanced · instances, live tags, tests\
-Vendor tools on the PC · CODESYS IDE, Sysmac Studio · RobotStudio, EPLAN P8\
-Allowlisted apps · clicks after confirmation\
-Plant controllers · S7-1200/1500, CODESYS · ABB IRC5, OmniCore\
-AI providers · Claude, GPT, Gemini… · or Ollama, vLLM\
-MCP servers · user-added, stdio · or HTTP\
+Engineering workstation, Windows 10/11<br>
+AnyAutomation Studio (desktop IDE)<br>
+AI agent and chat · per-tool approvals · diff before import · skills, sub-agents<br>
+MCP client · external stdio/HTTP · servers, GitHub MCP · not an MCP server<br>
+TIA tools (Openness) · V15–V21, import, compile · offline .ap reader<br>
+PLC clients · S7 Native (TLS), OPC UA · MQTT, trace, logger<br>
+Test runner · PLCSIM or real S7 PLC · tia-test-runner CLI<br>
+Other platforms · CODESYS, OMRON, ABB · EPLAN P8, FUXA SCADA<br>
+Visual Context · reads and clicks apps<br>
+Secrets · OS vault, AES-256 vault<br>
+TIA Portal V15–V21 · Openness API · downloads go through TIA<br>
+PLCSIM Advanced · instances, live tags, tests<br>
+Vendor tools on the PC · CODESYS IDE, Sysmac Studio · RobotStudio, EPLAN P8<br>
+Allowlisted apps · clicks after confirmation<br>
+Plant controllers · S7-1200/1500, CODESYS · ABB IRC5, OmniCore<br>
+AI providers · Claude, GPT, Gemini… · or Ollama, vLLM<br>
+MCP servers · user-added, stdio · or HTTP<br>
 Licence server · IDs and timestamp · no telemetry
 
-The plant link runs straight from Studio’s S7 and OPC UA clients, not through TIA Portal, which is why its approval settings matter. Compared with the [TIA MCP architecture](https://claude.ai/artifact/AULEfstXwJZkc5x1BMLZsn), Studio replaces “your AI client plus a server” with one IDE. It adds CODESYS, OMRON, ABB, EPLAN and offline project reading, but has no TIA add-in, CPU Web API or Unified runtime link.
+The plant link runs straight from Studio’s S7 and OPC UA clients, not through TIA Portal, which is why its approval settings matter. Compared with the [TIA MCP architecture](tia_mcp_benesl_automation_technical_due_diligence_report.md), Studio replaces “your AI client plus a server” with one IDE. It adds CODESYS, OMRON, ABB, EPLAN and offline project reading, but has no TIA add-in, CPU Web API or Unified runtime link.
 
 ## Security, safety and OT risk compared
 
@@ -229,7 +229,7 @@ Studio’s EULA is the most detailed of the three and the most restrictive on wh
 9. Can the EU AI Act high-risk restriction be waived or scoped for utilities that do their own risk assessment?
 10. Do the Claude and ChatGPT subscription sign-ins comply with those providers’ current terms for third-party apps?
 
-**Questions still open for TIA MCP** are in the [TIA MCP report](https://claude.ai/artifact/AULEfstXwJZkc5x1BMLZsn). The out-of-band “Allow Once” window in AnyAutomation’s MCP product is a useful benchmark for TIA MCP’s device-name confirmation.
+**Questions still open for TIA MCP** are in the [TIA MCP report](tia_mcp_benesl_automation_technical_due_diligence_report.md). The out-of-band “Allow Once” window in AnyAutomation’s MCP product is a useful benchmark for TIA MCP’s device-name confirmation.
 
 ## Appendix: sources
 

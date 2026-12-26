@@ -24,7 +24,7 @@ Source: https://www.cmu.edu/swartz-center-for-entrepreneurship/assets/Olympus%20
 | The customer's current way of working counts as competition | Five AI tools only | Add a "how customers solve this today" slide: manual work, in-house Openness scripts, general chatbots, outsourcing, other vendors' assistants (Rockwell, Schneider, Beckhoff, Keyence, Copia), free community TIA MCP servers |
 | Compete on 2 of 3 | Not stated | State quality (verified safety) plus service (plant testing); accept that we are not the cheapest |
 | Unfair advantage | Simulator and assets | Ask honestly whether it can be copied (Siemens owns SIMIT and PLCSIM); the durable part may be the asset library and domain know-how |
-| Interviews first | Website evidence only | Add a customer-discovery plan; see `../market_survey/` for the anecdotal start |
+| Interviews first | Website evidence only | Add a customer-discovery plan; see the [market survey](market-survey.md) for the start |
 | Investor summary vs research matrix | 60 slides | Move the rating and loop tables to an appendix |
 | Benefits sell | Mostly features | Restate as benefits: fewer faults reach the plant, shorter commissioning on site, an audit trail for sign-off |
 | Failed competitors | Not done | Look for PLC code generators or copilots that have stopped |

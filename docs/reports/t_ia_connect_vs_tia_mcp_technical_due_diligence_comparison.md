@@ -34,7 +34,7 @@ Dec 26, 2026
 
 ## Scope, method and evidence levels
 
-This comparison applies the method of the [TIA MCP due diligence report](https://claude.ai/artifact/AULEfstXwJZkc5x1BMLZsn) to T-IA Connect by FeelAutom SAS. It covers all 49 English pages linked from t-ia-connect.com, plus its machine-readable `llms.txt`, all fetched on 2026-12-26. The TIA MCP figures come from that report, which used the same date. Neither product was installed or run, and neither vendor was contacted.
+This comparison applies the method of the [TIA MCP due diligence report](tia_mcp_benesl_automation_technical_due_diligence_report.md) to T-IA Connect by FeelAutom SAS. It covers all 49 English pages linked from t-ia-connect.com, plus its machine-readable `llms.txt`, all fetched on 2026-12-26. The TIA MCP figures come from that report, which used the same date. Neither product was installed or run, and neither vendor was contacted.
 
 **T-IA Connect pages read:** home, Features, MCP server, comparison, Pricing (day pass and monthly), How the Copilot works, API reference, REST API, Siemens PLC API, Openness, compatibility matrix, Agent Gateway (zero trust), MCP broker help, SmartScreen help, on-premise AI, code generation, SCL generation, V19 AI generation, Claude, ChatGPT, AI assistant, Siemens Copilot alternative, source control, test harness, SIMATIC AX, VS Code extension, C# guide, instructions guide, integration, tutorials, video tutorials, classroom, students, partners, reviews, offers, blog, about, security, privacy, terms, sales terms, refunds, legal notice, support, contact, FAQ and sitemap. Links are in the appendix.
 
@@ -146,23 +146,23 @@ T-IA Connect is one .NET service with three front ends (MCP broker, REST API, Co
 
 *Diagram: T-IA Connect exposes Openness as REST and MCP; plant download needs one approval (T-IA Connect architecture · reconstructed from vendor pages)*
 
-Engineering workstation or VM, Windows\
-T-IA Connect (.NET)\
-MCP broker · localhost:9000/mcp · routes to project · instances 9001, 9002…\
-REST API · 577 endpoints, Swagger · job queue, SignalR · access key, usage limits\
-Copilot and Workplans · BYOK keys in DPAPI · 128-tool selection · Approval Center rules\
-Embedded Git · LibGit2Sharp, SimaticML\
-TIA Portal V17–V21 · Openness API (.NET) · instance per project\
-PLCSIM Advanced · 45 tools, test harness\
-CODESYS V3 · 20 tools, projects and POUs\
-MCP clients · Claude, Cursor, VS Code · stdio via McpBridge.exe · or HTTP, X-API-KEY\
-Scripts, CI, MES · Python, PowerShell · Jenkins, GitLab CI · HTTP and JSON\
-VS Code extension · SCL and STL editor · REST client\
-Plant PLCs · Openness online only · download: 1 approval\
-LLM provider · cloud API or Ollama · BYOK, direct call\
+Engineering workstation or VM, Windows<br>
+T-IA Connect (.NET)<br>
+MCP broker · localhost:9000/mcp · routes to project · instances 9001, 9002…<br>
+REST API · 577 endpoints, Swagger · job queue, SignalR · access key, usage limits<br>
+Copilot and Workplans · BYOK keys in DPAPI · 128-tool selection · Approval Center rules<br>
+Embedded Git · LibGit2Sharp, SimaticML<br>
+TIA Portal V17–V21 · Openness API (.NET) · instance per project<br>
+PLCSIM Advanced · 45 tools, test harness<br>
+CODESYS V3 · 20 tools, projects and POUs<br>
+MCP clients · Claude, Cursor, VS Code · stdio via McpBridge.exe · or HTTP, X-API-KEY<br>
+Scripts, CI, MES · Python, PowerShell · Jenkins, GitLab CI · HTTP and JSON<br>
+VS Code extension · SCL and STL editor · REST client<br>
+Plant PLCs · Openness online only · download: 1 approval<br>
+LLM provider · cloud API or Ollama · BYOK, direct call<br>
 FeelAutom servers · online activation · usage stats, LLM tips
 
-Ports 9000 and 9001+, McpBridge.exe, LibGit2Sharp, DPAPI and SignalR are stated by the vendor; one TIA process per project instance is inferred from the broker design. Compared with the [TIA MCP architecture](https://claude.ai/artifact/AULEfstXwJZkc5x1BMLZsn), it adds a REST front end and CODESYS. It lacks the TIA add-in, the OPC UA, Web API and PUT/GET connectors to the plant, and the Unified runtime link.
+Ports 9000 and 9001+, McpBridge.exe, LibGit2Sharp, DPAPI and SignalR are stated by the vendor; one TIA process per project instance is inferred from the broker design. Compared with the [TIA MCP architecture](tia_mcp_benesl_automation_technical_due_diligence_report.md), it adds a REST front end and CODESYS. It lacks the TIA add-in, the OPC UA, Web API and PUT/GET connectors to the plant, and the Unified runtime link.
 
 ## Security, safety and OT risk compared
 
@@ -246,11 +246,11 @@ The contract terms are close; the differences are price, offline use and code ac
 9. Is a TIA Portal add-in planned? Is reading live values through OPC UA or the Web API planned?
 10. Which code-signing certificate signs the installer and the MCP bridge?
 
-**Questions still open for TIA MCP** are in the [TIA MCP report](https://claude.ai/artifact/AULEfstXwJZkc5x1BMLZsn): the acceptance matrix, how the device-name confirmation is collected, defences against prompt injection, and telemetry tied to the order number.
+**Questions still open for TIA MCP** are in the [TIA MCP report](tia_mcp_benesl_automation_technical_due_diligence_report.md): the acceptance matrix, how the device-name confirmation is collected, defences against prompt injection, and telemetry tied to the order number.
 
 ## Appendix: sources
 
-All pages below were fetched on 2026-12-26 and returned HTTP 200. The TIA MCP sources are listed in the [TIA MCP report](https://claude.ai/artifact/AULEfstXwJZkc5x1BMLZsn).
+All pages below were fetched on 2026-12-26 and returned HTTP 200. The TIA MCP sources are listed in the [TIA MCP report](tia_mcp_benesl_automation_technical_due_diligence_report.md).
 
 | T-IA Connect page | What it contributed |
 | --- | --- |

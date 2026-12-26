@@ -44,7 +44,7 @@ The Coilmind facts below therefore come from four kinds of secondary source:
 | Third-party article | [“Two Routes to Connect AI to TIA Portal”](https://dev.to/tiaforge/two-routes-to-connect-ai-to-tia-portal-6-tools-and-only-4-can-write-lad-534h), DEV Community, 5 Nov 2026, fetched | Written by tia-forge, maker of the competing TiaLink; vendor pages read 2 Oct and 25 Oct 2026 |
 | Inferred | Reconstructed from the Siemens interfaces available | As in the earlier reports |
 
-The TIA MCP, AnyAutomation Studio and T-IA Connect figures come from the earlier reports: [TIA MCP](https://claude.ai/artifact/AULEfstXwJZkc5x1BMLZsn), [T-IA Connect](https://claude.ai/artifact/7QRdGmL73J8sQR5y3FBY3E) and [AnyAutomation Studio](https://claude.ai/artifact/2MmV2RYBtkTqRqmPDhHoMM). Before relying on any Coilmind claim here, open the cited Coilmind page in a browser.
+The TIA MCP, AnyAutomation Studio and T-IA Connect figures come from the earlier reports: [TIA MCP](tia_mcp_benesl_automation_technical_due_diligence_report.md), [T-IA Connect](t_ia_connect_vs_tia_mcp_technical_due_diligence_comparison.md) and [AnyAutomation Studio](anyautomation_studio_vs_tia_mcp_technical_due_diligence_comparison.md). Before relying on any Coilmind claim here, open the cited Coilmind page in a browser.
 
 ## Vendor and product overview
 
@@ -116,20 +116,20 @@ Coilmind puts a second AI model of its own between the engineer (or an outer age
 
 *Diagram: Coilmind runs its own model between your agent and TIA Portal (Coilmind architecture · reconstructed from search excerpts and competitor pages)*
 
-Engineering workstation, Windows\
-Coilmind app\
-Task engine · inner AI model plans · and runs the task · compile gate on blocks\
-Local MCP server · takes whole tasks, · not raw Openness · calls\
-Snapshots · blocks, HMI screens only\
-TIA Portal V17–V21 · Openness · attaches to open project\
-PLCSIM Advanced · unit tests, V3–V6 stated\
-You, in the app · chat and dashboards\
-Outer agent · Claude Code, Codex, · Claude Desktop, · OpenCode\
-AI inference · DeepInfra, Fireworks (US) · or own key, or Ollama\
-Licence server · 14-day offline grace\
+Engineering workstation, Windows<br>
+Coilmind app<br>
+Task engine · inner AI model plans · and runs the task · compile gate on blocks<br>
+Local MCP server · takes whole tasks, · not raw Openness · calls<br>
+Snapshots · blocks, HMI screens only<br>
+TIA Portal V17–V21 · Openness · attaches to open project<br>
+PLCSIM Advanced · unit tests, V3–V6 stated<br>
+You, in the app · chat and dashboards<br>
+Outer agent · Claude Code, Codex, · Claude Desktop, · OpenCode<br>
+AI inference · DeepInfra, Fireworks (US) · or own key, or Ollama<br>
+Licence server · 14-day offline grace<br>
 Real PLCs · never downloaded · no connection
 
-With the default bundled model, the task engine’s prompts and project context go to US inference providers; with your own key or Ollama they go where you choose. Compared with the [TIA MCP architecture](https://claude.ai/artifact/AULEfstXwJZkc5x1BMLZsn), it has fewer parts: no web UI, add-in, live-plant connectors or Git. The inner model makes delegated tasks harder for the outer agent to inspect step by step. The internal component split shown is inferred from the vendor’s descriptions.
+With the default bundled model, the task engine’s prompts and project context go to US inference providers; with your own key or Ollama they go where you choose. Compared with the [TIA MCP architecture](tia_mcp_benesl_automation_technical_due_diligence_report.md), it has fewer parts: no web UI, add-in, live-plant connectors or Git. The inner model makes delegated tasks harder for the outer agent to inspect step by step. The internal component split shown is inferred from the vendor’s descriptions.
 
 ## Security, safety and OT risk compared
 
