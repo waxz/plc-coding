@@ -1,0 +1,131 @@
+{
+  "v": 5,
+  "attachments": {},
+  "cover": "cover",
+  "createdOnFiles": {
+    "at": "2026-12-25T18:48:39.175Z",
+    "v": 1
+  },
+  "designSystems": [],
+  "faces": {
+    "inter": {
+      "family": "Inter",
+      "href": "https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300..700&family=Inter:wght@400;600&display=swap"
+    },
+    "space-grotesk": {
+      "family": "Space Grotesk",
+      "href": "https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300..700&family=Inter:wght@400;600&display=swap"
+    }
+  },
+  "format": {
+    "shared": [
+      "project/deck.css"
+    ],
+    "v": 1
+  },
+  "lists": "css",
+  "order": [
+    "cover",
+    "b_plc",
+    "b_make",
+    "b_why",
+    "b_ai",
+    "b_terms",
+    "shift",
+    "market",
+    "landscape",
+    "viewpoint",
+    "summary",
+    "positioning",
+    "philosophy",
+    "principle",
+    "hazards",
+    "costfloor",
+    "fit",
+    "rating_method",
+    "rubric",
+    "scorecard",
+    "review_loop",
+    "p_tiamcp",
+    "t_tiamcp",
+    "tiamcp",
+    "tiamcp_rating",
+    "tiamcp_loop",
+    "p_tiaconnect",
+    "t_tiaconnect",
+    "tiaconnect",
+    "tiaconnect_rating",
+    "tiaconnect_loop",
+    "p_anyautomation",
+    "t_anyautomation",
+    "anyautomation",
+    "anyautomation_rating",
+    "anyautomation_loop",
+    "p_coilmind",
+    "coilmind",
+    "coilmind_rating",
+    "coilmind_loop",
+    "p_eigen",
+    "eigen",
+    "eigen_rating",
+    "eigen_loop",
+    "gap",
+    "proposal",
+    "n_today",
+    "flexible",
+    "rules",
+    "n_vc",
+    "simulator",
+    "assets",
+    "evalflow",
+    "workflow",
+    "compare",
+    "bottleneck",
+    "business",
+    "roadmap",
+    "risks",
+    "ask"
+  ],
+  "sections": {
+    "s0": {
+      "description": "Background: what a PLC does, how PLC software is made, why it is safety-critical, and how an AI reaches it",
+      "start": "b_plc"
+    },
+    "s1": {
+      "description": "The question: what changes when PLC engineering becomes agentic",
+      "start": "cover"
+    },
+    "s2": {
+      "before": "landscape",
+      "description": "Traditional versus agentic workflow, and the market timeline",
+      "seq": 0,
+      "start": "shift"
+    },
+    "s3": {
+      "before": null,
+      "description": "The products under one viewpoint, key findings and positioning",
+      "start": "landscape"
+    },
+    "s4": {
+      "description": "Design philosophies and a fair principle: same hazards, graded mitigation, then fit for the job",
+      "start": "philosophy"
+    },
+    "s5": {
+      "description": "Rating method and score sheet, then each competitor as a closed loop: promise, assessment, rating table, reasons and our response",
+      "start": "rating_method"
+    },
+    "s6": {
+      "description": "The gap: review and release are left to the customer",
+      "start": "gap"
+    },
+    "s7": {
+      "description": "Our proposal, where we honestly are today, and how plant simulation fits",
+      "start": "proposal"
+    },
+    "s8": {
+      "description": "Business model, plan, risks and the decision we need",
+      "start": "business"
+    }
+  },
+  "title": "AI for TIA Portal: competitor analysis and business plan"
+}

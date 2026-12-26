@@ -1,0 +1,34 @@
+<section id="positioning">
+<p class="eyebrow">Positioning</p>
+<h2>Where each tool sits on autonomy and plant reach</h2>
+<div style="position:absolute; left:128px; top:280px; width:960px; height:560px; background:#FFFDF9; border:2px solid #C9C3B6; box-sizing:border-box;"></div>
+<div style="position:absolute; left:607px; top:282px; width:2px; height:556px; background:#E2DED4;"></div>
+<div style="position:absolute; left:130px; top:559px; width:956px; height:2px; background:#E2DED4;"></div>
+<p style="position:absolute; left:148px; top:294px; width:320px; font-size:24px; color:#5F6878;">Sandboxed autonomy</p>
+<p style="position:absolute; left:748px; top:294px; width:320px; font-size:24px; color:#5F6878; text-align:right;">Highest exposure</p>
+<p style="position:absolute; left:148px; top:800px; width:200px; font-size:24px; color:#5F6878;">Contained</p>
+<p style="position:absolute; left:748px; top:800px; width:320px; font-size:24px; color:#5F6878; text-align:right;">Plant reach, gated</p>
+<p style="position:absolute; left:128px; top:236px; width:900px; font-size:24px; font-weight:600; color:#18212F;">Default AI autonomy (low → high, upwards)</p>
+<p style="position:absolute; left:128px; top:852px; width:960px; font-size:24px; font-weight:600; color:#18212F;">Reach into the plant (project only → writes to live PLCs)</p>
+<x-shape kind="ellipse" style="position:absolute; left:258px; top:423px; width:28px; height:28px; background:#FFFDF9; border:4px solid #18212F;"></x-shape>
+<p style="position:absolute; left:300px; top:416px; width:300px; font-size:24px; line-height:1.25;"><b style="color:#18212F; font-size:26px;">Coilmind</b><br>simulator only</p>
+<x-shape kind="ellipse" style="position:absolute; left:930px; top:389px; width:28px; height:28px; background:#FFFDF9; border:4px solid #18212F;"></x-shape>
+<p style="position:absolute; left:556px; top:382px; width:360px; font-size:24px; line-height:1.25; text-align:right;"><b style="color:#18212F; font-size:26px;">T-IA Connect</b><br>fewest default gates</p>
+<x-shape kind="ellipse" style="position:absolute; left:546px; top:658px; width:28px; height:28px; background:#FFFDF9; border:4px solid #18212F;"></x-shape>
+<p style="position:absolute; left:176px; top:651px; width:360px; font-size:24px; line-height:1.25; text-align:right;"><b style="color:#18212F; font-size:26px;">TIA MCP</b><br>plant writes need 3 gates</p>
+<x-shape kind="ellipse" style="position:absolute; left:930px; top:703px; width:28px; height:28px; background:#FFFDF9; border:4px solid #18212F;"></x-shape>
+<p style="position:absolute; left:556px; top:696px; width:360px; font-size:24px; line-height:1.25; text-align:right;"><b style="color:#18212F; font-size:26px;">AnyAutomation Studio</b><br>asks per tool</p>
+<div style="position:absolute; left:942px; top:520px; width:4px; height:170px; background:#8A8F99;"></div>
+<x-shape kind="arrow-up" style="position:absolute; left:932px; top:496px; width:24px; height:30px; background:#8A8F99;"></x-shape>
+<p style="position:absolute; left:700px; top:580px; width:220px; font-size:24px; color:#5F6878; text-align:right;">if auto-approve</p>
+<x-shape kind="ellipse" style="position:absolute; left:450px; top:574px; width:28px; height:28px; background:#FFFDF9; border:4px solid #18212F;"></x-shape>
+<p style="position:absolute; left:128px; top:567px; width:310px; font-size:24px; line-height:1.25; text-align:right;"><b style="color:#18212F; font-size:26px;">Siemens Eigen</b><br>asks permission</p>
+<x-shape kind="diamond" style="position:absolute; left:398px; top:766px; width:36px; height:36px; background:#12707F;"></x-shape>
+<p style="position:absolute; left:446px; top:760px; width:300px; font-size:24px; line-height:1.25;"><b style="color:#12707F; font-size:26px;">Our project</b><br>planned: every write gated</p>
+<div style="position:absolute; left:1150px; top:280px; width:642px; display:flex; flex-direction:column; gap:24px;">
+<div class="card"><h3>Reading the map</h3><p>Risk grows with what the AI may do without asking and how close it gets to a running machine.</p></div>
+<div class="card ours"><h3 style="color:#12707F;">Where we aim</h3><p>Bottom left by design: the programmer gates every write, and the product has no way to write to a PLC at all.</p></div>
+</div>
+<div class="foot"><p>Positions are qualitative, from each vendor’s documented defaults (Dec 2026)</p><p class="pg"></p></div>
+<aside>This map places the tools on two axes. Upwards: how much the AI may do without asking. To the right: how close it gets to a running machine. Coilmind stays in the simulator but its own model acts on whole tasks. T-IA Connect has the fewest gates by default, which suits scripted pipelines but puts more on the customer. TIA MCP reads the plant but gates every write. AnyAutomation Studio asks per tool, unless someone turns on auto-approve. Siemens Eigen sits in the middle: it acts autonomously but asks permission first, and documents no live-plant tools. Our planned design aims for the bottom left, not by setting: every write is gated by the programmer, and our product has no path to write to a PLC at all.</aside>
+</section>

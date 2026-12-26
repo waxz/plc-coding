@@ -1,0 +1,23 @@
+<section id="b_make">
+<p class="eyebrow">Background 2 · the work</p>
+<h2>How PLC software is made today, and where mistakes are caught</h2>
+<div style="position:absolute; left:128px; top:290px; width:1664px; display:grid; grid-template-columns:repeat(7,1fr); gap:14px;">
+<div class="card" style="padding:18px;"><h3 style="font-size:24px;">1 · Specify</h3><p style="font-size:20px; margin-top:8px;">Customer spec, I/O list, sequence</p></div>
+<div class="card" style="padding:18px;"><h3 style="font-size:24px;">2 · Write</h3><p style="font-size:20px; margin-top:8px;">Ladder, FBD or SCL code in TIA Portal</p></div>
+<div class="card" style="padding:18px;"><h3 style="font-size:24px;">3 · Compile</h3><p style="font-size:20px; margin-top:8px;">TIA Portal checks syntax and types</p></div>
+<div class="card" style="padding:18px;"><h3 style="font-size:24px;">4 · Simulate</h3><p style="font-size:20px; margin-top:8px;">PLCSIM: a virtual PLC, usually without the plant</p></div>
+<div class="card" style="padding:18px;"><h3 style="font-size:24px;">5 · FAT</h3><p style="font-size:20px; margin-top:8px;">Factory acceptance test at the builder, with the customer</p></div>
+<div class="card" style="padding:18px;"><h3 style="font-size:24px;">6 · Commission</h3><p style="font-size:20px; margin-top:8px;">Download on site, tune, site acceptance (SAT)</p></div>
+<div class="card" style="padding:18px;"><h3 style="font-size:24px;">7 · Run, change</h3><p style="font-size:20px; margin-top:8px;">Diagnose stops; small changes for years</p></div>
+</div>
+<p style="position:absolute; left:128px; top:556px; font-size:24px; color:#18212F;"><b>What each step catches</b></p>
+<div style="position:absolute; left:128px; top:598px; width:1664px; display:grid; grid-template-columns:repeat(7,1fr); gap:14px;">
+<p style="font-size:20px;">Missing functions</p><p style="font-size:20px;">Logic the engineer can see</p><p style="font-size:20px;">Typos, wrong types</p><p style="font-size:20px;">Wrong logic, if tests exist</p><p style="font-size:20px;">Wrong sequences on the real machine</p><p style="font-size:20px;">Timing, wiring, real sensors</p><p style="font-size:20px;">Rare faults, wear</p>
+</div>
+<svg width="1664" height="170" viewBox="0 0 1664 170" aria-label="Qualitative bars: the cost of fixing a mistake rises at each later step" style="position:absolute; left:128px; top:700px;">
+<g fill="#A4561A"><rect x="0" y="150" width="226" height="20" rx="4" fill-opacity="0.35"/><rect x="240" y="140" width="226" height="30" rx="4" fill-opacity="0.45"/><rect x="480" y="132" width="226" height="38" rx="4" fill-opacity="0.55"/><rect x="720" y="115" width="226" height="55" rx="4" fill-opacity="0.65"/><rect x="960" y="80" width="226" height="90" rx="4" fill-opacity="0.8"/><rect x="1200" y="30" width="226" height="140" rx="4" fill-opacity="0.9"/><rect x="1440" y="10" width="224" height="160" rx="4"/></g>
+</svg>
+<p style="position:absolute; left:128px; top:690px; width:900px; font-size:24px; color:#18212F;"><b>Cost to fix a mistake</b> rises with every step: on site, a bug stops a line and people wait next to it</p>
+<div class="foot"><p>Typical flow for machine builders and integrators; bars are qualitative, not measured</p><p class="pg"></p></div>
+<aside>Here is how PLC software is made today, by a machine builder or an integrator. Someone writes the specification and the list of inputs and outputs. An engineer writes the code in TIA Portal, in ladder diagrams or in SCL, a text language. TIA Portal compiles it, which catches typing mistakes. The engineer can run it on PLCSIM, a virtual PLC, but usually without any model of the machine, so only some logic errors show up. The real test comes at the factory acceptance test, on the real machine with the customer, and then on site, at commissioning. The later a mistake is found, the more it costs: on site a bug stops a production line. AI tools mostly speed up steps two to four. The question is what they do to the steps after.</aside>
+</section>

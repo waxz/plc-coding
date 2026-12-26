@@ -1,0 +1,24 @@
+<section id="evalflow">
+<p class="eyebrow">The plant evaluation workflow</p>
+<h2>From a layout to evidence in the release record</h2>
+<div style="display:flex; align-items:stretch; margin-top:36px;">
+<div class="card ours" style="flex:1; padding:20px 22px;"><p class="pill teal">built</p><h3 style="margin-top:12px; font-size:28px;">1 · Build the plant</h3><p style="font-size:24px;">from the library or a DXF layout</p></div>
+<x-connector head="end" style="width:40px; height:0; align-self:center; color:#8A8F99; border-width:3px;"></x-connector>
+<div class="card ours" style="flex:1; padding:20px 22px;"><p class="pill teal">built</p><h3 style="margin-top:12px; font-size:28px;">2 · Map the I/O</h3><p style="font-size:24px;">channels and a checked I/O map</p></div>
+<x-connector head="end" style="width:40px; height:0; align-self:center; color:#8A8F99; border-width:3px;"></x-connector>
+<div class="card ours" style="flex:1; padding:20px 22px;"><p class="pill teal">built</p><h3 style="margin-top:12px; font-size:28px;">3 · Generate I/O code</h3><p style="font-size:24px;">ST plus unit-test vectors</p></div>
+<x-connector head="end" style="width:40px; height:0; align-self:center; color:#8A8F99; border-width:3px;"></x-connector>
+<div class="card ours" style="flex:1; padding:20px 22px;"><p class="pill teal">built</p><h3 style="margin-top:12px; font-size:28px;">4 · Run the real program</h3><p style="font-size:24px;">PLCSIM or a real CPU</p></div>
+<x-connector head="end" style="width:40px; height:0; align-self:center; color:#8A8F99; border-width:3px;"></x-connector>
+<div class="card" style="flex:1; padding:20px 22px;"><p class="pill">planned</p><h3 style="margin-top:12px; font-size:28px;">5 · Play scenarios</h3><p style="font-size:24px;">faults, jams, restarts, peak load</p></div>
+<x-connector head="end" style="width:40px; height:0; align-self:center; color:#8A8F99; border-width:3px;"></x-connector>
+<div class="card" style="flex:1; padding:20px 22px;"><p class="pill">planned</p><h3 style="margin-top:12px; font-size:28px;">6 · Sign the evidence</h3><p style="font-size:24px;">results into the release record</p></div>
+</div>
+<img src="/_blob/033145e28fedfa694f35f5ea1afbe15d" alt="Top view of a factory layout in our simulator: walls from a DXF plan, two conveyor lines and sketch lines being edited" style="position:absolute; left:128px; top:650px; width:640px; height:250px; object-fit:cover; border-radius:12px;">
+<div style="position:absolute; left:800px; top:650px; width:992px; display:grid; grid-template-columns:1fr 1fr; gap:20px;">
+<div class="card"><h3 style="font-size:28px;">Catches before site</h3><p style="font-size:24px;">Wrong sequences, interlock gaps, throughput limits, lost communication</p></div>
+<div class="card ours"><h3 style="font-size:28px; color:#12707F;">Reuses every asset</h3><p style="font-size:24px;">Each customer line becomes a library entry for the next project</p></div>
+</div>
+<div class="foot"><p>Steps 1–4 exist in our robot_studio repo; 5–6 are the plan</p><p class="pg"></p></div>
+<aside>Here is how a plant evaluation runs. One: we build the plant from the asset library or from the customer's DXF layout; you see a layout being drawn at the bottom left. Two: we map the I/O channels, and a report checks every signal. Three: we generate the PLC's I/O code with unit-test vectors. Four: the real PLC program runs against the plant, in PLCSIM or on a real CPU. These four steps work today. Five and six are the plan: scripted scenarios such as faults, jams, restarts and peak load, and the results signed into the release record. What it catches is exactly what usually surfaces on site: wrong sequences, interlock gaps, throughput limits and lost communication. And every line we build stays in the library for the next customer.</aside>
+</section>

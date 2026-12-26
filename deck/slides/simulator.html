@@ -1,0 +1,32 @@
+<section id="simulator">
+<p class="eyebrow">What we have built: a plant simulator with a PLC gateway</p>
+<h2>The real PLC program runs against a simulated plant before it meets the machine</h2>
+<div style="display:flex; align-items:stretch; margin-top:32px;">
+<div class="card" style="width:470px; padding:22px 28px;"><h3 style="font-size:28px;">Your PLC program</h3><p style="font-size:24px;">Real CPU, PLCSIM, or any PLC with TCP sockets</p></div>
+<x-connector head="both" style="width:112px; height:0; align-self:center; color:#12707F; border-width:4px;"></x-connector>
+<div class="card ours" style="width:470px; padding:22px 28px;"><h3 style="color:#12707F; font-size:28px;">Fieldbus gateway</h3><p style="font-size:24px;">I/O over TCP, layout check, watchdog to safe state</p></div>
+<x-connector head="both" style="width:112px; height:0; align-self:center; color:#12707F; border-width:4px;"></x-connector>
+<div class="card" style="width:470px; padding:22px 28px;"><h3 style="font-size:28px;">Plant simulator</h3><p style="font-size:24px;">Robots, conveyors, parcels, sensors, in real time</p></div>
+</div>
+<img src="/_blob/8443b68c9b30b5105a91427f56cf3ea7" alt="Merge line in our simulator: two feeder belts with laser scanners merging parcels onto a main belt that ends in chutes" style="position:absolute; left:128px; top:600px; width:640px; height:300px; object-fit:cover; border-radius:12px;">
+<div style="position:absolute; left:800px; top:600px; width:992px; height:300px;">
+<svg width="992" height="300" viewBox="0 0 992 300" aria-label="Bar chart: median PLC round trip 14.9 ms with a 10 ms communication task, 8.3 ms at 5 ms, 3.6 ms at 2 ms, 2.9 ms at 1 ms, on SIMATIC AX PLCSIM" style="position:absolute; left:0; top:0;">
+<line x1="100" y1="250" x2="960" y2="250" stroke="#C9C3B6" stroke-width="2"/>
+<rect x="150" y="64" width="100" height="186" rx="4" fill="#12707F"/>
+<rect x="370" y="146" width="100" height="104" rx="4" fill="#12707F"/>
+<rect x="590" y="205" width="100" height="45" rx="4" fill="#12707F"/>
+<rect x="810" y="214" width="100" height="36" rx="4" fill="#12707F"/>
+</svg>
+<p style="position:absolute; left:0; top:0; width:992px; margin:0; font-size:24px; font-weight:600; color:#18212F;">Median PLC round trip, ms, by the PLC’s communication task</p>
+<p style="position:absolute; left:140px; top:30px; width:120px; margin:0; font-size:24px; text-align:center; color:#18212F;">14.9</p>
+<p style="position:absolute; left:360px; top:112px; width:120px; margin:0; font-size:24px; text-align:center; color:#18212F;">8.3</p>
+<p style="position:absolute; left:580px; top:171px; width:120px; margin:0; font-size:24px; text-align:center; color:#18212F;">3.6</p>
+<p style="position:absolute; left:800px; top:180px; width:120px; margin:0; font-size:24px; text-align:center; color:#18212F;">2.9</p>
+<p style="position:absolute; left:120px; top:258px; width:160px; margin:0; font-size:24px; text-align:center; color:#5F6878;">10 ms task</p>
+<p style="position:absolute; left:340px; top:258px; width:160px; margin:0; font-size:24px; text-align:center; color:#5F6878;">5 ms</p>
+<p style="position:absolute; left:560px; top:258px; width:160px; margin:0; font-size:24px; text-align:center; color:#5F6878;">2 ms</p>
+<p style="position:absolute; left:780px; top:258px; width:160px; margin:0; font-size:24px; text-align:center; color:#5F6878;">1 ms</p>
+</div>
+<div class="foot"><p>Measured on SIMATIC AX PLCSIM, Dec 2026 (our docs/fieldbus.md). Code generator: SIMATIC AX today</p><p class="pg"></p></div>
+<aside>This is what we have actually built, and it works. The real PLC program, on a real CPU, in PLCSIM, or on any PLC that can open a TCP socket, runs in closed loop against a simulated plant. On the left you see one of our lines: two feeders with laser scanners merging parcels onto a main belt. Our gateway exchanges the I/O images, refuses a PLC program whose layout is out of date, and puts the line into a safe state if the PLC stops talking. The chart on the right is measured, not promised: with the PLC's communication task at one millisecond, the median round trip is under three milliseconds. So we verify logic and algorithms, sequencing, interlocks and throughput, before anyone stands at the machine. One honest limit: the code generator writes SIMATIC AX today; TIA Portal and CODESYS are next.</aside>
+</section>

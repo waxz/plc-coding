@@ -1,0 +1,15 @@
+<section id="costfloor">
+<p class="eyebrow">What it takes to reach the floor</p>
+<h2>The cost of each trade-off falls on the customer</h2>
+<table class="t" style="margin-top:28px; line-height:1.25;">
+<tr><th style="width:18%">Product</th><th style="width:52%">What the customer must add</th><th style="width:14%">Effort</th><th style="width:16%">Residual risk</th></tr>
+<tr><td><b>TIA MCP</b></td><td>Read-only lock on, agent self-approval off, telemetry off</td><td>Low: settings</td><td>Low</td></tr>
+<tr><td><b>Siemens Eigen</b></td><td>A house rule for safety code and downloads; accept processing in Siemens’ cloud</td><td>Medium: policy</td><td>Medium: cloud dependence</td></tr>
+<tr><td><b>AnyAutomation</b></td><td>Lock approval levels, Always Deny download and live writes, safety-code process</td><td>Medium: policy and process</td><td>Medium: settings can drift</td></tr>
+<tr><td><b>T-IA Connect</b></td><td>Approval rules for all write tools or a filtering proxy; autonomous mode off; safety-code process</td><td>High: extra infrastructure</td><td>Medium</td></tr>
+<tr><td><b>Coilmind</b></td><td>Cannot reach the floor by settings: drafting only, on project copies, re-read by hand</td><td>High: manual process</td><td>High</td></tr>
+<tr><td class="ourcol">Our project</td><td class="ourcol">Nothing to configure for the floor; we must prove it with an external assessment</td><td class="ourcol">Ours to carry</td><td class="ourcol">To be shown</td></tr>
+</table>
+<div class="foot"><p>Our assessment from vendor documentation (Dec 2026); effort and risk are qualitative</p><p class="pg"></p></div>
+<aside>A fair comparison also counts what each trade-off costs the customer. TIA MCP is closest: a few settings bring it to the floor. Siemens Eigen needs a house rule for safety code and downloads, because its documentation sets none, and the customer must accept that prompts and project context go to Siemens' cloud. AnyAutomation needs locked policies and a process for safety code. T-IA Connect needs approval rules for every write tool or an extra proxy. Coilmind cannot reach the floor by configuration at all. For us the cost sits on our side: nothing to configure, but we must prove our claims with an external assessment.</aside>
+</section>

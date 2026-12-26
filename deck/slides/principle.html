@@ -1,0 +1,17 @@
+<section id="principle">
+<p class="eyebrow">A fair evaluation principle</p>
+<h2>Every design is a trade-off, so judge it in three layers, in order</h2>
+<div class="grid3" style="margin-top:40px;">
+<div class="card"><p class="big" style="font-size:56px; color:#12707F;">1</p><h3 style="margin-top:8px;">Same hazards for all</h3><p>Unseen writes, safety code, the live plant, wrong logic, no proof, data loss. The plant does not care about a vendor’s philosophy.</p></div>
+<div class="card"><p class="big" style="font-size:56px; color:#12707F;">2</p><h3 style="margin-top:8px;">Grade how, not whether</h3><p>A hazard removed by design beats a guard that is on by default, which beats an optional guard, which beats a warning in the manual.</p></div>
+<div class="card"><p class="big" style="font-size:56px; color:#12707F;">3</p><h3 style="margin-top:8px;">Then fit for the job</h3><p>Only tools that clear the safety floor, as shipped or after stated set-up, are compared on benefit, with the buyer’s weights.</p></div>
+</div>
+<div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:12px; margin-top:36px;">
+<div style="background:#CFE6E8; border-radius:12px; padding:16px 20px;"><p style="font-size:24px; color:#18212F;"><b>3 · Inherent</b><br>cannot happen by design</p></div>
+<div style="background:#E3F0F1; border-radius:12px; padding:16px 20px;"><p style="font-size:24px; color:#18212F;"><b>2 · Default guard</b><br>on out of the box</p></div>
+<div style="background:#F7E9DC; border-radius:12px; padding:16px 20px;"><p style="font-size:24px; color:#18212F;"><b>1 · Optional guard</b><br>off by default, or partial</p></div>
+<div style="background:#F4D9D6; border-radius:12px; padding:16px 20px;"><p style="font-size:24px; color:#18212F;"><b>0 · Instructions</b><br>or nothing</p></div>
+</div>
+<div class="foot"><p>After ISO 12100’s three-step risk reduction and the EU Cyber Resilience Act’s “secure by default”</p><p class="pg"></p></div>
+<aside>Because every capability is a design choice, a radar alone is not fair: it rewards breadth and hides trade-offs. So we use a principle borrowed from machine safety. First, the same hazards apply to every tool, whatever its philosophy: an unseen write, a change to safety code, an AI acting on the live plant, wrong logic that compiles, no proof of who released what, and data leaving the company. Second, we grade how each hazard is handled, in the order ISO 12100 uses for machines: removed by design is best, then a guard that is on by default, then an optional guard, and last a warning in the manual. The Cyber Resilience Act says the same thing: secure by default. Third, only tools that clear a safety floor are compared on benefit, and the weights belong to the buyer and the job.</aside>
+</section>

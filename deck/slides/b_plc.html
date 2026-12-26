@@ -1,0 +1,23 @@
+<section id="b_plc">
+<p class="eyebrow">Background 1 · the machine</p>
+<h2>What a PLC does: the same small program, in a fast loop, for years</h2>
+<svg width="1920" height="1080" viewBox="0 0 1920 1080" aria-hidden="true" style="position:absolute; left:0; top:0;">
+<defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#14213D"/></marker></defs>
+<g stroke="#14213D" stroke-width="4" fill="none" marker-end="url(#a1)">
+<line x1="648" y1="392" x2="648" y2="446"/>
+<line x1="370" y1="570" x2="454" y2="570"/><line x1="840" y1="570" x2="924" y2="570"/>
+<line x1="248" y1="758" x2="248" y2="676"/><line x1="1048" y1="674" x2="1048" y2="756"/>
+</g>
+</svg>
+<div class="card" style="position:absolute; left:458px; top:290px; width:380px; height:100px; padding:14px 20px;"><h3 style="font-size:26px;">Engineering PC · TIA Portal</h3><p style="font-size:22px;">write, compile, download</p></div>
+<p style="position:absolute; left:664px; top:398px; font-size:22px; color:#5F6878;">download</p>
+<div class="card" style="position:absolute; left:128px; top:470px; width:240px; height:200px; padding:18px 20px;"><h3 style="font-size:26px;">Sensors</h3><p style="font-size:22px;">buttons, light barriers, encoders</p></div>
+<div class="card" style="position:absolute; left:458px; top:450px; width:380px; height:240px; padding:18px 22px; background:#14213D; border-color:#14213D;"><h3 style="font-size:28px; color:#F2EFE8;">PLC</h3><p style="font-size:22px; color:#C9CFDA; margin-top:6px;">every 1–100 ms:</p><p style="font-size:22px; color:#F2EFE8;">1 · read inputs<br>2 · run the program<br>3 · write outputs</p></div>
+<div class="card" style="position:absolute; left:928px; top:470px; width:240px; height:200px; padding:18px 20px;"><h3 style="font-size:26px;">Actuators</h3><p style="font-size:22px;">motors, valves, robots</p></div>
+<div style="position:absolute; left:128px; top:760px; width:1040px; height:90px; background:#E3F0F1; border-radius:12px; box-sizing:border-box; padding:16px 24px;"><p style="font-size:24px; color:#18212F;"><b>The machine:</b> parts move, motors turn, people work next to it</p></div>
+<img src="/_blob/cbcc5438b42c23f9a0596b9ea240957e" alt="A simulated conveyor line with parcels, sensors and a robot cell" style="position:absolute; left:1210px; top:290px; width:582px; height:364px; object-fit:cover; border-radius:12px;">
+<p class="small" style="position:absolute; left:1210px; top:664px; width:582px;">A conveyor line (view from our simulator)</p>
+<p style="position:absolute; left:1210px; top:720px; width:582px; font-size:26px;">A wrong line of PLC code acts on real motors within milliseconds. That is why every step before the download matters.</p>
+<div class="foot"><p>PLC: programmable logic controller, the industrial computer that runs a machine</p><p class="pg"></p></div>
+<aside>Before we talk about AI, a minute on what we are programming. A PLC is the small industrial computer that runs a machine. It runs one program in a fast loop, every few milliseconds: read the sensors, run the logic, switch the motors and valves. It does that for years. The program is written on an engineering PC in Siemens TIA Portal, compiled there and downloaded into the PLC. The important point for this talk: whatever the program says, the machine does, almost immediately, next to people. So every step before the download matters.</aside>
+</section>

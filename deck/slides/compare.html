@@ -1,0 +1,18 @@
+<section id="compare">
+<p class="eyebrow">How we compare</p>
+<h2>What we plan to match, and what we plan to add</h2>
+<table class="t" style="margin-top:28px; font-size:21px; line-height:1.25;">
+<tr><th style="width:20%">Capability</th><th style="width:12%">TIA MCP</th><th style="width:12%">T-IA Connect</th><th style="width:13%">AnyAutomation</th><th style="width:12%">Coilmind</th><th style="width:13%">Siemens Eigen</th><th class="ourhead" style="width:18%">Our project (planned)</th></tr>
+<tr><td><b>Programmer accepts every write</b></td><td>Optional, via plans</td><td>168 of 500 tools</td><td>If set to ask</td><td>No: whole tasks</td><td>Asks per action</td><td class="ourcol">Enforced</td></tr>
+<tr><td><b>Backup before change</b></td><td>Every write</td><td>Manual</td><td>Diff only</td><td>Blocks, screens</td><td>Not stated</td><td class="ourcol">Every write</td></tr>
+<tr><td><b>Safety code fenced</b></td><td>Read and review</td><td>Not stated</td><td>EULA rule only</td><td>F-blocks excluded</td><td>Not stated</td><td class="ourcol">Enforced</td></tr>
+<tr><td><b>No AI path to the PLC</b></td><td>Off by default</td><td>1 approval</td><td>Approval</td><td>Never downloads</td><td>Not documented</td><td class="ourcol">No such feature</td></tr>
+<tr><td><b>Logic verified on a simulated plant</b></td><td>PLCSIM models, SIMIT</td><td>PLCSIM harness</td><td>Device simulation</td><td>PLCSIM unit tests</td><td>Test Suite, PLCSIM Adv.</td><td class="ourcol">Physics plant (simulator built)</td></tr>
+<tr><td><b>Second programmer required</b></td><td>None</td><td>None</td><td>None</td><td>None</td><td>None</td><td class="ourcol">Enforced</td></tr>
+<tr><td><b>Signed release record</b></td><td>Audit log only</td><td>Action history</td><td>Chat and Git</td><td>None found</td><td>Local chat history</td><td class="ourcol">Signed, with checksums</td></tr>
+<tr><td><b>Customer’s own AI or local model</b></td><td>Yes</td><td>Yes</td><td>Yes, in the IDE</td><td>Optional</td><td>No: Siemens AI</td><td class="ourcol">Yes</td></tr>
+<tr><td><b>Fully offline licence</b></td><td>Yes</td><td>No</td><td>2-week grace</td><td>14-day grace</td><td>No: online seat</td><td class="ourcol">Yes</td></tr>
+</table>
+<div class="foot"><p>Competitor cells from vendor documentation (Dec 2026); our column is a design target; only the plant simulator exists</p><p class="pg"></p></div>
+<aside>Here is the comparison, now with Siemens Eigen. Where competitors have good safeguards, we plan to match them: TIA MCP backs up every write and gates downloads, Coilmind never downloads, most let the customer choose the AI. Where the public documentation shows nothing, we plan to add: required acceptance of each write, a required second reviewer, a signed release record, and routine tests on a simulated plant. Only the simulator exists today. Everything else in our column is a design target, and competitors may well add the same things; these are features others can copy, so our advantage would have to come from doing them well and early.</aside>
+</section>
