@@ -11,7 +11,7 @@ All material comes from public vendor documentation and public forums, read in D
 
 ## Start here
 - [**Market survey: what PLC engineers say about AI**](market-survey.md). It covers 1,326 r/PLC posts (2023–2025) and a hand-labelled validation sample of 151 comments. The pain weights come from that sample, and every product is re-rated against them, with uncertainty.
-- [**Slide deck outline**](deck-outline.md). The competitor analysis and business plan, 69 slides, each with its text and speaker notes.
+- [**Slides**](slides/index.html) ([PDF](slides/deck.pdf)). The competitor analysis and business plan, 69 slides built with Typst from Markdown. Press N for speaker notes and G for the overview. A [text outline](deck-outline.md) is also available.
 
 ## Competitor due diligence
 - [TIA MCP (Beneš Automation): technical due diligence](reports/tia_mcp_benesl_automation_technical_due_diligence_report.md)

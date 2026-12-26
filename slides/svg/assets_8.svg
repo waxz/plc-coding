@@ -1,0 +1,8 @@
+<svg viewBox="0 0 812.0 300.0" xmlns="http://www.w3.org/2000/svg" viewbox="0 0 812 300" aria-label="Bar chart of our simulation assets: 8 robot models, 7 conveyors, 5 equipment, 5 devices, 4 sensors, 1 safety fence" style="position:absolute; left:0; top:0;">
+<rect x="230" y="57" width="520" height="26" rx="4" fill="#12707F"/>
+<rect x="230" y="99" width="455" height="26" rx="4" fill="#12707F"/>
+<rect x="230" y="141" width="325" height="26" rx="4" fill="#12707F"/>
+<rect x="230" y="183" width="325" height="26" rx="4" fill="#12707F"/>
+<rect x="230" y="225" width="260" height="26" rx="4" fill="#12707F"/>
+<rect x="230" y="267" width="65" height="26" rx="4" fill="#12707F"/>
+<text x="760.0" y="79.0" font-size="24.0" text-anchor="start" font-family="Liberation Sans, sans-serif"><tspan font-weight="normal" fill="#3E4A5C">8</tspan></text><text x="695.0" y="121.0" font-size="24.0" text-anchor="start" font-family="Liberation Sans, sans-serif"><tspan font-weight="normal" fill="#3E4A5C">7</tspan></text><text x="565.0" y="163.0" font-size="24.0" text-anchor="start" font-family="Liberation Sans, sans-serif"><tspan font-weight="normal" fill="#3E4A5C">5</tspan></text><text x="565.0" y="205.0" font-size="24.0" text-anchor="start" font-family="Liberation Sans, sans-serif"><tspan font-weight="normal" fill="#3E4A5C">5</tspan></text><text x="500.0" y="247.0" font-size="24.0" text-anchor="start" font-family="Liberation Sans, sans-serif"><tspan font-weight="normal" fill="#3E4A5C">4</tspan></text><text x="305.0" y="289.0" font-size="24.0" text-anchor="start" font-family="Liberation Sans, sans-serif"><tspan font-weight="normal" fill="#3E4A5C">1</tspan></text></svg>

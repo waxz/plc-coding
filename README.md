@@ -9,6 +9,7 @@ All material is from public vendor documentation and public forums, read in Dece
 | Folder | What is in it |
 |---|---|
 | [`docs/`](docs/) | **The GitHub Pages site**: every report as a web page (start at [`docs/index.md`](docs/index.md)) |
+| [`slides/`](slides/) | **Slide source**: `deck.md` (Markdown) and `deck.typ` (Typst), built into [`docs/slides/`](docs/slides/) (HTML viewer and PDF) by `build.py` |
 | [`docs/reports/`](docs/reports/) | Technical due-diligence reports on TIA MCP (Beneš Automation), T-IA Connect, AnyAutomation Studio and Coilmind (each compared with TIA MCP), plus a cross-product note on workflow, roles and assurance |
 | [`deck/`](deck/) | The competitor analysis and business plan slide deck (69 slides, including a 9-slide "Voice of the market" section). The readable version with speaker notes is [`docs/deck-outline.md`](docs/deck-outline.md); `slides/*.html` is the source |
 | [`market_survey/`](market_survey/) | How PLC engineers talk about AI: 1,326 posts and comments from 31 r/PLC threads (2023–2025). It holds a hand-labelled validation sample of 151 comments, pain weights with bootstrap ranges, a pain-weighted re-rating of each product, with the scripts and data. The report is [`docs/market-survey.md`](docs/market-survey.md) |
