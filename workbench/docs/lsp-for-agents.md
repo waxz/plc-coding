@@ -96,3 +96,43 @@ Each mistake was made once in real code: the TcpFrame library, its demo, and the
 2. **The 11 misses,** with the probe turned into a test that must catch all 35. The system-instruction catalog is the largest piece.
 3. **References, workspace symbols, call hierarchy.**
 4. **The verification skill** (the table above), written as a Claude Code skill in the plugin.
+
+## Reuse or build: can another library serve as the language server? (2026-12-28)
+
+Candidates read on 2026-12-28. s7-lsp's source was also read: cloned and inspected, **not run**. Running it was not permitted in this session.
+
+| Project | Stack, licence | Siemens SCL | Reads TIA exports (LAD/FBD XML, tag tables) | Project on disk | Type rules | LSP features | Fit |
+|---|---|---|---|---|---|---|---|
+| **sclang** (ours) | Python, standard library only | yes: `#`, `"DB".x`, REGION, DBs, UDTs, attributes | **yes**: LAD/FBD SimaticML, tag tables, addresses | **yes**: whole folder from disk | **measured on TIA V21** (576 conversion cells) | diagnostics, definition, hover, symbols | the base |
+| **s7-lsp** (Czarnak) | Python, pygls + lark, MIT; alpha, 97 commits, last commit 2026-12-26 | broad grammar (517 lines): REGION, `#`, quoted names, DATA_BLOCK, typed literals, attributes, absolute addresses, AT, REF_TO; STL deferred | no | **no: open documents only** | implicit conversions as *warnings* (TIA: errors); knows system type names (TCON_IP_v4 and others) | diagnostics (push and pull), definition, hover, **references, workspace symbols, completion** | parts worth borrowing (MIT) |
+| **truST** | Rust, MIT/Apache-2.0 | partial "siemens" profile: `#` locals, formatting. Implicit-conversion warning **disabled** in that profile | no ("not full TIA project parity"; export *to* TIA only) | yes (its own project file) | IEC, not measured against TIA | very full: references, rename, call hierarchy, semantic tokens, formatting… | strong for IEC ST, weak exactly where TIA differs; not tested (an earlier run of its binary was not permitted) |
+| rust-plc | Rust; licence not stated | `.scl` mapped, no Siemens syntax described | no | not described | not described | 16 features | unclear licence; no |
+| st-lsp | TypeScript; licence not stated | TwinCAT only | no | with a TwinCAT project | — | completion, hover, definition, symbols | no |
+| tree-sitter-iec61131-3-st | grammar (Python/Rust/Node/Go bindings) | IEC base; Siemens "as separate dialect grammars", none published | — | — | none: a parser | none | possible later as an error-tolerant parser, with our own Siemens grammar |
+| pygls 2.x | Python LSP framework (with lsprotocol) | — | — | — | — | the protocol: every request and notification | optional: our protocol part is 234 lines |
+
+**What decides it.** Claude edits one file at a time, so the server must know the project from disk: the UDTs, FB interfaces, DBs and tag tables in other files. It must also judge like TIA does. sclang is the only candidate that:
+- reads TIA's own exports (LAD/FBD and tag tables);
+- indexes the folder on disk;
+- uses conversion rules measured against TIA.
+
+The others are ahead on LSP features (references, workspace symbols, completion, rename) and on grammar coverage. Those features are the easier part, and they're what the missing list above asks for.
+
+**Recommendation (our view):**
+1. **Keep sclang as the engine and the server.** It stays standard-library only, so it runs with `python -I` on the TIA PC and in the editor without installing anything.
+2. **Borrow from s7-lsp (MIT, with attribution) where it's ahead:**
+   - its references and workspace-symbol logic, as a model for ours;
+   - its grammar, as a checklist of constructs our forgiving parser still skips;
+   - its list of system data types, as a start for the system-instruction catalog. The members and parameters still have to come from TIA.
+3. **pygls: not now.** The three requests to add (references, workspace symbols, call hierarchy) are small in our existing protocol code. Revisit pygls only for incremental sync or semantic tokens.
+4. **truST: worth one measured test** (the 35-mistake probe on its Siemens profile) once running it is allowed. With implicit-conversion warnings off in that profile, it can't replace the TIA-measured type rules.
+
+**To measure rather than read:** run s7-lsp and truST on `python/agent_probe.py`'s mistakes in a sandbox (an isolated venv, or a container) and compare the counts with sclang's 24 of 35. That needs permission to install and run their code.
+
+Sources:
+- s7-lsp: https://github.com/Czarnak/s7-lsp
+- truST: https://johannespettersson80.github.io/trust-platform/migrate/siemens/ and https://johannespettersson80.github.io/trust-platform/reference/specifications/14-lsp/
+- rust-plc: https://bartei.github.io/rust-plc/getting-started/vscode-setup.html
+- st-lsp: https://pirminbleiker.github.io/st-lsp/installation.html
+- tree-sitter-iec61131-3-st: https://heytalepazguato.github.io/tree-sitter-iec61131-3-st/
+- pygls: https://pygls.readthedocs.io/en/latest/pygls/howto/migrate-to-v2.html
