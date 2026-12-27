@@ -80,6 +80,8 @@ def main(argv=None):
     diagnose.add_argument("--port", type=int, default=0, help="the server's TCP port")
     diagnose.add_argument("--status", help="a STATUS the PLC reported (16#80C6, 32966)")
     diagnose.add_argument("--status-tag", help="or read it from the PLC over OPC UA, e.g. '\"TcpDemo_DB\".client.lastError'")
+    diagnose.add_argument("--client", help="a TcpFrame_Client instance, e.g. '\"TcpDemo_DB\".client': its server address and port, "
+                                           "lastError, connected and attempts are read over OPC UA")
     diagnose.add_argument("--json", action="store_true")
     download = actions.add_parser("download", help="download (PLCSIM directly; a real PLC after a person confirms at the PC)")
     download.add_argument("url")
@@ -120,7 +122,7 @@ def plc_action(arguments):
     from tia import TiaError
     from .client import HttpTia
     try:
-        with HttpTia(arguments.url) as tia:
+        with HttpTia(arguments.url, keep_lease=True) as tia:  # shares this user's lease (editor, scripts)
             if arguments.action == "instances":
                 print(json.dumps(tia.plc_instances(), indent=1))
                 return 0
@@ -142,11 +144,21 @@ def plc_action(arguments):
                 return 0
             if arguments.action == "diagnose":
                 from .diagnose import report
-                status = arguments.status
-                if arguments.status_tag:
+                status, connected, attempts = arguments.status, None, None
+                if arguments.status_tag or arguments.client:
                     with tia.connect_plc("opcua", arguments.plc) as plc:
-                        status = plc.read(arguments.status_tag)[arguments.status_tag]
-                result = tia.diagnose_tcp(arguments.plc, arguments.server, arguments.port, status)
+                        if arguments.client:
+                            names = [f"{arguments.client}.{n}" for n in ("lastError", "connected", "attempts",
+                                                                          "ip1", "ip2", "ip3", "ip4", "port")]
+                            status, connected, attempts, *ip, port = plc.read(*names).values()
+                            arguments.server = arguments.server or ".".join(str(b) for b in ip)
+                            arguments.port = arguments.port or port
+                            print(f"{arguments.client}: server {arguments.server}:{arguments.port}", file=sys.stderr)
+                        else:
+                            status = plc.read(arguments.status_tag)[arguments.status_tag]
+                result = tia.diagnose_tcp(arguments.plc, arguments.server, arguments.port, status, connected, attempts)
+                from .diagnose import analyze  # here too: the facts are the PC's, the judgement works on any bridge version
+                result.update(analyze(result.get("facts", {}), status, result.get("plcsim", False), connected, attempts))
                 print(json.dumps(result, indent=1) if arguments.json else report(result))
                 return 1 if any(f["level"] == "error" for f in result["findings"]) else 0
             if arguments.action == "download":

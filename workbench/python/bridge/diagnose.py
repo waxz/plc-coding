@@ -43,7 +43,9 @@ def _list(value):
     return value if isinstance(value, list) else [value] if value else []
 
 
-def analyze(facts, status=None, plcsim=False):
+def analyze(facts, status=None, plcsim=False, connected=None, attempts=None):
+    """connected: whether the PLC's client is connected now (a TcpFrame_Client's output); then a STATUS
+    it latched earlier is history, not the present fault."""
     findings = []
 
     def say(level, text, remedy=""):
@@ -117,10 +119,15 @@ def analyze(facts, status=None, plcsim=False):
             say("ok", f"the firewall is off for the {profile} profile")
 
     # the PLC's own word
-    if decoded:
+    if connected:
+        say("ok", "the PLC's client is connected now" + (f" (after {attempts} connection attempts)" if attempts else ""))
+    if decoded and connected:
+        say("info", f"its last error, from before it connected: {decoded['code']} ({decoded['short']}): "
+                    f"{decoded['meaning']}")
+    elif decoded:
         level = "ok" if decoded["code"] in ("16#0000", "16#7000") else "info" if decoded["code"].startswith("16#70") else "error"
         say(level, f"the PLC says {decoded['code']} ({decoded['short']}): {decoded['meaning']}", decoded["remedy"])
-        hint = {"16#80C6": "a missing path: see the address findings above",
+        hint = None if connected else {"16#80C6": "a missing path: see the address findings above",
                 "16#80C4": "often the firewall: see the firewall finding above",
                 "16#80C5": "the server side: see the listener finding above"}.get(decoded["code"])
         if hint:

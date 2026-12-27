@@ -434,7 +434,8 @@ class Handler(BaseHTTPRequestHandler):
             "disconnect": lambda: (service.disconnect, (body["id"],), {}),
             "diagnose": lambda: (service.diagnose_tcp, (body["plc"],),
                                  {"server": body.get("server", ""), "port": int(body.get("port") or 0),
-                                  "status": body.get("status")}),
+                                  "status": body.get("status"), "connected": body.get("connected"),
+                                  "attempts": body.get("attempts")}),
         }
         if action == "download":
             if not bridge.downloads:

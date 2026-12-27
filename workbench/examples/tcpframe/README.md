@@ -37,6 +37,9 @@ The automated version is `python -m unittest test_tcpframe`. It starts the serve
 **When it doesn't connect,** ask the bridge. It reads the PLC's STATUS, and from the PC: the addresses, routes, the listener on the port, and the firewall profile and rules for it.
 
 ```
-python -m bridge diagnose https://tia-pc --plc 192.168.10.20 --server 192.168.10.2 --port 2000 \
-       --status-tag '"TcpDemo_DB".client.lastError'
+python -m bridge diagnose https://tia-pc --plc 192.168.10.20 --client '"TcpDemo_DB".client'
 ```
+
+With `--client` it reads the client's server address, port, `lastError`, `connected` and `attempts`. A client that is connected now shows its last error as history, not as the fault. Without a TcpFrame client: `--server IP --port N --status 16#80C6` (or `--status-tag TAG`).
+
+Live on 2026-12-28: aimed at the loopback address, the first finding was "aim the PLC's TCP client at 192.168.10.11". At .11 it found no errors, with the client connected after 20 attempts. (It had reconnected by itself each time the server was restarted.)

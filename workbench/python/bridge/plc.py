@@ -512,7 +512,7 @@ class PlcService:
     def instances(self):
         return self.targets._instances() if hasattr(self.targets, "_instances") else []
 
-    def diagnose_tcp(self, plc, server="", port=0, status=None):
+    def diagnose_tcp(self, plc, server="", port=0, status=None, connected=None, attempts=None):
         """Why the PLC's TCP client cannot reach a server on this PC (bridge/diagnose.py). Reads only."""
         from . import diagnose
         facts = self._probe(plc, server, port)
@@ -520,7 +520,7 @@ class PlcService:
             plcsim = self.targets.kind(plc) == "plcsim"
         except Exception:  # noqa: BLE001 - only a hint for the analysis
             plcsim = False
-        return {**diagnose.analyze(facts, status, plcsim), "facts": facts, "plcsim": plcsim}
+        return {**diagnose.analyze(facts, status, plcsim, connected, attempts), "facts": facts, "plcsim": plcsim}
 
     @staticmethod
     def _probe(plc, server, port):

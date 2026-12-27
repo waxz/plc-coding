@@ -69,6 +69,12 @@ class Analysis(unittest.TestCase):
         self.assertTrue(any("listened on by python" in t for t in levels(result, "ok")))
         self.assertTrue(any("firewall lets it in on the Public profile" in t for t in levels(result, "ok")))
 
+    def test_a_connected_client_makes_its_last_error_history(self):
+        result = analyze(facts(server="192.168.10.11"), status=0x80C5, plcsim=True, connected=True, attempts=20)
+        self.assertEqual([], levels(result, "error"))
+        self.assertTrue(any("connected now (after 20" in t for t in levels(result, "ok")))
+        self.assertTrue(any("last error, from before it connected: 16#80C5" in t for t in levels(result, "info")))
+
     def test_nothing_listening(self):
         result = analyze(facts(server="192.168.10.11", listeners=[]), status=0x80C5)
         self.assertIn("nothing listens on TCP port 2000 on this PC", levels(result, "error")[0])
