@@ -29,6 +29,13 @@ def _settings(tia, plc):
             if s["writable"]}
 
 
+def project_name(project):
+    """The name of a project from its path; a path on the bridge's PC is a Windows path wherever this runs."""
+    from pathlib import PureWindowsPath
+    from tia import bridge_url
+    return PureWindowsPath(project).stem if bridge_url() or "\\" in str(project) else Path(project).stem
+
+
 def _fresh_settings(tia, work, cpu, device, modules):
     tia.create_project(work, "Fresh")
     plc = tia.add_device(cpu["type_identifier"], cpu["name"], device["name"])
@@ -71,7 +78,7 @@ def capture(project, root, say=lambda text: None):
             changed.setdefault(item, {})[name] = value
     address = cpu["addresses"][0]
     config = {
-        "project": Path(project).stem,
+        "project": project_name(project),
         "sources": "tia-source",
         "simulation": simulation,
         "plc": {"name": cpu["name"], "station": device["name"], "type": cpu["type_identifier"],

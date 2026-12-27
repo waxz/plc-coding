@@ -221,6 +221,8 @@ def session(project):
         try:
             if project is not None:
                 tia.run("project", "use", os.fspath(project))
+            else:  # as a TIA Portal of its own would: the bridge's may still hold the last job's project
+                tia.run("project", "close", check=False)
             yield tia
         finally:
             tia.close()

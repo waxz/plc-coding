@@ -18,7 +18,12 @@ if ($Action -ne 'list') {
     $plc = $manager::CreateInterface($Name)
     try {
         if ($Action -in 'stop', 'restart') { $plc.Stop() }
-        if ($Action -in 'start', 'restart') { $plc.Run() }
+        if ($Action -in 'start', 'restart') {
+            $plc.Run()
+            # Run() returns before the CPU is in RUN: wait for it, so that the list below says how it is
+            $until = (Get-Date).AddSeconds(15)
+            while ("$($plc.OperatingState)" -ne 'Run' -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 200 }
+        }
     } finally { $plc.Dispose() }
 }
 ConvertTo-Json -Depth 4 @($manager::RegisteredInstanceInfo | ForEach-Object { Read-Instance $_ })

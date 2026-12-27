@@ -224,7 +224,8 @@ class App:
     def load(self, path, device=None, fresh=False):
         """Starts loading a .ap2x project, or a folder holding an earlier export."""
         source = Path(path.strip().strip('"'))
-        if not source.exists():
+        remote = bool(os.environ.get("PLC_BRIDGE_URL", "").strip())  # then a path on the bridge's PC
+        if not remote and not source.exists():
             raise ValueError(f"{source} does not exist")
         if self.project["state"] == "loading":
             raise ValueError("a project is already loading")
@@ -237,7 +238,9 @@ class App:
     def _load(self, source, device, fresh):
         try:
             exported = None  # when the export used was made, if it is an earlier one
-            found = self.cache.lookup(source, device) if self.cache and not (fresh or source.is_dir()) else None
+            # through the bridge the project file is not here, so its saves cannot be seen: no cache then
+            remote = bool(os.environ.get("PLC_BRIDGE_URL", "").strip())
+            found = self.cache.lookup(source, device) if self.cache and not (fresh or remote or source.is_dir()) else None
             if source.is_dir():
                 loaded, tree = load_export(source), load_tree(source)
             elif found:

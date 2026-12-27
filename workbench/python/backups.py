@@ -38,6 +38,17 @@ def _copy(project, folder, stamp):
 
 
 @contextlib.contextmanager
+def on_the_pc(tia, project, say):
+    """Through the bridge the project is on the TIA PC: a TIA archive there, in the bridge's work folder."""
+    from pathlib import PureWindowsPath
+    name = f"{PureWindowsPath(project).stem}-before-push-{time.strftime('%Y%m%d-%H%M%S')}"
+    say("Backing up the project on the TIA PC…")
+    tia.archive_project("backups", name)
+    say(f"Backup on the TIA PC: backups\\{name}")
+    yield Guard()
+
+
+@contextlib.contextmanager
 def before(project, say, folder=None):
     """Around a change of the project: makes sure a backup covers it. Yields a Guard."""
     project, folder = Path(project).resolve(), Path(folder or BACKUPS)

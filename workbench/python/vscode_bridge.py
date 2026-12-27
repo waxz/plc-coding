@@ -186,7 +186,10 @@ def run(arguments, say):
             if arguments.command != "push":
                 return getattr(project_sync, arguments.command)(tia, arguments.root, arguments.device, say)
             import backups
-            return project_sync.push(tia, arguments.root, arguments.files, arguments.project, say, backups.before,
+            backup = backups.before
+            if hasattr(tia, "download"):  # through the bridge: the project is on the TIA PC, so the backup is too
+                backup = lambda project, say: backups.on_the_pc(tia, project, say)  # noqa: E731
+            return project_sync.push(tia, arguments.root, arguments.files, arguments.project, say, backup,
                                      arguments.overwrite)
     files = [Path(arguments.file)] if arguments.command == "check" else []
     say("Starting TIA Portal and opening the project; nothing will be saved…")
@@ -282,7 +285,8 @@ def web(project):
     tia.shared = tia.shared_session(idle=float(os.environ.get("TIA_IDLE_SECONDS") or 180))
     server.JOB_TOKEN = os.environ.get("TIA_JOB_TOKEN", "")
     server.job_runner = lambda words, say: run(parser().parse_args(words), say) if words[0] in JOBS else None
-    project = project and str(Path(project).resolve())  # one spelling, so one entry in the recent list
+    if not tia.bridge_url():  # a path on the bridge's PC stays as written
+        project = project and str(Path(project).resolve())  # one spelling, so one entry in the recent list
     def leave():
         sys.stdin.buffer.read()
         try:
