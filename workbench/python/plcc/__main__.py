@@ -58,5 +58,18 @@ def main(argv=None):
         return show(adapter.compile(folder), folder)
 
 
+def run(argv=None):
+    """main(), with the vendor tool's and the bridge's errors as one line instead of a traceback."""
+    from tia import TiaError
+    try:
+        return main(argv)
+    except TiaError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return error.code or 1
+    except (FileNotFoundError, ValueError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run())
