@@ -103,17 +103,22 @@ def default_approver():
 # ---- which PLC is which ----
 
 class Targets:
-    """PLCSIM or real, from the running PLCSIM Advanced instances on this PC.
+    """PLCSIM or real, decided by where Windows sends the traffic, not by the interface a request names.
 
-    Interfaces that reach simulators only: the PLCSIM softbus; the PLCSIM virtual adapter and Windows'
-    loopback adapter (PLCSIM's "TCP/IP Single Adapter" mode can use either) for an address a running
-    instance owns, as long as the loopback adapter is not bridged to a real network. Every other
-    adapter is physical or a VPN, and may reach a real PLC with any address.
+    Seen on the first deployment: through each of four adapters (PLCSIM, loopback, Wi-Fi, VPN) TIA
+    reached the same PLCSIM instance, because for an IP connection Windows' routing picks the adapter.
+    So a target is PLCSIM only when
+      - a running PLCSIM Advanced instance owns the address, and
+      - Windows routes that address to the PLCSIM virtual adapter, or to its loopback adapter while
+        that one is not bridged to a real network.
+    The PLCSIM softbus (interface "PLCSIM") is not IP and reaches simulators only. Anything else, or
+    anything that cannot be found out, is real.
     """
 
-    def __init__(self, instances=None, loopback_isolated=None):
+    def __init__(self, instances=None, loopback_isolated=None, route=None):
         self._instances = instances or plcsim_instances
         self._loopback_isolated = loopback_isolated or loopback_is_isolated
+        self._route = route or route_adapter
 
     def addresses(self):
         try:
@@ -122,20 +127,32 @@ class Targets:
             return set()
 
     def kind(self, address, interface=None):
-        if interface is not None:
-            name = interface.strip().upper()
-            if name == "PLCSIM":
-                return "plcsim"  # the softbus reaches simulators only
-            if "LOOPBACK" in name:
-                try:
-                    isolated = self._loopback_isolated(interface)
-                except Exception:
-                    isolated = False
-                if not isolated:
-                    return "real"  # bridged to a network, or not known: it may reach a real PLC
-            elif "PLCSIM" not in name:
-                return "real"  # a physical adapter can reach a real PLC with any address
-        return "plcsim" if address in self.addresses() else "real"
+        if interface is not None and interface.strip().upper() == "PLCSIM":
+            return "plcsim"  # the softbus reaches simulators only
+        if address not in self.addresses():
+            return "real"
+        try:
+            adapter = (self._route(address) or "").upper()
+        except Exception:
+            return "real"
+        if "LOOPBACK" in adapter:
+            try:
+                return "plcsim" if self._loopback_isolated(adapter) else "real"
+            except Exception:
+                return "real"
+        return "plcsim" if "PLCSIM" in adapter else "real"
+
+
+def route_adapter(address):
+    """The description of the adapter Windows would send traffic for the address through."""
+    import subprocess
+    if not re.fullmatch(r"[0-9.]+", address or ""):
+        return ""
+    script = (f"$r = Find-NetRoute -RemoteIPAddress '{address}' -ErrorAction Stop | Select-Object -First 1;"
+              "(Get-NetAdapter -IncludeHidden -InterfaceIndex $r.InterfaceIndex).InterfaceDescription")
+    done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                          capture_output=True, text=True, timeout=30)
+    return done.stdout.strip()
 
 
 def loopback_is_isolated(interface):

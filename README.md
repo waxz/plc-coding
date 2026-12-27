@@ -35,9 +35,9 @@ The reports were exported from editable documents. Diagrams are kept as text, an
 A person confirms in a window on the Windows PC's own screen by **typing the PLC's address**. Closing the window, or giving no answer within 5 minutes, refuses. The confirmation cannot be given over the bridge, so neither a remote client nor an AI assistant can approve its own request. For writes, the person may allow a single write or all writes on that connection for 10 minutes.
 
 Which PLC counts as which:
-- **PLCSIM:** an address owned by a running PLCSIM Advanced instance on the PC.
-- **Download through the softbus:** the `PLCSIM` interface reaches only simulators.
-- **Real:** everything else, including any download through a physical network adapter.
+- **PLCSIM:** a running PLCSIM Advanced instance on the PC owns the address, **and** Windows routes that address to the PLCSIM virtual adapter or to an unbridged loopback adapter (`Find-NetRoute`). Windows' routing decides where IP traffic goes, not the interface a request names: on the first deployment, TIA reached the simulator through all four adapters, Wi-Fi and VPN included.
+- **Download through the softbus:** the `PLCSIM` interface isn't IP and reaches only simulators.
+- **Real:** everything else, and anything that can't be determined.
 
 **The layers:**
 1. **The bridge** (`workbench/python/bridge/plc.py`, `server.py`):

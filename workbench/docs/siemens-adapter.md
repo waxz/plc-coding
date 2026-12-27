@@ -189,11 +189,12 @@ wait 0.5
 ```
 For a real PLC, a script that writes asks once, and the grant then covers the script's writes for 10 minutes.
 
-**Which target is which** (`Targets.kind`):
-- **PLCSIM:** an address owned by a running PLCSIM Advanced instance, from `plcsim.ps1 list`.
-- **Downloads:** through the softbus interface `PLCSIM`, always PLCSIM. Through the "PLCSIM Virtual Ethernet Adapter", PLCSIM only for an instance's address.
-- **Real:** everything else, including **any download through a physical adapter**, even to an address a simulator also has.
-- **If PLCSIM cannot be read,** every target counts as real.
+**Which target is which** (`Targets.kind`): **where Windows sends the traffic** decides, not the interface a request names. On the first deployment, `tia reach` went online with the same PLCSIM instance through all four adapters (PLCSIM, loopback, Wi-Fi, VPN), because Windows routes IP by address. So:
+- **PLCSIM:** a running instance owns the address (`plcsim.ps1 list`), **and** `Find-NetRoute` sends that address to the PLCSIM virtual adapter, or to the loopback adapter while it is not bridged to a network.
+- **The softbus interface `PLCSIM`:** always PLCSIM. It is not IP.
+- **Real:** everything else, and anything that cannot be determined (PLCSIM not readable, no route, an error).
+
+`tia reach` therefore shows TIA's view: whether going online works. It does not show which adapter carries the traffic.
 
 **The confirmation** (`DesktopApprover`): a window on the PC's screen with the details:
 - the action, address, values, or what will be downloaded;

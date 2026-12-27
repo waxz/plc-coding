@@ -71,30 +71,36 @@ class FakeLink:
 
 
 class TargetTests(unittest.TestCase):
-    def test_which_plc_is_a_simulator(self):
-        targets = Targets(lambda: SIM)
-        self.assertEqual("plcsim", targets.kind("192.168.0.1"))
-        self.assertEqual("real", targets.kind("192.168.0.2"))
-        self.assertEqual("plcsim", targets.kind("10.0.0.9", "PLCSIM"))  # the softbus reaches simulators only
-        self.assertEqual("plcsim", targets.kind("192.168.0.1", "Siemens PLCSIM Virtual Ethernet Adapter"))
-        self.assertEqual("real", targets.kind("192.168.0.2", "Siemens PLCSIM Virtual Ethernet Adapter"))
-        # a physical adapter can reach a real PLC that has a simulator's address
-        self.assertEqual("real", targets.kind("192.168.0.1", "Intel(R) Ethernet Connection"))
-        self.assertEqual("real", Targets(lambda: 1 / 0).kind("192.168.0.1"))  # PLCSIM not readable: real
+    LOOPBACK, VIRTUAL, WIFI = "Microsoft KM-TEST Loopback Adapter", "Siemens PLCSIM Virtual Ethernet Adapter", "MediaTek Wi-Fi 6E"
 
-    def test_the_loopback_adapter_counts_only_while_it_is_isolated(self):
-        isolated = Targets(lambda: SIM, loopback_isolated=lambda name: True)
-        bridged = Targets(lambda: SIM, loopback_isolated=lambda name: False)
-        unknown = Targets(lambda: SIM, loopback_isolated=lambda name: 1 / 0)
-        self.assertEqual("plcsim", isolated.kind("192.168.0.1", "Microsoft KM-TEST Loopback Adapter"))
-        self.assertEqual("real", isolated.kind("192.168.0.2", "Microsoft KM-TEST Loopback Adapter"))  # no instance
-        self.assertEqual("real", bridged.kind("192.168.0.1", "Microsoft KM-TEST Loopback Adapter"))
-        self.assertEqual("real", unknown.kind("192.168.0.1", "Microsoft KM-TEST Loopback Adapter"))
+    def targets(self, route, isolated=True):
+        return Targets(lambda: SIM, loopback_isolated=lambda adapter: isolated, route=lambda address: route)
+
+    def test_where_windows_sends_the_traffic_decides(self):
+        self.assertEqual("plcsim", self.targets(self.LOOPBACK).kind("192.168.0.1"))
+        self.assertEqual("plcsim", self.targets(self.VIRTUAL).kind("192.168.0.1"))
+        self.assertEqual("real", self.targets(self.WIFI).kind("192.168.0.1"))  # a real PLC may have that address
+        # the interface a request names does not matter for IP: Windows' route does (seen on the PC)
+        self.assertEqual("plcsim", self.targets(self.LOOPBACK).kind("192.168.0.1", self.WIFI))
+        self.assertEqual("real", self.targets(self.WIFI).kind("192.168.0.1", self.VIRTUAL))
+
+    def test_an_address_no_instance_owns_is_real(self):
+        self.assertEqual("real", self.targets(self.LOOPBACK).kind("192.168.0.2"))
+        self.assertEqual("real", Targets(lambda: 1 / 0, route=lambda a: self.LOOPBACK).kind("192.168.0.1"))
+
+    def test_the_softbus_reaches_simulators_only(self):
+        self.assertEqual("plcsim", self.targets(self.WIFI).kind("10.0.0.9", "PLCSIM"))
+
+    def test_a_bridged_loopback_or_an_unknown_route_is_real(self):
+        self.assertEqual("real", self.targets(self.LOOPBACK, isolated=False).kind("192.168.0.1"))
+        self.assertEqual("real", Targets(lambda: SIM, route=lambda a: 1 / 0).kind("192.168.0.1"))
+        self.assertEqual("real", Targets(lambda: SIM, loopback_isolated=lambda a: 1 / 0,
+                                         route=lambda a: self.LOOPBACK).kind("192.168.0.1"))
 
 
 class ServiceTests(unittest.TestCase):
     def service(self, person, link):
-        return PlcService(Targets(lambda: SIM), person, opener=lambda protocol, address, options: link, poll=0.001)
+        return PlcService(Targets(lambda: SIM, loopback_isolated=lambda a: True, route=lambda a: "Loopback"), person, opener=lambda protocol, address, options: link, poll=0.001)
 
     def test_a_simulator_is_written_without_asking(self):
         person, link = Person(), FakeLink()
@@ -166,7 +172,7 @@ class ServiceTests(unittest.TestCase):
 
     def test_a_url_cannot_lead_past_the_checked_address(self):
         opened = []
-        service = PlcService(Targets(lambda: SIM), NoPerson(), opener=lambda *a: opened.append(a) or FakeLink())
+        service = PlcService(Targets(lambda: SIM, loopback_isolated=lambda a: True, route=lambda a: "Loopback"), NoPerson(), opener=lambda *a: opened.append(a) or FakeLink())
         for url in ("opc.tcp://192.168.0.50:4840", "opc.tcp://192.168.0.1@192.168.0.50:4840", "192.168.0.50"):
             with self.assertRaises(ValueError, msg=url):
                 service.connect("opcua", "192.168.0.1", url=url)
@@ -255,7 +261,9 @@ class OverTheBridgeTests(unittest.TestCase):
         self.token = secrets.token_urlsafe(32)
         self.person = Person()
         self.link = FakeLink({'"Rig".speed': 600})
-        self.service = PlcService(Targets(lambda: SIM), self.person, opener=lambda p, a, o: self.link, poll=0.001)
+        self.route = "Microsoft KM-TEST Loopback Adapter"  # where Windows sends traffic to the PLC's address
+        self.service = PlcService(Targets(lambda: SIM, loopback_isolated=lambda a: True, route=lambda a: self.route),
+                                  self.person, opener=lambda p, a, o: self.link, poll=0.001)
 
     def tearDown(self):
         self.server.shutdown()
@@ -296,6 +304,7 @@ class OverTheBridgeTests(unittest.TestCase):
     def test_download_to_a_real_plc_waits_for_a_person(self):
         with HttpTia(self.start(), token=self.token, poll=1) as tia:
             self.person.allow = False
+            self.route = "Intel(R) Ethernet Connection"  # the address leads out of a physical adapter
             with self.assertRaises(TiaError) as raised:
                 tia.download("PLC_1", "Intel(R) Ethernet Connection")
             self.assertEqual(3, raised.exception.code)
@@ -326,6 +335,7 @@ class OverTheBridgeTests(unittest.TestCase):
             self.assertIn('["source", "import"', log)
             self.assertLess(log.index('["project", "save"'), log.index('["download", "--device", "PLC_1"]'))
             self.person.allow = False  # a real PLC, and the person says no: the push is saved, nothing downloaded
+            self.route = "Intel(R) Ethernet Connection"
             source.write_text(source.read_text().replace("stop : Bool;", "stop : Bool;\n      reset : Bool;"))
             self.assertEqual(1, main(["deploy", str(folder), "--device", "PLC_1", "--interface", "Intel(R) Ethernet"]))
         finally:
