@@ -120,6 +120,9 @@ class Bridge:
 
     # -- jobs --
     def submit(self, words, internal=False):
+        # tia.exe takes options before the command too: the checks below need the command to come first
+        if not internal and words and words[0].startswith("-"):
+            raise PermissionError("the command comes first, then its options")
         if not internal and words and words[0] in REFUSED:
             raise PermissionError(REFUSED[words[0]])
         if not internal and words and words[0] == "file":

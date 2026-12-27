@@ -24,6 +24,7 @@ import struct
 import threading
 import time
 from dataclasses import dataclass, field
+from urllib.parse import urlparse
 
 S7_DEFAULT = {"X": "Bool", "": "Bool", "B": "Byte", "W": "Int", "D": "DInt", "L": "LInt"}
 S7_FORMAT = {"Byte": ">B", "USInt": ">B", "SInt": ">b", "Char": ">c", "Word": ">H", "UInt": ">H", "Int": ">h",
@@ -360,6 +361,9 @@ class PlcService:
     def connect(self, protocol, address, **options):
         if not re.fullmatch(r"[A-Za-z0-9.\-:]+", address or ""):
             raise ValueError("address: an IP address or host name")
+        url = options.get("url")  # the address decides PLCSIM or real, so a url must lead to that same host
+        if url and urlparse(url).hostname != address.lower():
+            raise ValueError(f"url: its host must be the address, {address}")
         link = self.opener(protocol, address, options)
         key = secrets.token_hex(8)
         kind = self.targets.kind(address)
@@ -393,11 +397,12 @@ class PlcService:
     def run(self, key, script):
         connection = self._get(key)
         steps = parse_script(script)
-        sets = {s["name"]: s["value"] for s in steps if s["kind"] == "set"}
+        sets = [f"{s['name']} = {s['value']}" for s in steps if s["kind"] == "set"]  # every write, in order
         if sets and connection.kind == "real" and connection.granted_until <= time.monotonic():
             decision = self.approver.ask({"action": "write", "address": connection.address,
-                                          "protocol": connection.protocol, "values": f"a test script writing {sets}"})
-            connection.granted_until = time.monotonic() + 60 * max(decision.get("minutes", 0), 10)
+                                          "protocol": connection.protocol, "values": "a test script writing " + ", ".join(sets)})
+            if decision.get("scope") == "session":  # "these values only" covers this script and nothing after it
+                connection.granted_until = time.monotonic() + 60 * decision.get("minutes", 10)
         results = []
         for step in steps:
             started = time.monotonic()

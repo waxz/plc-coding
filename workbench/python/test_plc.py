@@ -145,6 +145,25 @@ class ServiceTests(unittest.TestCase):
         service.run(key, "set %M0.0 = true\nset %M0.1 = true\nset %M0.2 = true")
         self.assertEqual(1, len(person.asked))
 
+    def test_approving_one_script_does_not_allow_later_writes(self):
+        person = Person()  # "these values only"
+        service = self.service(person, FakeLink())
+        key = service.connect("opcua", "192.168.0.50")["id"]
+        service.run(key, "set %M0.0 = true\nset %M0.0 = false")
+        self.assertIn("%M0.0 = True", person.asked[0]["values"])  # every write is shown, not only the last
+        self.assertIn("%M0.0 = False", person.asked[0]["values"])
+        service.write(key, {"%M0.1": True})
+        self.assertEqual(2, len(person.asked))
+
+    def test_a_url_cannot_lead_past_the_checked_address(self):
+        opened = []
+        service = PlcService(Targets(lambda: SIM), NoPerson(), opener=lambda *a: opened.append(a) or FakeLink())
+        for url in ("opc.tcp://192.168.0.50:4840", "opc.tcp://192.168.0.1@192.168.0.50:4840", "192.168.0.50"):
+            with self.assertRaises(ValueError, msg=url):
+                service.connect("opcua", "192.168.0.1", url=url)
+        self.assertEqual([], opened)
+        self.assertEqual("plcsim", service.connect("opcua", "192.168.0.1", url="opc.tcp://192.168.0.1:4840/x")["kind"])
+
     def test_script_syntax_errors_say_the_line(self):
         with self.assertRaises(ValueError) as raised:
             parse_script("set a = 1\nexpekt b == 2")
@@ -302,6 +321,14 @@ class OverTheBridgeTests(unittest.TestCase):
             self.assertEqual(1, main(["deploy", str(folder), "--device", "PLC_1", "--interface", "Intel(R) Ethernet"]))
         finally:
             os.environ.pop("PLC_BRIDGE_TOKEN", None)
+
+    def test_an_option_before_the_command_does_not_get_past_the_checks(self):
+        with HttpTia(self.start(), token=self.token, poll=1) as tia:
+            for words in (("--yes", "download", "--mode", "PN/IE"), ("-p", "x.ap21", "download"),
+                          ("--no-start", "file", "get", "bridge.txt")):
+                with self.assertRaises(TiaError, msg=words) as raised:
+                    tia.run(*words)
+                self.assertIn("command comes first", str(raised.exception))
 
     def test_a_raw_download_command_is_still_refused(self):
         with HttpTia(self.start(), token=self.token, poll=1) as tia:
