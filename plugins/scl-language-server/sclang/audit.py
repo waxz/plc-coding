@@ -1,0 +1,135 @@
+"""Checks every source of a folder at once, and what only shows across files.
+
+    python -m sclang.audit <folder> [<folder> ...]      (exit code 1 when there are errors)
+"""
+import re
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from . import addresses, analyse, ladder, writes
+from .project import Workspace
+from .semantics import NOT_ALONE, REFUSED_TAG
+
+
+def scope(path):
+    """Names must be unique within one PLC: tia-source/<PLC>, otherwise within one folder."""
+    parts = path.parts
+    lower = [p.lower() for p in parts]
+    if "tia-source" in lower[:-2]:
+        return parts[:lower.index("tia-source") + 2]
+    return parts[:-1]
+
+
+def tag_names(path):
+    """(name, line) of the tags and constants of a tag table."""
+    lines = path.read_text(encoding="utf-8-sig", errors="replace").split("\n")
+    used = 0
+    for element in ET.parse(path).getroot().iter():
+        if element.tag in ("SW.Tags.PlcTag", "SW.Tags.PlcUserConstant"):
+            name = element.findtext("./AttributeList/Name")
+            if name:
+                escaped = name.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                used = next((n for n in range(used, len(lines)) if f"<Name>{escaped}</Name>" in lines[n]), used)
+                yield name, used + 1
+
+
+ADDRESS = re.compile(r"%([IQM])([XBWDL]?)(\d+)(?:\.([0-7]))?$")
+WIDTH = {"B": 8, "W": 16, "D": 32, "L": 64}
+
+
+def bits(address):
+    """(area, first bit, after the last bit) of "%MW10", or None."""
+    found = ADDRESS.match((address or "").upper())
+    if not found:
+        return None
+    area, size, byte, bit = found.groups()
+    if bit is not None:
+        return (area, int(byte) * 8 + int(bit), int(byte) * 8 + int(bit) + 1) if size in ("", "X") else None
+    return (area, int(byte) * 8, int(byte) * 8 + WIDTH[size]) if size in WIDTH else None
+
+
+def table_tags(path):
+    """{name: (data type, address)} of the tags of a tag table."""
+    return {element.findtext("./AttributeList/Name"): (element.findtext("./AttributeList/DataTypeName"),
+                                                        element.findtext("./AttributeList/LogicalAddress"))
+            for element in ET.parse(path).getroot().iter("SW.Tags.PlcTag")}
+
+
+def audit(roots):
+    """{"files": count, "findings": [{file, line, column, severity, message}]}"""
+    workspace = Workspace(roots)
+    findings, names, count, memory = [], {}, 0, {}
+    entries = {}  # scope -> [(path, Block)], for the checks across files
+    for path, blocks, tags in sorted(workspace.contents(), key=lambda entry: str(entry[0])):
+        declared = []
+        if tags is not None:
+            count += 1
+            declared = [("tag", name, line, 1) for name, line in tag_names(path)]
+            lines = dict(tag_names(path))
+            for name, (type_name, address) in table_tags(path).items():
+                where, problem = addresses.read(address)
+                line = lines.get(name, 1)
+                if problem:
+                    findings.append({"file": str(path), "line": line, "column": 1, "severity": "error",
+                                     "message": f'"{name}": {problem}'})
+                    continue
+                if where is None:
+                    continue
+                wrong = addresses.fits(type_name, where)
+                if wrong:
+                    findings.append({"file": str(path), "line": line, "column": 1, "severity": "error",
+                                     "message": f'"{name}" ({address}): {wrong}'})
+                taken = memory.setdefault(scope(path), [])
+                other = next((t for t in taken if where.overlaps(t[0]) and t[1] != name), None)
+                if other:
+                    findings.append({"file": str(path), "line": line, "column": 1, "severity": "warning",
+                                     "message": f'"{name}" ({address}) shares memory with "{other[1]}" ({other[2]}): '
+                                                "writing one changes the other"})
+                taken.append((where, name, address))
+        elif path.suffix.lower() == ".xml":
+            if not blocks:
+                continue
+            count += 1
+            symbols = workspace.symbols(path)
+            for found in ladder.check(path.read_bytes(), symbols):
+                findings.append({"file": str(path), **found})
+            declared = [("data type" if b.kind == "UDT" else "block", b.name, *b.pos) for b in blocks]
+        else:
+            count += 1
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+            symbols = workspace.symbols(path)
+            for found in analyse(text, symbols):
+                findings.append({"file": str(path), **found})
+            declared = [("data type" if b.kind == "UDT" else "block", b.name, *b.pos) for b in blocks]
+        entries.setdefault(scope(path), []).extend((path, b) for b in blocks)
+        for kind, name, line, column in declared:
+            if kind == "tag" and name.upper() in REFUSED_TAG | NOT_ALONE:
+                refused = name.upper() in REFUSED_TAG
+                findings.append({"file": str(path), "line": line, "column": column,
+                                 "severity": "error" if refused else "warning",
+                                 "message": f'"{name}" is the name of a system data type: TIA refuses it for a tag'
+                                 if refused else f'the tag "{name}" works only in quotes: alone, TIA reads {name} as something else'})
+            key = (scope(path), name.lower())
+            first = names.setdefault(key, (kind, path, line))
+            if first[1:] != (path, line):
+                findings.append({"file": str(path), "line": line, "column": column, "severity": "error",
+                                 "message": f'the {kind} "{name}" has the same name as the {first[0]} in '
+                                            f"{first[1].name}, line {first[2]}: names are not case-sensitive"})
+    for where, blocks in entries.items():
+        if blocks:
+            findings += writes.project_findings(blocks, workspace.symbols(blocks[0][0]))
+    return {"files": count, "findings": findings}
+
+
+def main(argv):
+    result = audit(argv or ["."])
+    for f in result["findings"]:
+        print(f"{f['file']}:{f['line']}:{f['column']}: {f['severity']}: {f['message']}")
+    errors = sum(f["severity"] == "error" for f in result["findings"])
+    print(f"{result['files']} files: {errors} errors, {len(result['findings']) - errors} warnings")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

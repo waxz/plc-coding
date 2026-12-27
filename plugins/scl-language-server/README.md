@@ -1,0 +1,39 @@
+# scl-language-server: a Claude Code plugin for TIA Portal sources
+
+It gives Claude Code, after each edit, the offline checker's findings for:
+- SCL sources (`.scl`, `.udt`, `.db`);
+- LAD/FBD blocks and tag tables exported as SimaticML (`.xml`).
+
+It also re-checks the **other files an edit breaks**: rename a UDT member, an FB parameter or a tag, and the files that use it get their findings too. They're cleared again once fixed.
+
+Claude's `LSP` tool gets go-to-definition, hover and symbols. TIA Portal's compile is still the last word; these checks only make its errors rarer.
+
+## Install
+
+In Claude Code:
+
+```
+/plugin marketplace add waxz/plc-coding
+/plugin install scl-language-server@plc-coding
+```
+
+Or from a clone (it then loads in place):
+
+```
+claude plugin marketplace add ./plc-coding
+claude plugin install scl-language-server@plc-coding
+```
+
+For one session only, without installing: `claude --plugin-dir plugins/scl-language-server`.
+
+`python` (3.10 or later) must be on `PATH`. The server uses only Python's standard library. It starts the first time Claude edits one of these files. Open Claude Code in the project folder, so the server sees the UDTs, DBs, FB interfaces and tag tables of the whole project.
+
+## For developers
+
+The plugin carries its own copy of `sclang` (`workbench/python/sclang`), because Claude Code copies a plugin into its cache and nothing outside it. After changing `sclang`, run:
+
+```
+python plugins/scl-language-server/sync.py
+```
+
+`workbench/python/test_plugin_copy.py` fails while the copy differs. To see what the server is asked, set `SCLANG_LOG` to a file.

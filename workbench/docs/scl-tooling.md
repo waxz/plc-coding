@@ -199,7 +199,7 @@ rejects most of our files, and its MIT code remains usable as a reference.
 
 ### Step 1 is built
 
-`python/sclang/` (checker and stdio server) and the plugin `.claude/skills/scl-lsp/`. Tried with
+`python/sclang/` (checker and stdio server) and the plugin, now `plugins/scl-language-server/` (installable since 2026-12-28). Tried with
 Claude Code 2.1.337 in short headless runs:
 
 | Question | Result |

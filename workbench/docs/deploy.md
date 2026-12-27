@@ -126,7 +126,7 @@ python -m plcc pull ~/plc/line1 --project 'C:\Projects\Line1\Line1.ap21' --via h
 - **`python -m bridge check <url>`** repeats the check, and names what fails: bridge token, Access service token, or tunnel/bridge down. **`python -m bridge forget <url>`** removes the entry.
 - **The client reads the file** whenever `PLC_BRIDGE_TOKEN`, `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` are not set; those variables win when they are. A credentials file that others can read is refused.
 - **Never in the repository** or a shared shell history; keep a copy in a password manager.
-- **For Claude Code,** load the language-server plugin with `--plugin-dir workbench/.claude/skills/scl-lsp`. It needs only the files and no connection.
+- **For Claude Code,** install the language-server plugin: `/plugin marketplace add waxz/plc-coding`, then `/plugin install scl-language-server@plc-coding` (see `plugins/scl-language-server/README.md`). It needs only the files and no connection.
 - **VS Code, Antigravity, Cursor** (locally, or over SSH on this machine): run `python vscode/install.py` from `workbench`, then **Developer: Reload Window**. It builds the extension and installs it into every editor it finds, including the editor server of a remote window; see `vscode/README.md`. Open a pulled project folder: SCL, LAD/FBD XML and tag tables get the offline checker's findings as you type. To use TIA from that editor, run **TIA SCL: Set Bridge URL…** (`https://tia-pc.example.com`), then **Log In to Bridge…**. Leave the URL empty when the editor runs on the TIA PC itself. See `vscode/README.md`, "Where TIA Portal runs".
 
 ## E. Acceptance

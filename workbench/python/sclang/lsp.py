@@ -80,6 +80,35 @@ def split(text):
     return text.replace("\r\n", "\n").lstrip("\ufeff").split("\n")
 
 
+MAX_DEPENDENTS = 300  # files re-checked after one change of an interface
+
+
+def interface(text, path=None):
+    """What a file declares for other files: block names and kinds, their parameters, members and types,
+    and tags. Two texts with the same interface cannot change another file's findings."""
+    try:
+        if path is not None and str(path).lower().endswith(".xml"):
+            data = text.encode("utf-8")
+            if "SW.Tags.PlcTagTable" in text:
+                return ("tags", tuple(sorted((n.upper(), str(t), str(a)) for n, t, a, _ in addresses.table(data))))
+            blocks = ladder.read(data) if "SW.Blocks." in text else []
+        else:
+            from .parser import parse
+            blocks = parse(text)
+    except Exception:  # noqa: BLE001 - an unreadable file declares nothing yet
+        return ()
+    return tuple(sorted((b.kind, b.name.upper(), repr(b.result), repr(b.type),
+                         tuple(sorted((v.name.upper(), v.section, repr(v.type)) for v in b.vars.values())))
+                        for b in blocks))
+
+
+def declared_names(found):
+    """The names an interface declares (upper case): blocks and data types, or tags."""
+    if found and found[0] == "tags":
+        return {name for name, _, _ in found[1]}
+    return {entry[1] for entry in found}
+
+
 SYMBOL_KINDS = {"FB": 5, "FC": 12, "OB": 24, "DB": 2, "UDT": 23}  # class, function, event, module, struct
 
 
@@ -89,6 +118,8 @@ class Server:
         self.workspace = Workspace()
         self.shut = False
         self.documents = {}  # uri -> text of an open document
+        self.interfaces = {}  # uri -> what that file declared when it was last checked
+        self.shown = set()  # uris whose last published diagnostics were not empty
 
     def send(self, message):
         data = json.dumps(dict(message, jsonrpc="2.0")).encode("utf-8")
@@ -109,15 +140,66 @@ class Server:
                 length = int(value)
         return json.loads(self.read.read(length))
 
-    def publish(self, uri, text):
+    def publish(self, uri, text, opened=False):
+        """The findings of a changed document, and of the files that use what it declares: when it is
+        opened (Claude Code starts the server after its first edit, so there is no "before" to compare),
+        and afterwards whenever its interface changes. A body change re-checks the document only."""
         self.documents[uri] = text
+        self._publish_one(uri, text)
+        now = interface(text, path_of(uri))
+        before = self.interfaces.get(uri)
+        if not (opened or before != now):
+            return
+        # the other files read the declarations from disk: wait until the file there says the same (Claude
+        # Code writes before it tells the server; an editor at the save)
+        try:
+            saved = path_of(uri).read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            return
+        if saved.replace("\r\n", "\n").lstrip("\ufeff") != text.replace("\r\n", "\n").lstrip("\ufeff"):
+            return
+        self.interfaces[uri] = now
+        names = declared_names(now) | (declared_names(before) if before else set())
+        if names:
+            self.dependents(uri, names)
+
+    def _publish_one(self, uri, text, always=True):
+        """always=False (a dependent file): published only when it has findings, or had some before."""
         try:
             found = diagnostics(text, self.workspace.symbols(path_of(uri)), path_of(uri))
         except Exception as error:  # a fault of ours must not take the server down
             log(f"check failed for {uri}: {error!r}")
-            return
-        log(f"{len(found)} diagnostics for {uri}")
-        self.send({"method": "textDocument/publishDiagnostics", "params": {"uri": uri, "diagnostics": found}})
+            return None
+        if always or found or uri in self.shown:
+            log(f"{len(found)} diagnostics for {uri}")
+            self.send({"method": "textDocument/publishDiagnostics", "params": {"uri": uri, "diagnostics": found}})
+        (self.shown.add if found else self.shown.discard)(uri)
+        return found
+
+    def dependents(self, changed, names):
+        """Re-checks the workspace files that mention one of the names, and publishes their findings (an empty
+        list too, for a file whose findings went away)."""
+        changed_path = path_of(changed).resolve()
+        wanted = [n.upper() for n in names if n]
+        count = 0
+        for path in self.workspace._files():
+            if count >= MAX_DEPENDENTS:
+                log(f"more than {MAX_DEPENDENTS} files use {', '.join(sorted(wanted))}: the rest are checked when opened")
+                break
+            try:
+                if path.resolve() == changed_path:
+                    continue
+                uri = path.resolve().as_uri()
+                text = next((t for u, t in self.documents.items() if path_of(u).resolve() == path.resolve()), None)
+                if text is None:
+                    text = path.read_text(encoding="utf-8-sig", errors="replace")
+            except OSError:
+                continue
+            upper = text.upper()
+            if not any(name in upper for name in wanted):
+                continue
+            count += 1
+            self._publish_one(uri, text, always=False)
 
     def text_of(self, uri):
         if uri in self.documents:
@@ -189,7 +271,7 @@ class Server:
         self.workspace = Workspace(path_of(f) for f in folders if f)
         return {"capabilities": {"textDocumentSync": {"openClose": True, "change": 1, "save": {"includeText": True}},
                                  "definitionProvider": True, "hoverProvider": True, "documentSymbolProvider": True},
-                "serverInfo": {"name": "sclang", "version": "0.1.0"}}
+                "serverInfo": {"name": "sclang", "version": "0.3.0"}}
 
     def handle(self, message):
         """False when the server should stop."""
@@ -212,7 +294,7 @@ class Server:
             else:
                 self.send({"id": message["id"], "error": {"code": -32601, "message": f"not supported: {method}"}})
         elif method == "textDocument/didOpen":
-            self.publish(params["textDocument"]["uri"], params["textDocument"]["text"])
+            self.publish(params["textDocument"]["uri"], params["textDocument"]["text"], opened=True)
         elif method == "textDocument/didChange":
             self.publish(params["textDocument"]["uri"], params["contentChanges"][-1]["text"])
         elif method == "textDocument/didSave" and "text" in params:

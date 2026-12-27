@@ -1,0 +1,14 @@
+{
+  "name": "scl-language-server",
+  "version": "0.3.0",
+  "description": "Offline diagnostics and navigation for TIA Portal sources: SCL (.scl, .udt, .db), and LAD/FBD blocks and tag tables exported as SimaticML (.xml). Re-checks the files an edit breaks. TIA has the last word.",
+  "author": { "name": "waxz" },
+  "repository": "https://github.com/waxz/plc-coding",
+  "lspServers": {
+    "scl": {
+      "command": "python",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/server.py"],
+      "extensionToLanguage": { ".scl": "scl", ".udt": "scl", ".db": "scl", ".xml": "xml" }
+    }
+  }
+}

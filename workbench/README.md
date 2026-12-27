@@ -379,11 +379,12 @@ Instructions it does not list are left alone, so a clean result is not proof: TI
 the last word. The project's names and types come from the exported sources and tag tables in the
 folder. Blocks that have the IEC check switched on are stricter in TIA than here.
 
-Claude Code: `.claude/skills/scl-lsp/` is the plugin. Start `claude` in this folder and accept the
-trust prompt, or pass it to any session:
+Claude Code: the plugin is `plugins/scl-language-server` at the repository's root. It re-checks
+the files an edit breaks too. Install it once (see its README):
 
-```powershell
-claude --plugin-dir .claude\skills\scl-lsp
+```
+/plugin marketplace add waxz/plc-coding
+/plugin install scl-language-server@plc-coding
 ```
 
 `python` must be on `PATH`. Other editors: run `python -m sclang.lsp` from `python/`. Set

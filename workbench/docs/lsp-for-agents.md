@@ -20,8 +20,8 @@ From the Claude Code docs (plugins reference, code intelligence):
 
 | Piece | State |
 |---|---|
-| Plugin `scl-language-server` (`workbench/.claude/skills/scl-lsp`) | declares the server for `.scl .udt .db .xml`. **Not installed in the user's Claude Code:** loadable only with `--plugin-dir`, so in today's sessions Claude gets **no** SCL diagnostics after its edits |
-| Diagnostics (push) | yes, for the edited file only |
+| Plugin `scl-language-server` | **installable since step 1:** `plugins/scl-language-server` with its own copy of `sclang`, marketplace at the repository root (`/plugin install scl-language-server@plc-coding`). Before that it loaded only with `--plugin-dir`, so Claude got no SCL diagnostics |
+| Diagnostics (push) | the edited file, **and since step 1 the files that use what it declares** (when it's opened, and when its interface changes); fixed files are cleared |
 | Definition, hover, document symbols | yes |
 | References, workspace symbols, call hierarchy | **no** |
 
@@ -92,7 +92,7 @@ Each mistake was made once in real code: the TcpFrame library, its demo, and the
 
 ## Proposed order
 
-1. **Install path and dependent-file diagnostics.** Without these Claude never sees the findings, or sees only some.
+1. **Install path and dependent-file diagnostics.** Without these Claude never sees the findings, or sees only some. **Done 2026-12-28** (`test_lsp_dependents`, `test_plugin_copy`).
 2. **The 11 misses,** with the probe turned into a test that must catch all 35. The system-instruction catalog is the largest piece.
 3. **References, workspace symbols, call hierarchy.**
 4. **The verification skill** (the table above), written as a Claude Code skill in the plugin.
@@ -110,6 +110,8 @@ Candidates read on 2026-12-28. s7-lsp's source was also read: cloned and inspect
 | st-lsp | TypeScript; licence not stated | TwinCAT only | no | with a TwinCAT project | — | completion, hover, definition, symbols | no |
 | tree-sitter-iec61131-3-st | grammar (Python/Rust/Node/Go bindings) | IEC base; Siemens "as separate dialect grammars", none published | — | — | none: a parser | none | possible later as an error-tolerant parser, with our own Siemens grammar |
 | pygls 2.x | Python LSP framework (with lsprotocol) | — | — | — | — | the protocol: every request and notification | optional: our protocol part is 234 lines |
+
+**Measured earlier** (`docs/scl-tooling.md`, 2026-12-24, s7-lsp commit 433c466): s7-lsp stopped at a syntax error in **35 of 54** real files. It has had newer commits since.
 
 **What decides it.** Claude edits one file at a time, so the server must know the project from disk: the UDTs, FB interfaces, DBs and tag tables in other files. It must also judge like TIA does. sclang is the only candidate that:
 - reads TIA's own exports (LAD/FBD and tag tables);
