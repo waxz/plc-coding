@@ -215,7 +215,9 @@ function register(context, deps) {
   command("tiaScl.upload", (folder, take) => alone(async () => {
     const from = await need();
     if (!from) return;
-    const into = folder instanceof vscode.Uri ? folder : (await vscode.window.showOpenDialog({
+    const remote = (vscode.workspace.getConfiguration("tiaScl").get("bridge") || "").trim();
+    // through the bridge, the project is made on the TIA PC, in the bridge's work folder
+    const into = remote ? { fsPath: "uploads" } : folder instanceof vscode.Uri ? folder : (await vscode.window.showOpenDialog({
       title: "Folder for the uploaded project", canSelectFolders: true, canSelectFiles: false,
       // beside the current project's folder, not wherever a file was opened last
       defaultUri: chosenProject() ? vscode.Uri.file(path.dirname(path.dirname(chosenProject()))) : undefined }))?.[0];

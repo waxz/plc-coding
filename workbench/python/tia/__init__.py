@@ -107,8 +107,9 @@ class SharedSession:
     anything imported or compiled but not saved is discarded by closing the project.
     """
 
-    def __init__(self, idle=180, factory=None, lock=None):
+    def __init__(self, idle=180, factory=None, lock=None, remote=False):
         self.idle = idle
+        self._spell = (lambda project: os.fspath(project)) if remote else _path  # a remote path stays as written
         self._factory = factory or (lambda: Tia(no_save=True))
         self._make_lock = lock or ProjectLock
         self._mutex = threading.RLock()
@@ -126,7 +127,7 @@ class SharedSession:
             if self._timer:
                 self._timer.cancel()
             try:
-                wanted = None if project is None else os.path.normcase(_path(project))
+                wanted = None if project is None else os.path.normcase(self._spell(project))
                 if wanted is None or wanted != self._project:
                     self._leave()
                     if project is not None:
@@ -134,7 +135,7 @@ class SharedSession:
                 if self._tia is None:
                     self._tia = self._factory()
                 if wanted != self._project:
-                    self._tia.run("project", "use", _path(project))
+                    self._tia.run("project", "use", self._spell(project))
                     self._project = wanted
                 yield self._tia
                 if wanted is None:
@@ -182,12 +183,47 @@ class SharedSession:
 shared = None
 
 
+def bridge_url():
+    """The plc-coding bridge to use instead of a local TIA Portal (PLC_BRIDGE_URL), or ""."""
+    return os.environ.get("PLC_BRIDGE_URL", "").strip()
+
+
+def bridge_session():
+    """A session through the bridge; the editor's processes share its lease."""
+    from bridge.client import HttpTia
+    return HttpTia(bridge_url(), keep_lease=True)
+
+
+class _NoLock:
+    def __init__(self, project=None):
+        pass
+
+    def release(self):
+        pass
+
+
+def shared_session(idle=180):
+    """The SharedSession for a long-running program: local TIA, or the bridge when PLC_BRIDGE_URL is set."""
+    if bridge_url():
+        return SharedSession(idle=idle, factory=bridge_session, lock=_NoLock, remote=True)
+    return SharedSession(idle=idle)
+
+
 @contextlib.contextmanager
 def session(project):
-    """A session for one job on a saved project, or on none; nothing is saved unless the job does."""
+    """A session for one job on a saved project, or on none; nothing is saved unless the job does.
+    With PLC_BRIDGE_URL set, TIA Portal runs on the bridge's PC and the project is a path there."""
     if shared is not None:
         with shared.open(project) as tia:
             yield tia
+    elif bridge_url():
+        tia = bridge_session()
+        try:
+            if project is not None:
+                tia.run("project", "use", os.fspath(project))
+            yield tia
+        finally:
+            tia.close()
     else:
         with Tia(project=project, no_save=True) as tia:
             yield tia

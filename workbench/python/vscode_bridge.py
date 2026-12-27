@@ -2,6 +2,11 @@
 
     python -I vscode_bridge.py lsp
     python -I vscode_bridge.py interfaces                       (network adapters of this PC)
+    python -I vscode_bridge.py projects                         (TIA projects on the bridge's PC; with PLC_BRIDGE_URL)
+
+With PLC_BRIDGE_URL set, TIA Portal, PLCSIM and the network scan are those of the bridge's Windows PC: the
+project is a path there, files go back and forth through the bridge, and a download to a real PLC waits
+for a person to confirm at that PC.
     python -I vscode_bridge.py scan --interface ID              (PROFINET devices on one adapter)
     python -I vscode_bridge.py plc list|start|stop|restart [--name INSTANCE]   (PLCSIM Advanced only)
     python -I vscode_bridge.py download --project P --interface I [--changes] [--hardware] [--trust-plc]
@@ -119,7 +124,7 @@ def run(arguments, say):
         url = os.environ.get("PLC_BRIDGE_URL", "").strip()
         if url:  # the network to scan is the TIA PC's: ask its bridge
             from bridge.client import HttpTia
-            with HttpTia(url) as tia:
+            with HttpTia(url, keep_lease=True) as tia:
                 if arguments.command == "interfaces":
                     return {"interfaces": tia.plc_adapters()}
                 return tia.plc_scan(arguments.interface)
@@ -131,7 +136,21 @@ def run(arguments, say):
             return {"interfaces": scan.interfaces()}
         return scan.scan(arguments.interface)
     if arguments.command == "plc":
+        if os.environ.get("PLC_BRIDGE_URL", "").strip():  # the simulators run on the TIA PC
+            from tia import bridge_session
+            tia = bridge_session()
+            try:
+                return {"instances": tia.plcsim(arguments.action, arguments.name)}
+            finally:
+                tia.close()
         return {"instances": plcsim(arguments.action, arguments.name)}
+    if arguments.command == "projects":
+        from tia import bridge_session
+        tia = bridge_session()
+        try:
+            return {"projects": tia.projects(), "bridge": os.environ.get("PLC_BRIDGE_URL", "")}
+        finally:
+            tia.close()
     if arguments.command == "stage":
         return project_sync.Folder(arguments.root).stage(arguments.file, arguments.overwrite)
     from tia import TiaError, session
@@ -218,8 +237,14 @@ def download(arguments, say):
                          if "Compiling finished (" not in f["message"] and f not in compiled]
             said += result["messages"]
         say("Downloading…")
-        result = plc.download("PN/IE", arguments.interface, confirm=True, target=arguments.target, allow_stop=True,
-                              hardware=arguments.hardware, changes=arguments.changes, trust_plc=arguments.trust_plc)
+        if hasattr(tia, "download"):  # through the bridge: PLCSIM goes ahead, a real PLC waits for a person at the PC
+            device = arguments.device or tia.project_info()["plcs"][0]["name"]
+            result = tia.download(device, arguments.interface, allow_stop=True, hardware=arguments.hardware,
+                                  changes=arguments.changes, trust_plc=arguments.trust_plc,
+                                  **({"target": arguments.target} if arguments.target else {}))
+        else:
+            result = plc.download("PN/IE", arguments.interface, confirm=True, target=arguments.target, allow_stop=True,
+                                  hardware=arguments.hardware, changes=arguments.changes, trust_plc=arguments.trust_plc)
         return {"state": result["state"], "errors": result["errors"], "warnings": result["warnings"],
                 "messages": result["messages"], "compiled": compiled, "said": said, "notes": str(getattr(tia, "notes", "") or "").splitlines()}
 
@@ -227,8 +252,12 @@ def download(arguments, say):
 def upload(arguments, say):
     """A new project holding what the PLC at the address has. The PLC is only read."""
     from tia import session
-    into = Path(arguments.into).resolve()
-    into.mkdir(parents=True, exist_ok=True)
+    remote = bool(os.environ.get("PLC_BRIDGE_URL", "").strip())
+    if remote:  # the project is made on the TIA PC, in the bridge's work folder
+        into = "uploads"
+    else:
+        into = Path(arguments.into).resolve()
+        into.mkdir(parents=True, exist_ok=True)
     name = "Upload_" + time.strftime("%Y%m%d_%H%M%S")
     say("Starting TIA Portal…")
     with session(None) as tia:
@@ -250,7 +279,7 @@ def web(project):
     """The web UI for as long as whoever started it is there."""
     from webmon import server
     import tia
-    tia.shared = tia.SharedSession(idle=float(os.environ.get("TIA_IDLE_SECONDS") or 180))
+    tia.shared = tia.shared_session(idle=float(os.environ.get("TIA_IDLE_SECONDS") or 180))
     server.JOB_TOKEN = os.environ.get("TIA_JOB_TOKEN", "")
     server.job_runner = lambda words, say: run(parser().parse_args(words), say) if words[0] in JOBS else None
     project = project and str(Path(project).resolve())  # one spelling, so one entry in the recent list
@@ -272,6 +301,7 @@ def parser():
     commands = top.add_subparsers(dest="command", required=True)
     commands.add_parser("lsp")
     commands.add_parser("interfaces")
+    commands.add_parser("projects")
     commands.add_parser("scan").add_argument("--interface", required=True)
     command = commands.add_parser("plc")
     command.add_argument("action", choices=("list", "start", "stop", "restart"))

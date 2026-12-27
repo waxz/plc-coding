@@ -65,8 +65,9 @@ class Files {
 }
 
 class Project {
-  constructor(projectFile) {
+  constructor(projectFile, bridgeUrl = () => "") {
     this.projectFile = projectFile;  // () => the chosen .ap21, or undefined
+    this.bridgeUrl = bridgeUrl;  // () => the bridge's URL, or "" for TIA Portal on this machine
     this.changed = new vscode.EventEmitter();
     this.onDidChangeTreeData = this.changed.event;
   }
@@ -80,8 +81,16 @@ class Project {
     const file = this.projectFile();
     const row = (label, icon, command, description) => Object.assign(new vscode.TreeItem(label),
       { iconPath: new vscode.ThemeIcon(icon), command: { command, title: label }, description });
+    const url = this.bridgeUrl();
+    const where = url ? Object.assign(row(`Bridge ${url.replace(/^https?:\/\//, "")}`, "cloud", "tiaScl.setBridge", "TIA PC"),
+      { tooltip: "TIA Portal, PLCSIM and the network are those of the bridge's Windows PC. Click to change; "
+        + "'TIA SCL: Log In to Bridge…' stores the secrets, 'Check Bridge Connection' tests them." })
+      : Object.assign(row("TIA Portal on this machine", "vm", "tiaScl.setBridge", "set a bridge…"),
+        { tooltip: "Working from another machine (Linux, macOS, over SSH)? Set the URL of the bridge on the TIA PC." });
     return [
-      row(file ? path.basename(file) : "Select TIA project…", "plug", "tiaScl.selectProject", file ? "" : undefined),
+      where,
+      row(file ? (url ? path.win32.basename(file) : path.basename(file)) : "Select TIA project…", "plug", "tiaScl.selectProject",
+        file ? (url ? file : "") : undefined),
       row("Import a TIA project into this folder…", "desktop-download", "tiaScl.importProject", "files + tia-project.json"),
       row("Make a TIA project from these files", "package", "tiaScl.buildProject"),
       row("Open project viewer", "window", "tiaScl.openViewer", "devices, hardware, code"),

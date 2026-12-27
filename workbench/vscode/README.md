@@ -210,7 +210,35 @@ Then reload the editor window: **Developer: Reload Window**.
 - **Run it again after changing the extension, or after moving the repository.** The package records where the tools are (`installed.json`), so the installed extension needs no settings.
 - **By hand,** for any editor: `python vscode/package.py` writes `vscode/tia-scl-<version>.vsix`, then `<editor command> --install-extension vscode/tia-scl-<version>.vsix --force`.
 
-**On Linux or macOS:** set **`tiaScl.bridge`** to the bridge's URL. It is a machine setting: in a remote window, Settings → Remote [SSH] tab, or `~/.antigravity-ide-server/data/Machine/settings.json`. Log in once with `python -m bridge login <url>`. Then "Scan accessible devices" lists the **TIA PC's** adapters and scans them there, which needs Npcap on the PC. Without the setting, the scan says it needs the bridge, instead of failing on `powershell`.
+## Where TIA Portal runs: on this machine, or through the bridge
+
+The extension and the editor can run on the Windows PC with TIA Portal, or on another machine (Linux or macOS, locally or over SSH). The machine setting **`tiaScl.bridge`** decides:
+
+| `tiaScl.bridge` | TIA Portal, PLCSIM, network scan | Projects |
+|---|---|---|
+| empty | on this machine (Windows) | local `.ap21` files |
+| `https://tia-pc.example.com` | on the bridge's PC, through Cloudflare | paths on that PC, listed by the bridge |
+| `http://127.0.0.1:8765` | the same, from an editor on the PC itself | as above |
+
+The first row of **TIA Project** in the sidebar shows which applies. Click it to change it, or run these from the command palette:
+- **TIA SCL: Set Bridge URL…:** empty means TIA Portal on this machine. A window reload applies the change.
+- **TIA SCL: Log In to Bridge…:** opens a terminal running `python -m bridge login <url>`. The secrets are typed there, not in the editor, and kept in `~/.config/plc-coding/credentials.json` (mode 600).
+- **TIA SCL: Check Bridge Connection:** names whatever fails: the bridge token, the Access service token, or the tunnel or bridge being down.
+
+Through the bridge, every button works on the PC:
+
+| Feature | How it works through the bridge |
+|---|---|
+| Compile, Check file with TIA, Pull, Push, Compare | the files go back and forth by themselves |
+| Download, Deploy | PLCSIM goes ahead; a real PLC waits until a person confirms in the window at the PC |
+| Start / Stop / Restart CPU | PLCSIM Advanced on the PC |
+| Scan accessible devices | the PC's adapters |
+| Upload from PLC | makes the project on the PC (`uploads\` in the bridge's work folder) |
+| Make a TIA project from these files | makes the project on the PC (`builds\`) |
+| Select project, Import a TIA project | pick from the projects under the bridge's folders, or type a path on the PC |
+| PLC tags, Watch table, Trends | read and write through the bridge's S7 access (PUT/GET on, DBs not optimized, as over S7 directly) |
+
+The editor's processes share one bridge lease, so they don't block each other. The lease is stored beside the credentials and taken again when it expires.
 
 **First seen working,** on 2026-12-27: Antigravity IDE 2.0.3 over SSH on Linux. The language server (findings, definition, hover, outline) works there. The TIA commands still need TIA Portal on the same machine, until the extension can use the HTTP bridge.
 

@@ -42,6 +42,9 @@ def plc_differences(tia, address, found=None, reachable=answers):
     from webmon import scan
     # TIA compares with the PLC at the address the project holds, whatever address it is given: the
     # comparison only says something about the PLC typed here when the two are the same one.
+    if hasattr(tia, "plc_adapters"):  # through the bridge: the PLC is reached from the TIA PC, not from here
+        found = tia.plc_adapters() if found is None else found
+        reachable = lambda address: True  # noqa: E731 - TIA's own compare says whether it answers
     own = configured(tia)
     if address not in own:
         return None, (f"the project's PLC is configured for {', '.join(own) or 'no address'}, not {address}: "

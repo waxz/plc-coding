@@ -403,6 +403,25 @@ class PlcService:
     def instances(self):
         return self.targets._instances() if hasattr(self.targets, "_instances") else []
 
+    def plcsim(self, action, name=None):
+        """PLCSIM Advanced instances after list | start | stop | restart. Its API reaches simulators only,
+        so this needs no confirmation."""
+        if action not in ("list", "start", "stop", "restart"):
+            raise ValueError("action: list, start, stop or restart")
+        if action != "list" and not name:
+            raise ValueError("name the PLCSIM instance")
+        if action != "list" and name not in {i.get("name") for i in self.instances()}:
+            raise ValueError(f"no PLCSIM instance named {name}")
+        return self._plcsim(action, name)
+
+    @staticmethod
+    def _plcsim(action, name):
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from vscode_bridge import plcsim
+        return plcsim(action, name)
+
     @staticmethod
     def _dcp():
         import sys

@@ -1,0 +1,169 @@
+"""The editor's helper (vscode_bridge.py) and the web monitor through the bridge: what the VS Code extension
+does when it does not run on the TIA PC. Against the stand-in for tia.exe; no TIA, no network beyond 127.0.0.1.
+
+    python -m unittest test_editor_bridge
+"""
+import argparse
+import os
+import secrets
+import shutil
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+import tia
+import vscode_bridge
+from bridge.client import HttpTia
+from bridge.plc import PlcService, Targets
+from bridge.server import Bridge, make_server, tia_starter
+from webmon.bridge_link import BridgeS7Link, tag
+from webmon.model import Variable
+
+FAKE = str(Path(__file__).with_name("fake_serve.py"))
+SIM = [{"name": "sim1", "state": "Run", "addresses": ["192.168.0.1"]}]
+
+
+class FakeLink:
+    def __init__(self):
+        self.values, self.writes = {}, []
+
+    def read(self, tags):
+        return {t: self.values.get(t, 0) for t in tags}
+
+    def write(self, values):
+        self.writes.append(dict(values))
+        self.values.update(values)
+
+    def close(self):
+        pass
+
+
+class EditorBridgeTests(unittest.TestCase):
+    def setUp(self):
+        self.here = Path(tempfile.mkdtemp())
+        (self.here / "projects" / "Line1").mkdir(parents=True)
+        (self.here / "projects" / "Line1" / "Line1.ap21").write_text("x")
+        self.token = secrets.token_urlsafe(32)
+        self.link = FakeLink()
+        self.service = PlcService(Targets(lambda: SIM, loopback_isolated=lambda a: True, route=lambda a: "Loopback"),
+                                  opener=lambda p, a, o: self.link)
+        self.service._plcsim = staticmethod(lambda action, name: [dict(SIM[0], state="Stop" if action == "stop" else "Run")])
+        self.bridge = Bridge(tia_starter(None, str(self.here / "windows"), command=[sys.executable, FAKE], downloads=True),
+                             self.token, plc=self.service, downloads=True, roots=[self.here / "projects"])
+        self.server = make_server(self.bridge, port=0)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.saved = {k: os.environ.get(k) for k in ("PLC_BRIDGE_URL", "PLC_BRIDGE_TOKEN", "PLC_CODING_CREDENTIALS")}
+        os.environ.update(PLC_BRIDGE_URL=self.url, PLC_BRIDGE_TOKEN=self.token,
+                          PLC_CODING_CREDENTIALS=str(self.here / "cfg" / "credentials.json"))
+
+    def tearDown(self):
+        for k, v in self.saved.items():
+            os.environ.pop(k, None)
+            if v is not None:
+                os.environ[k] = v
+        self.server.shutdown()
+        self.server.server_close()
+        self.bridge.close()
+        shutil.rmtree(self.here)
+
+    def requests(self):
+        import json
+        return [json.loads(line) for line in (self.here / "windows" / "requests.log").read_text().splitlines()]
+
+    def test_the_editors_processes_share_one_lease(self):
+        first = HttpTia(self.url, keep_lease=True)
+        second = HttpTia(self.url, keep_lease=True)  # another process: the same lease, not a 409
+        self.assertEqual(first.lease, second.lease)
+        second.close()
+        self.assertEqual({"api": "V21", "fake": True}, first.info())  # closing one kept it for the others
+        self.bridge.lease = None  # the bridge's idle time ended it
+        self.assertEqual({"api": "V21", "fake": True}, first.info())  # taken again by itself
+        first.close()
+
+    def test_a_session_runs_on_the_bridges_pc(self):
+        with tia.session(r"C:\Projects\Line1\Line1.ap21") as session:
+            self.assertIsInstance(session, HttpTia)
+            self.assertEqual("Line1", session.project_info()["name"])
+        self.assertIn(["project", "use", r"C:\Projects\Line1\Line1.ap21"], self.requests())
+
+    def test_the_shared_session_keeps_a_windows_path_as_written(self):
+        shared = tia.shared_session(idle=60)
+        try:
+            with shared.open(r"C:\Projects\Line1\Line1.ap21") as session:
+                session.info()
+        finally:
+            shared.release()
+        self.assertIn(["project", "use", r"C:\Projects\Line1\Line1.ap21"], self.requests())
+
+    def test_projects_and_plcsim_come_from_the_pc(self):
+        found = vscode_bridge.run(argparse.Namespace(command="projects"), print)
+        self.assertEqual([str(self.here / "projects" / "Line1" / "Line1.ap21")], found["projects"])
+        stopped = vscode_bridge.run(argparse.Namespace(command="plc", action="stop", name="sim1"), print)
+        self.assertEqual("Stop", stopped["instances"][0]["state"])
+
+    def test_download_goes_through_the_bridge(self):
+        result = vscode_bridge.download(argparse.Namespace(project=r"C:\Projects\Line1\Line1.ap21", device=None,
+                                                           interface="PLCSIM", target=None, hardware=False,
+                                                           changes=True, trust_plc=False), print)
+        self.assertIn(["download", "--device", "PLC_1"], [r[:3] for r in self.requests()])
+        self.assertIn("192.168.0.1 (plcsim)", "\n".join(result["notes"]))
+
+    def test_upload_makes_the_project_on_the_pc(self):
+        result = vscode_bridge.upload(argparse.Namespace(address="192.168.0.1", interface="PLCSIM",
+                                                         into="/home/me/somewhere", trust_plc=False), print)
+        self.assertIn(["project", "new", "uploads"], [r[:3] for r in self.requests()])
+        self.assertFalse(Path("/home/me/somewhere").exists())
+
+    def test_import_captures_the_hardware_with_a_scratch_project_on_the_pc(self):
+        import json
+        import tia_project
+        root = self.here / "folder"
+        root.mkdir()
+        summary = tia_project.capture(r"C:\Projects\Line1\Line1.ap21", root)
+        written = json.loads(Path(summary["config"]).read_text())
+        self.assertEqual("PLC_1", written["plc"]["name"])
+        made = [r for r in self.requests() if r[:2] == ["project", "new"]]
+        self.assertTrue(made and made[0][2].startswith("plc-coding/fresh-"))  # on the PC, in the work folder
+        self.assertTrue(any(r[:2] == ["file", "delete"] and r[2].startswith("plc-coding/fresh-") for r in self.requests()))
+
+    def test_compare_plc_uses_the_pcs_adapters(self):
+        from types import SimpleNamespace
+        from webmon import version
+        adapter = {"id": "{g}", "name": "lo", "description": "Microsoft KM-TEST Loopback Adapter", "mac": "m",
+                   "addresses": ["192.168.0.11"]}
+        original = PlcService._dcp
+        PlcService._dcp = staticmethod(lambda: SimpleNamespace(interfaces=lambda: [adapter], scan=None))
+        try:
+            with tia.session(r"C:\Projects\Line1\Line1.ap21") as session:
+                differences, why = version.plc_differences(session, "192.168.0.1")
+        finally:
+            PlcService._dcp = original
+        self.assertEqual(([], None), (differences, why))
+        self.assertIn(["compare-online", "--interface", "Microsoft KM-TEST Loopback Adapter"],
+                      [r[:3] for r in self.requests()])
+
+    def test_the_web_monitor_reads_and_writes_through_the_bridge(self):
+        speed = Variable("Data.speed", "Data", "Int", "DB", 1, 2, 0, "%DB1.DBW2")
+        run = Variable("Data.run", "Data", "Bool", "DB", 1, 0, 3, "%DB1.DBX0.3")
+        lamp = Variable("Lamp", "IO", "Bool", "Q", 0, 0, 1, "%Q0.1")
+        name = Variable("Data.name", "Data", "String[10]", "DB", 1, 4, 0, "%DB1.DBB4")
+        self.assertEqual(("%DB1.DBW2:Int", "%DB1.DBX0.3", "%Q0.1", None), tuple(map(tag, (speed, run, lamp, name))))
+        link = BridgeS7Link("192.168.0.1")
+        try:
+            self.link.values.update({"%DB1.DBW2:Int": 600, "%DB1.DBX0.3": True})
+            values, errors = link.read([speed, run, name])
+            self.assertEqual({"Data.speed": 600, "Data.run": True}, values)
+            self.assertIn("String[10]", errors["Data.name"])
+            link.write(run, b"\x00")  # what the monitor's encode gives for false
+            link.write(speed, (601).to_bytes(2, "big"))
+            self.assertEqual([{"%DB1.DBX0.3": False}, {"%DB1.DBW2:Int": 601}], self.link.writes)
+            self.assertIn("plcsim PLC at 192.168.0.1", link.cpu()["type"])
+        finally:
+            link.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

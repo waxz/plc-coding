@@ -58,7 +58,9 @@ def handle(words):
     if words[0] == "download" and "--allow-download" not in argv:
         raise ValueError("download is not available in a remote session: a person downloads at this machine")
     if words[0] == "download":
-        return {"downloaded": True, "words": words}
+        return {"downloaded": True, "words": words, "state": "Success", "errors": 0, "warnings": 0, "messages": []}
+    if words[0] == "upload":
+        return {"state": "Success", "errors": 0, "warnings": 0, "messages": []}
     for w in words:
         if w.startswith("/") or ".." in w.replace("\\", "/").split("/"):
             inside(w)
@@ -85,7 +87,13 @@ def handle(words):
     if words[0] == "info":
         return {"api": "V21", "fake": True}
     if words[0] == "project":
+        if words[1] == "simulation":
+            return {"enabled": False}
+        if words[1] == "new":
+            return f"{plain[2]}\\{plain[3]}\\{plain[3]}.ap21"
         return PROJECT if words[1] == "info" else None
+    if words[0] == "compare-online":
+        return {"identical": True, "differences": []}
     if words[0] == "devices":
         return DEVICES
     if words[0] == "device":

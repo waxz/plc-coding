@@ -59,10 +59,11 @@ SESSIONS = "plc-coding"
 class Bridge:
     """The state behind the HTTP handler: one TIA session, one lease, a queue of jobs."""
 
-    def __init__(self, start, token, idle=600, plc=None, downloads=False):
+    def __init__(self, start, token, idle=600, plc=None, downloads=False, roots=()):
         self._start = start  # () -> object with _request(words) -> reply dict, and close()
         self.plc = plc  # bridge.plc.PlcService, or None: no tag access
         self.downloads = downloads  # whether /v1/plc/download exists (tia.exe then runs with --allow-download)
+        self.roots = [Path(r) for r in roots]  # where projects may be: listed for clients that pick one
         self._token = token.encode()
         self.idle = idle
         self._tia = None
@@ -212,6 +213,16 @@ class Bridge:
     def health(self):
         return {"ok": True, "tia": "running" if self._tia is not None else "stopped", "lease": self.lease is not None}
 
+    def projects(self):
+        """The TIA projects under the roots (the .ap* files, four folders deep at most), newest first."""
+        found = []
+        for root in self.roots:
+            for depth in range(1, 5):
+                for path in root.glob("/".join(["*"] * depth)):
+                    if path.suffix.lower()[:3] == ".ap" and path.suffix[3:].isdigit() and path.is_file():
+                        found.append((path.stat().st_mtime, str(path)))
+        return [p for _, p in sorted(set(found), reverse=True)][:200]
+
     def close(self):
         if self.plc is not None:
             self.plc.close_all()
@@ -309,6 +320,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(202, {"id": self.bridge.submit(words)})
             except PermissionError as error:
                 return self.reply(403, {"error": str(error)})
+        if parts == ["projects"] and self.command == "GET":
+            return self.reply(200, {"projects": self.bridge.projects()})
         if parts[:1] == ["plc"] and self.command in ("GET", "POST"):
             return self.plc_route(parts[1:])
         if len(parts) == 2 and parts[0] == "commands" and self.command == "GET":
@@ -327,6 +340,7 @@ class Handler(BaseHTTPRequestHandler):
         calls = {
             "instances": lambda: (service.instances, (), {}),
             "adapters": lambda: (service.adapters, (), {}),
+            "plcsim": lambda: (service.plcsim, (body["action"],), {"name": body.get("name")}),
             "scan": lambda: (service.scan, (), {"adapter": body.get("adapter")} if body.get("adapter") else {}),
             "connect": lambda: (service.connect, (body["protocol"], body["address"]),
                                 {k: v for k, v in body.items() if k in ("rack", "slot", "port", "url", "user", "password")}),
@@ -342,7 +356,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(202, {"id": bridge.call(bridge.download, body["device"], body["interface"], tia=True,
                                                       **{k: body[k] for k in keys if k in body})})
         if action not in calls:
-            return self.reply(404, {"error": "plc: instances, adapters, scan, connect, read, write, run, disconnect, download"})
+            return self.reply(404, {"error": "plc: instances, plcsim, adapters, scan, connect, read, write, run, disconnect, download"})
         try:
             function, args, kwargs = calls[action]()
         except KeyError as error:
@@ -400,7 +414,8 @@ def main(argv=None):
         plc = PlcService(approver=default_approver())
         print(f"tag access on; a person confirms here with: {type(plc.approver).__name__}", file=sys.stderr)
     bridge = Bridge(tia_starter(arguments.exe, arguments.root, downloads=arguments.downloads), token,
-                    arguments.idle, plc=plc, downloads=arguments.downloads)
+                    arguments.idle, plc=plc, downloads=arguments.downloads,
+                    roots=[r.strip() for r in arguments.root.split(";") if r.strip()])
     server = make_server(bridge, arguments.port)
     print(f"bridge on http://127.0.0.1:{arguments.port}, tia: {arguments.exe}, roots: {arguments.root}", file=sys.stderr)
     try:

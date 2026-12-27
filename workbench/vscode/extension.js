@@ -151,10 +151,58 @@ async function useProject(context, file) {
   viewer.reload(file);
 }
 
+// The plc-coding bridge on the Windows PC with TIA Portal, or "" for TIA Portal on this machine.
+const bridgeUrl = () => (vscode.workspace.getConfiguration("tiaScl").get("bridge") || "").trim();
+
+async function setBridge() {
+  const value = await vscode.window.showInputBox({
+    title: "plc-coding bridge",
+    prompt: "URL of the bridge on the Windows PC with TIA Portal. Empty: TIA Portal on this machine (Windows only).",
+    placeHolder: "https://tia-pc.example.com   or   http://127.0.0.1:8765 on the PC itself",
+    value: bridgeUrl(),
+    validateInput: text => !text.trim() || /^https?:\/\/[^\s/]+(:\d+)?\/?$/.test(text.trim()) ? undefined
+      : "a URL such as https://tia-pc.example.com, without a path" });
+  if (value === undefined) return;
+  // machine scope: in a remote window this is the remote machine's setting, where the tools run
+  await vscode.workspace.getConfiguration("tiaScl").update("bridge", value.trim().replace(/\/$/, ""), vscode.ConfigurationTarget.Global);
+}
+
+function bridgeTerminal(args, title) {
+  const url = bridgeUrl();
+  if (!url) return vscode.window.showWarningMessage("Set the bridge URL first (TIA SCL: Set Bridge URL…).");
+  const { folder, python } = tools();
+  const terminal = vscode.window.createTerminal({ name: title, cwd: path.join(folder, "python") });
+  terminal.show();
+  // typed in a terminal: the secrets go from the person to the credentials file, not through the editor
+  terminal.sendText(`"${python}" -m bridge ${args} ${url}`);
+}
+
+// A project on the bridge's PC: those under its folders, newest first, or a path typed in.
+async function pickBridgeProject(title, remembered) {
+  let listed = [];
+  try { listed = (await bridge(["projects"], () => {})).projects; }
+  catch (error) { vscode.window.showWarningMessage(`Projects on the TIA PC could not be listed: ${error.message}`); }
+  const typed = "$(edit) Enter a path on the TIA PC…";
+  const picked = await vscode.window.showQuickPick([...listed.map(p => ({ label: path.win32.basename(p), description: p })), { label: typed }],
+    { title, placeHolder: "projects under the bridge's folders, newest first" });
+  if (!picked) return undefined;
+  return picked.label === typed
+    ? await vscode.window.showInputBox({ title: "TIA project on the TIA PC", value: remembered || "C:\\Projects\\",
+        prompt: "for example C:\\Projects\\Line1\\Line1.ap21" })
+    : picked.description;
+}
+
 async function chooseProject(context, ask = false) {
   const configured = vscode.workspace.getConfiguration("tiaScl").get("project");
   const remembered = configured || context.workspaceState.get("project");
-  if (!ask && remembered && fs.existsSync(remembered)) return remembered;
+  if (bridgeUrl()) {  // the project is a path on the TIA PC
+    if (!ask && remembered) return remembered;
+    const file = await pickBridgeProject(`TIA project on ${bridgeUrl()}`, remembered);
+    if (!file) return undefined;
+    await useProject(context, file);
+    return file;
+  }
+  if (!ask && remembered && fs.existsSync(remembered)) return remembered;  // TIA Portal on this machine
   const picked = await vscode.window.showOpenDialog({ title: "TIA Portal project", canSelectMany: false,
     // without this Windows opens wherever a file was opened last, such as among the sources
     defaultUri: remembered && fs.existsSync(path.dirname(remembered)) ? vscode.Uri.file(path.dirname(remembered)) : undefined,
@@ -431,11 +479,13 @@ function ignore(root) {
 
 // "source": the .ap2x to read; asked for when not given
 const importProject = (context, source) => guarded(async root => {
-  const picked = typeof source === "string" ? source : (await vscode.window.showOpenDialog({
-    title: "TIA project to import into this folder", canSelectMany: false,
-    filters: { "TIA Portal project": ["ap21", "ap20", "ap19", "ap18"] } }))?.[0].fsPath;
+  const picked = typeof source === "string" ? source
+    : bridgeUrl() ? await pickBridgeProject("TIA project on the TIA PC to import into this folder")
+    : (await vscode.window.showOpenDialog({
+      title: "TIA project to import into this folder", canSelectMany: false,
+      filters: { "TIA Portal project": ["ap21", "ap20", "ap19", "ap18"] } }))?.[0].fsPath;
   if (!picked) return;
-  return reports.run(context, `Import ${path.basename(picked)} into this folder`, async page => {
+  return reports.run(context, `Import ${bridgeUrl() ? path.win32.basename(picked) : path.basename(picked)} into this folder`, async page => {
     const config = await bridge(["config", "--project", picked, "--root", root], page.step);
     const pulled = await bridge(["pull", "--project", picked, "--root", root], page.step);
     ignore(root);
@@ -618,7 +668,8 @@ let viewerContext, compared = new Map();  // compared: what the last comparison 
 function views(context) {
   viewerContext = context;
   const root = () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-  const project = new Project(() => vscode.workspace.getConfiguration("tiaScl").get("project") || context.workspaceState.get("project"));
+  const project = new Project(() => vscode.workspace.getConfiguration("tiaScl").get("project") || context.workspaceState.get("project"),
+    bridgeUrl);
   const source = new Files("source", () => root() && path.join(root(), SOURCE), /\.(scl|udt|db|awl|xml)$/i);
   const library = new Files("library", () => { try { return libraryFolder(); } catch { return undefined; } }, CODE);
   const files = new Files("file", root, CODE, SKIP);
@@ -757,7 +808,20 @@ function activate(context) {
     }),
     vscode.commands.registerCommand("tiaScl.push", () => compareFirst(context)),
     vscode.commands.registerCommand("tiaScl.resolve", resolve),
-    vscode.commands.registerCommand("tiaScl.selectProject", () => chooseProject(context, true)));
+    vscode.commands.registerCommand("tiaScl.selectProject", () => chooseProject(context, true)),
+    vscode.commands.registerCommand("tiaScl.setBridge", setBridge),
+    vscode.commands.registerCommand("tiaScl.bridgeLogin", () => bridgeTerminal("login", "plc-coding bridge login")),
+    vscode.commands.registerCommand("tiaScl.bridgeCheck", () => bridgeTerminal("check", "plc-coding bridge check")),
+    vscode.workspace.onDidChangeConfiguration(async event => {
+      if (!event.affectsConfiguration("tiaScl.bridge")) return;
+      refresh();
+      // the helper processes got the bridge URL when they started
+      const choice = await vscode.window.showInformationMessage(
+        bridgeUrl() ? `TIA SCL now works through the bridge at ${bridgeUrl()}.` : "TIA SCL now uses TIA Portal on this machine.",
+        "Reload Window", bridgeUrl() ? "Log In to Bridge…" : undefined);
+      if (choice === "Reload Window") vscode.commands.executeCommand("workbench.action.reloadWindow");
+      else if (choice) vscode.commands.executeCommand("tiaScl.bridgeLogin");
+    }));
 }
 
 function deactivate() {}

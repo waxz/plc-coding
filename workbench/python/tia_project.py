@@ -29,6 +29,16 @@ def _settings(tia, plc):
             if s["writable"]}
 
 
+def _fresh_settings(tia, work, cpu, device, modules):
+    tia.create_project(work, "Fresh")
+    plc = tia.add_device(cpu["type_identifier"], cpu["name"], device["name"])
+    for module in modules:
+        plc.plug_module(module["type_identifier"], module["name"], module["slot"])
+    new = _settings(tia, cpu["name"])
+    tia.run("project", "close", check=False)
+    return new
+
+
 def capture(project, root, say=lambda text: None):
     """Writes tia-project.json from a project. Settings are those that differ from a new CPU."""
     from tia import Tia, session
@@ -43,13 +53,18 @@ def capture(project, root, say=lambda text: None):
         simulation = bool(tia.run("project", "simulation")["enabled"])
         numbers = {b["name"]: b["number"] for b in tia.plc(plcs[0]).blocks.list()}
     say("Comparing with a new CPU of the same type, to keep only what was changed…")
-    with tempfile.TemporaryDirectory() as work, Tia() as tia:
-        tia.create_project(work, "Fresh")
-        plc = tia.add_device(cpu["type_identifier"], cpu["name"], device["name"])
-        for module in modules:
-            plc.plug_module(module["type_identifier"], module["name"], module["slot"])
-        new = _settings(tia, cpu["name"])
-        tia.run("project", "close", check=False)
+    from tia import bridge_url
+    if bridge_url():  # TIA Portal is on the bridge's PC: the scratch project goes in its work folder
+        import uuid
+        work = f"plc-coding/fresh-{uuid.uuid4().hex[:8]}"
+        with session(None) as tia:
+            try:
+                new = _fresh_settings(tia, work, cpu, device, modules)
+            finally:
+                tia.run("file", "delete", work, check=False)
+    else:
+        with tempfile.TemporaryDirectory() as work, Tia() as tia:
+            new = _fresh_settings(tia, work, cpu, device, modules)
     changed = {}
     for (item, name), value in mine.items():
         if (item, name) in new and new[(item, name)] != value:
@@ -129,15 +144,22 @@ def build(root, into, say=lambda text: None):
     """A new project made from tia-project.json and the sources; nothing of an old project is used."""
     from tia import session
     from vscode_bridge import findings, for_import
-    config, root, into = load(root), Path(root).resolve(), Path(into).resolve()
+    from tia import bridge_url
+    config, root = load(root), Path(root).resolve()
     wanted = config["plc"]
     name = config["project"]
-    if (into / name).exists():
+    if bridge_url():  # TIA Portal is on the bridge's PC: the project is made in its work folder there
+        into = "builds"
         name += time.strftime("_%Y%m%d_%H%M%S")
+    else:
+        into = Path(into).resolve()
+        if (into / name).exists():
+            name += time.strftime("_%Y%m%d_%H%M%S")
     sources = root / config["sources"] / wanted["name"]
     if not sources.is_dir():
         raise ValueError(f"no sources in {sources}")
-    into.mkdir(parents=True, exist_ok=True)
+    if not bridge_url():
+        into.mkdir(parents=True, exist_ok=True)
     say("Starting TIA Portal…")
     with session(None) as tia, tempfile.TemporaryDirectory() as work:
         say(f"Creating project {name}…")

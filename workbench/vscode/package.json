@@ -2,7 +2,7 @@
   "name": "tia-scl",
   "displayName": "TIA SCL",
   "description": "SCL colouring, go to definition, offline checks, and check and compile with TIA Portal",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "publisher": "local",
   "private": true,
   "engines": {
@@ -220,6 +220,24 @@
         "title": "Make a TIA project from these files",
         "category": "TIA SCL",
         "icon": "$(package)"
+      },
+      {
+        "command": "tiaScl.setBridge",
+        "title": "Set Bridge URL…",
+        "category": "TIA SCL",
+        "icon": "$(cloud)"
+      },
+      {
+        "command": "tiaScl.bridgeLogin",
+        "title": "Log In to Bridge…",
+        "category": "TIA SCL",
+        "icon": "$(key)"
+      },
+      {
+        "command": "tiaScl.bridgeCheck",
+        "title": "Check Bridge Connection",
+        "category": "TIA SCL",
+        "icon": "$(pulse)"
       }
     ],
     "menus": {
@@ -331,7 +349,7 @@
           "type": "string",
           "default": "",
           "scope": "machine",
-          "markdownDescription": "URL of the plc-coding bridge on the Windows PC with TIA Portal (for example `https://tia-pc.example.com`), for working from Linux or macOS. Log in once with `python -m bridge login <url>`; the secrets stay in `~/.config/plc-coding/credentials.json`."
+          "markdownDescription": "URL of the plc-coding bridge on the Windows PC with TIA Portal. **Empty:** TIA Portal on this machine (the editor runs on that Windows PC). **Set:** TIA Portal, PLCSIM and the network scan are those of the bridge's PC — for an editor on Linux or macOS, locally or over SSH, e.g. `https://tia-pc.example.com`; on the PC itself `http://127.0.0.1:8765` also works. Use **TIA SCL: Set Bridge URL…**, then **Log In to Bridge…** (the secrets go to `~/.config/plc-coding/credentials.json`, typed in a terminal)."
         },
         "tiaScl.toolsPath": {
           "type": "string",

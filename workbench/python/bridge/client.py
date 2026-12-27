@@ -24,7 +24,9 @@ from tia.remote import RemoteTia
 
 
 class HttpTia(RemoteTia):
-    def __init__(self, url, *, token=None, timeout=1800, poll=20):
+    def __init__(self, url, *, token=None, timeout=1800, poll=20, keep_lease=False):
+        """keep_lease: share one lease with this user's other processes (the editor runs several), kept in a
+        file beside the credentials; it is not given back on close, and is taken again when it expired."""
         # no process here: the bridge on the other machine runs tia.exe
         self.url = url.rstrip("/")
         try:
@@ -42,7 +44,50 @@ class HttpTia(RemoteTia):
         self._count, self._outgoing, self._lock = 0, [], None
         self.dirty, self.output, self.notes = False, "", ""
         self.lease = None
-        self.lease = self._call("POST", "/v1/lease")["lease"]
+        self.keep_lease = keep_lease
+        self.lease = self._take_lease()
+
+    # ---- the lease ----
+    def _lease_file(self):
+        import hashlib
+        return credentials.path().parent / f"lease-{hashlib.sha1(credentials.key(self.url).encode()).hexdigest()[:12]}.json"
+
+    def _stored_lease(self):
+        try:
+            return json.loads(self._lease_file().read_text(encoding="utf-8")).get("lease")
+        except (OSError, ValueError):
+            return None
+
+    def _valid(self, lease):
+        """Whether the bridge still takes this lease: asking for a job that does not exist answers 404 then."""
+        self.lease = lease
+        try:
+            self._call("GET", "/v1/commands/none", retry=False)
+        except TiaError as error:
+            return "404" in str(error)
+        return True
+
+    def _take_lease(self):
+        if self.keep_lease:
+            stored = self._stored_lease()
+            if stored and self._valid(stored):
+                return stored
+        self.lease = None
+        try:
+            lease = self._call("POST", "/v1/lease", retry=False)["lease"]
+        except TiaError:
+            stored = self.keep_lease and self._stored_lease()  # another process of ours may just have taken it
+            if stored and self._valid(stored):
+                return stored
+            raise
+        if self.keep_lease:
+            import os as _os
+            file = self._lease_file()
+            file.parent.mkdir(parents=True, exist_ok=True)
+            descriptor = _os.open(file, _os.O_WRONLY | _os.O_CREAT | _os.O_TRUNC, 0o600)
+            with _os.fdopen(descriptor, "w") as out:
+                out.write(json.dumps({"lease": lease}))
+        return lease
 
     def _headers(self):
         # Cloudflare's browser integrity check refuses Python's default "Python-urllib" (error 1010)
@@ -55,7 +100,17 @@ class HttpTia(RemoteTia):
             headers["CF-Access-Client-Secret"] = self.access[1] or ""
         return headers
 
-    def _call(self, method, path, body=None):
+    def _call(self, method, path, body=None, retry=True):
+        try:
+            return self._exchange(method, path, body)
+        except TiaError as error:
+            # a shared lease ends after the bridge's idle time, or another of our processes renewed it
+            if retry and self.keep_lease and "take the lease first" in str(error):
+                self.lease = self._take_lease()
+                return self._exchange(method, path, body)
+            raise
+
+    def _exchange(self, method, path, body=None):
         data = None if body is None else json.dumps(body).encode()
         request = urllib.request.Request(self.url + path, data=data, method=method, headers=self._headers())
         try:
@@ -130,11 +185,20 @@ class HttpTia(RemoteTia):
             self.run("file", "delete", str(self.job))
         except TiaError:
             pass
-        try:
-            self._call("DELETE", "/v1/lease")
-        except TiaError:
-            pass
+        if not self.keep_lease:
+            try:
+                self._call("DELETE", "/v1/lease", retry=False)
+            except TiaError:
+                pass
         self.lease = None
+
+    def plcsim(self, action, name=None):
+        """PLCSIM Advanced instances on the PC after list | start | stop | restart."""
+        return self._job("/v1/plc/plcsim", {"action": action, **({"name": name} if name else {})})
+
+    def projects(self):
+        """The TIA projects under the bridge's roots, newest first."""
+        return self._call("GET", "/v1/projects")["projects"]
 
     def _unlock(self):
         pass
