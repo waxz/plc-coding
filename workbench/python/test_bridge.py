@@ -113,3 +113,73 @@ class BridgeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CredentialsTests(unittest.TestCase):
+    """The client's secrets file, isolated in a temporary folder."""
+
+    def setUp(self):
+        import os
+        self.here = Path(tempfile.mkdtemp())
+        self.saved = {k: os.environ.pop(k, None) for k in
+                      ("PLC_CODING_CREDENTIALS", "PLC_BRIDGE_TOKEN", "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET")}
+        os.environ["PLC_CODING_CREDENTIALS"] = str(self.here / "cfg" / "credentials.json")
+
+    def tearDown(self):
+        import os
+        for k, v in self.saved.items():
+            os.environ.pop(k, None)
+            if v is not None:
+                os.environ[k] = v
+        shutil.rmtree(self.here)
+
+    def test_saved_for_one_bridge_and_readable_by_the_owner_only(self):
+        import os
+        import stat
+        from bridge import credentials
+        file = credentials.save("https://Tia-PC.example.com/some/path", {"bridge_token": "t", "cf_access_client_id": "i.access"})
+        self.assertEqual(0o600, stat.S_IMODE(file.stat().st_mode)) if os.name != "nt" else None
+        self.assertEqual({"bridge_token": "t", "cf_access_client_id": "i.access", "cf_access_client_secret": None},
+                         credentials.load("https://tia-pc.example.com"))
+        self.assertEqual(None, credentials.load("https://other.example.com")["bridge_token"])
+        credentials.save("https://tia-pc.example.com", {"bridge_token": "", "cf_access_client_secret": "s"})  # empty keeps
+        self.assertEqual(("t", "s"), tuple(credentials.load("https://tia-pc.example.com")[k]
+                                           for k in ("bridge_token", "cf_access_client_secret")))
+
+    def test_the_environment_wins(self):
+        import os
+        from bridge import credentials
+        credentials.save("https://tia-pc.example.com", {"bridge_token": "from-file"})
+        os.environ["PLC_BRIDGE_TOKEN"] = "from-environment"
+        self.assertEqual("from-environment", credentials.load("https://tia-pc.example.com")["bridge_token"])
+
+    @unittest.skipIf(sys.platform.startswith("win"), "POSIX file modes")
+    def test_a_file_others_can_read_is_refused(self):
+        import os
+        from bridge import credentials
+        file = credentials.save("https://tia-pc.example.com", {"bridge_token": "t"})
+        os.chmod(file, 0o644)
+        with self.assertRaises(credentials.CredentialsError) as raised:
+            credentials.load("https://tia-pc.example.com")
+        self.assertIn("chmod 600", str(raised.exception))
+
+    def test_the_client_and_check_use_the_file(self):
+        from bridge import credentials
+        from bridge.__main__ import check
+        token = secrets.token_urlsafe(32)
+        bridge = Bridge(tia_starter(None, str(self.here / "windows"), command=[sys.executable, FAKE]), token)
+        server = make_server(bridge, port=0)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{server.server_address[1]}"
+        try:
+            self.assertEqual(2, check(url))  # nothing stored yet
+            credentials.save(url, {"bridge_token": "wrong"})
+            self.assertEqual(1, check(url))
+            credentials.save(url, {"bridge_token": token})
+            self.assertEqual(0, check(url))
+            with HttpTia(url) as tia:  # no token argument, no environment: the file
+                self.assertEqual({"api": "V21", "fake": True}, tia.info())
+        finally:
+            server.shutdown()
+            server.server_close()
+            bridge.close()

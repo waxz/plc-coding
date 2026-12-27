@@ -113,13 +113,18 @@ Invoke-RestMethod http://127.0.0.1:8765/v1/health                               
 ```bash
 git clone git@github.com:waxz/plc-coding.git
 cd plc-coding/workbench/python            # Python 3.9+, standard library only
-export PLC_BRIDGE_TOKEN=...               # from A, step 6
-export CF_ACCESS_CLIENT_ID=...            # from C, step 3
-export CF_ACCESS_CLIENT_SECRET=...
+python -m bridge login https://tia-pc.example.com     # asks for the three secrets, input not shown; then checks
 python -m plcc pull ~/plc/line1 --project 'C:\Projects\Line1\Line1.ap21' --via https://tia-pc.example.com
 ```
 
-- **The three secrets** belong in a password manager or a file only you can read (`chmod 600`), never in the repository or a shared shell history.
+- **`login`** asks for:
+  - the bridge token (from A, step 6);
+  - the Access service token's client id (ending in `.access`) and secret (from C, step 3).
+
+  It saves them to `~/.config/plc-coding/credentials.json` with mode 600, one entry per bridge, and then runs the health check. Run it in a terminal of your own: it refuses to run without one, so the secrets do not pass through an AI assistant or a log.
+- **`python -m bridge check <url>`** repeats the check, and names what fails: bridge token, Access service token, or tunnel/bridge down. **`python -m bridge forget <url>`** removes the entry.
+- **The client reads the file** whenever `PLC_BRIDGE_TOKEN`, `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` are not set; those variables win when they are. A credentials file that others can read is refused.
+- **Never in the repository** or a shared shell history; keep a copy in a password manager.
 - **For Claude Code,** load the language-server plugin with `--plugin-dir workbench/.claude/skills/scl-lsp`. It needs only the files and no connection.
 - **VS Code:** the extension in `workbench/vscode`, from its README.
 

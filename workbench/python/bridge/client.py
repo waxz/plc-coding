@@ -5,8 +5,9 @@
         tia.run("project", "use", r"C:\\Projects\\Line1\\Line1.ap21")
         tia.plc().blocks.export("line1/blocks")       # written there, fetched here
 
-The token comes from ``token=`` or PLC_BRIDGE_TOKEN. Behind Cloudflare Access, a service token is sent
-from CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET. Files go in and out as in tia.remote.RemoteTia.
+The token comes from ``token=``, PLC_BRIDGE_TOKEN, or the credentials file that ``python -m bridge login``
+fills (bridge/credentials.py). Behind Cloudflare Access, a service token is sent from
+CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET, or from the same file. Files go in and out as in tia.remote.RemoteTia.
 """
 import json
 import os
@@ -17,6 +18,8 @@ import uuid
 from pathlib import PurePosixPath
 
 from tia import TiaError
+
+from . import credentials
 from tia.remote import RemoteTia
 
 
@@ -24,9 +27,15 @@ class HttpTia(RemoteTia):
     def __init__(self, url, *, token=None, timeout=1800, poll=20):
         # no process here: the bridge on the other machine runs tia.exe
         self.url = url.rstrip("/")
-        self.token = token or os.environ.get("PLC_BRIDGE_TOKEN")
+        try:
+            stored = credentials.load(self.url)  # the environment, then ~/.config/plc-coding/credentials.json
+        except credentials.CredentialsError as error:
+            raise TiaError(str(error), 2) from None
+        self.token = token or stored["bridge_token"]
+        self.access = (stored["cf_access_client_id"], stored["cf_access_client_secret"])
         if not self.token:
-            raise TiaError("the bridge needs a token: token=... or PLC_BRIDGE_TOKEN", 2)
+            raise TiaError(f"the bridge needs a token: python -m bridge login {credentials.key(self.url)}, "
+                           "or PLC_BRIDGE_TOKEN", 2)
         self.timeout, self.poll = timeout, poll
         self.root = None
         self.job = PurePosixPath("plc-coding") / uuid.uuid4().hex[:12]
@@ -41,9 +50,9 @@ class HttpTia(RemoteTia):
                    "User-Agent": "plc-coding-bridge-client/1"}
         if self.lease:
             headers["X-Lease"] = self.lease
-        if os.environ.get("CF_ACCESS_CLIENT_ID"):
-            headers["CF-Access-Client-Id"] = os.environ["CF_ACCESS_CLIENT_ID"]
-            headers["CF-Access-Client-Secret"] = os.environ.get("CF_ACCESS_CLIENT_SECRET", "")
+        if self.access[0]:
+            headers["CF-Access-Client-Id"] = self.access[0]
+            headers["CF-Access-Client-Secret"] = self.access[1] or ""
         return headers
 
     def _call(self, method, path, body=None):
