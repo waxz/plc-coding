@@ -18,6 +18,8 @@
   .\build-windows.ps1
 .EXAMPLE
   .\build-windows.ps1 -Destination D:\Tools\tia -Root "D:\tia-remote;D:\Projects" -SkipPythonTests
+.EXAMPLE
+  .\build-windows.ps1 -SkipTests -RotateToken     # a new bridge token; the old one stops working at the bridge's restart
 #>
 param(
     [string] $Destination = 'C:\Tools\tia',
@@ -25,7 +27,8 @@ param(
     [string] $TiaVersion = '21',
     [string] $Python = '',
     [switch] $SkipTests,
-    [switch] $SkipPythonTests
+    [switch] $SkipPythonTests,
+    [switch] $RotateToken
 )
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -147,15 +150,20 @@ foreach ($name in 'bridge.token', 'bridge.json') {  # from an earlier version, i
         else { Remove-Item $old; Warn "removed $old (inside a root, where the remote side could change it)" }
     }
 }
+if ($RotateToken -and (Test-Path $tokenFile)) {
+    & icacls $tokenFile /grant "$($identity.Name):(D)" | Out-Null  # earlier versions granted read and write only
+    Remove-Item $tokenFile
+    Warn "old token removed: restart the bridge, then give clients the new one (python -m bridge login <url>)"
+}
 if (Test-Path $tokenFile) {
-    Ok "token kept: $tokenFile"
+    Ok "token kept: $tokenFile (a new one: -RotateToken)"
 }
 else {
     Push-Location (Join-Path $here 'python')
     try { $token = & $Python @pythonArgs -m bridge.server --new-token $tokenFile }
     finally { Pop-Location }
     # only this user (and SYSTEM, administrators) may read it
-    & icacls $tokenFile /inheritance:r /grant:r "$($identity.Name):(R,W)" "*S-1-5-18:(F)" "*S-1-5-32-544:(F)" | Out-Null
+    & icacls $tokenFile /inheritance:r /grant:r "$($identity.Name):(R,W,D)" "*S-1-5-18:(F)" "*S-1-5-32-544:(F)" | Out-Null
     Ok "token written to $tokenFile (readable by you only)"
     Write-Host "`n   The bridge token, shown once. Keep it in a password manager; the client needs it as PLC_BRIDGE_TOKEN:"
     Write-Host "   $token" -ForegroundColor White

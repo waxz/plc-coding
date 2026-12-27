@@ -159,7 +159,7 @@ Things to watch and record:
 | Task | How |
 |---|---|
 | Update | `git pull`, then `.\build-windows.ps1`; restart the bridge. `tia.exe` stays identical, so no new approval |
-| Rotate the bridge token | delete `%LOCALAPPDATA%\plc-coding\bridge.token`, run `build-windows.ps1` (or `python -m bridge.server --new-token <file>`), restart the bridge, give clients the new token |
+| Rotate the bridge token | `.\build-windows.ps1 -SkipTests -RotateToken` (prints the new token once), restart the bridge, then on each client `python -m bridge login <url>` with the new token. An upgrade from an older version **moves** the old token rather than replacing it: rotate after upgrading if the old one may have leaked |
 | Rotate the Access service token | dashboard: create a new one, update the policy and the clients, then revoke the old one |
 | See who connected | Cloudflare dashboard → Zero Trust → Logs → Access; the bridge's console shows each request |
 | Stop remote access now | stop the bridge (Ctrl+C), or `cloudflared service uninstall`, or delete the tunnel in the dashboard |
