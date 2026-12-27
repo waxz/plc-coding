@@ -107,8 +107,12 @@ class LanguageServer {
 }
 
 const isScl = document => document.languageId === "scl" && document.uri.scheme === "file";
-const open = document => isScl(document) && server?.send({ method: "textDocument/didOpen",
-  params: { textDocument: { uri: document.uri.toString(), languageId: "scl", version: document.version, text: document.getText() } } });
+// LAD/FBD blocks and tag tables exported as SimaticML: checked offline too (sclang/ladder.py, addresses.py)
+const isSimatic = document => document.uri.scheme === "file" && document.uri.fsPath.toLowerCase().endsWith(".xml") &&
+  /SW\.Blocks\.|SW\.Tags\.PlcTagTable/.test(document.getText(new vscode.Range(0, 0, 200, 0)));
+const isChecked = document => isScl(document) || isSimatic(document);
+const open = document => isChecked(document) && server?.send({ method: "textDocument/didOpen",
+  params: { textDocument: { uri: document.uri.toString(), languageId: isScl(document) ? "scl" : "xml", version: document.version, text: document.getText() } } });
 
 // ---- navigation, answered by the language server ----
 const ask = (method, document, position) => server?.request(method, {
@@ -725,12 +729,12 @@ function activate(context) {
   context.subscriptions.push(output, live, tiaProblems, { dispose: () => server?.stop() },
     vscode.workspace.onDidOpenTextDocument(open),
     vscode.workspace.onDidChangeTextDocument(({ document, contentChanges }) => {
-      if (!isScl(document) || !contentChanges.length) return;
+      if (!isChecked(document) || !contentChanges.length) return;
       tiaProblems.delete(document.uri);  // TIA saw the text before this change
       server?.send({ method: "textDocument/didChange", params: {
         textDocument: { uri: document.uri.toString(), version: document.version }, contentChanges: [{ text: document.getText() }] } });
     }),
-    vscode.workspace.onDidCloseTextDocument(document => isScl(document) &&
+    vscode.workspace.onDidCloseTextDocument(document => isChecked(document) &&
       server?.send({ method: "textDocument/didClose", params: { textDocument: { uri: document.uri.toString() } } })),
     vscode.commands.registerCommand("tiaScl.checkFile", async uri => {
       const document = uri instanceof vscode.Uri ? await vscode.workspace.openTextDocument(uri) : vscode.window.activeTextEditor?.document;

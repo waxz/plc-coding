@@ -314,3 +314,55 @@ is that the approval covers whatever DLL lies beside the exe.
 The dialog exists so that a person decides which programs may change engineering projects and
 reach PLCs. No script for writing the approval entry is included here; the launcher keeps that
 first decision with a person.
+
+## LAD, FBD, addresses and writes (2026-12-27)
+
+### What is new
+
+| Module | Does |
+|---|---|
+| `sclang/ladder.py` | Reads LAD and FBD blocks from SimaticML: the interface, and each network's parts (contacts, coils, `O`/`A`/`X`, timers, calls) and wires. Checks them, and prints each network as statements (`python -m sclang.ladder Block.xml`), which is for reading only |
+| `sclang/addresses.py` | Reads `%I0.0`, `%MW10`, `%IW256:P` and `%DB5.DBX2.1`; reports a malformed address, a data type that does not fit its address, and overlapping tags |
+| `sclang/writes.py` | What every block writes, SCL and LAD alike: a program that writes an input tag; one output written in more than one place; absolute access (`%DBn.DBX..`, `"DB".DBX..`) into a DB with optimized access |
+| `sclang/xmltree.py` | XML with line numbers, so that findings point at the line in the export |
+
+- **Language server:** it now also takes `.xml` files. A LAD/FBD block or a tag table gets findings; other XML gets none.
+- **Plugin and extension:** the Claude Code plugin (0.2.0) lists `.xml`. The VS Code extension sends exported blocks and tag tables to the server; it still starts on SCL files, so an XML file alone does not start it.
+- **Workspace:** it reads SimaticML blocks, so SCL code knows the interfaces of LAD blocks and the numbers of DBs exported as XML.
+
+### Checks on LAD and FBD
+
+| Check | Severity |
+|---|---|
+| Local operand not in the interface; instance of a timer not declared | error |
+| Global operand not in the project (with a tag table present) | warning |
+| Contact or coil on an operand that is not Bool | error |
+| Contact or coil without operand, or not connected on its left; open input of `O`/`A`/`X` | error |
+| Timer without `IN` or `PT` | error |
+| Call: parameter the block does not have; an FC input or IN_OUT not connected (an FB's IN_OUT likewise) | error |
+| Coil or output on an input of the block | warning |
+
+Across the project, through `python -m sclang.audit`:
+- **Coil or assignment on an `%I` tag** (warning).
+- **The same output written in two places** (warning). That means two blocks, or two networks of one LAD block, each with a coil or an assignment that computes a value. Set and reset coils, and `:= TRUE` or `:= FALSE` in SCL, are a handshake, so they are not counted. Several assignments within one SCL block count as one place.
+
+### Tests
+
+- `test_checker.py` (28 tests): addresses, tag tables, one change at a time to the example LAD block (`examples/ladder/Conveyor.xml`), the checks across files, and the server on XML.
+- `test_faults.py`: the 30 single mistakes, of which 25 are caught. It records why each of the other five is not caught:
+  - three are deliberate: `Int := Real` is allowed with the IEC check off; a reset in the same block; a DB number that is not in the source;
+  - two need TIA's answer first: `PT := 5`, and a missing `;` before `END_FOR`.
+- Both run on Linux, without TIA.
+
+### Not yet known, and open
+- **The LAD/FBD reader has not seen a real V21 export yet.** `Conveyor.xml` was written by hand in the shape the Openness documentation gives. Next step: export a few LAD and FBD blocks from TIA V21 (`tia blocks export`) and add them as test cases; any element the reader does not know is skipped silently.
+- **Instructions the reader knows:**
+  - contacts and coils (including edge and set/reset);
+  - `O`, `A`, `X` and `Not`;
+  - the timers and counters in `INSTANCES`;
+  - calls.
+
+  Boxes such as `Move`, `Add` or comparators are read and shown, but their pins are not checked.
+- **The tag rules have not been compared with TIA yet:** address widths and bits are taken from the help's data type pages.
+- **SCL inside SimaticML** (structured-text tokens) is not read; use the `.scl` export for SCL blocks.
+- **IEC check on:** still the permissive rules only (see above).

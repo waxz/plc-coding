@@ -7,7 +7,7 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from . import analyse
+from . import addresses, analyse, ladder, writes
 from .project import Workspace
 from .semantics import NOT_ALONE, REFUSED_TAG
 
@@ -49,40 +49,60 @@ def bits(address):
     return (area, int(byte) * 8, int(byte) * 8 + WIDTH[size]) if size in WIDTH else None
 
 
-def addresses(path):
-    """(name, address) of the tags of a tag table."""
-    for element in ET.parse(path).getroot().iter("SW.Tags.PlcTag"):
-        yield element.findtext("./AttributeList/Name"), element.findtext("./AttributeList/LogicalAddress")
+def table_tags(path):
+    """{name: (data type, address)} of the tags of a tag table."""
+    return {element.findtext("./AttributeList/Name"): (element.findtext("./AttributeList/DataTypeName"),
+                                                        element.findtext("./AttributeList/LogicalAddress"))
+            for element in ET.parse(path).getroot().iter("SW.Tags.PlcTag")}
 
 
 def audit(roots):
     """{"files": count, "findings": [{file, line, column, severity, message}]}"""
     workspace = Workspace(roots)
     findings, names, count, memory = [], {}, 0, {}
+    entries = {}  # scope -> [(path, Block)], for the checks across files
     for path, blocks, tags in sorted(workspace.contents(), key=lambda entry: str(entry[0])):
         declared = []
         if tags is not None:
             count += 1
             declared = [("tag", name, line, 1) for name, line in tag_names(path)]
             lines = dict(tag_names(path))
-            for name, address in addresses(path):
-                where = bits(address)
-                if not where:
+            for name, (type_name, address) in table_tags(path).items():
+                where, problem = addresses.read(address)
+                line = lines.get(name, 1)
+                if problem:
+                    findings.append({"file": str(path), "line": line, "column": 1, "severity": "error",
+                                     "message": f'"{name}": {problem}'})
                     continue
-                area, first, after = where
-                taken = memory.setdefault((scope(path), area), [])
-                other = next((t for t in taken if first < t[1] and t[0] < after and t[2] != name), None)
+                if where is None:
+                    continue
+                wrong = addresses.fits(type_name, where)
+                if wrong:
+                    findings.append({"file": str(path), "line": line, "column": 1, "severity": "error",
+                                     "message": f'"{name}" ({address}): {wrong}'})
+                taken = memory.setdefault(scope(path), [])
+                other = next((t for t in taken if where.overlaps(t[0]) and t[1] != name), None)
                 if other:
-                    findings.append({"file": str(path), "line": lines.get(name, 1), "column": 1, "severity": "warning",
-                                     "message": f'"{name}" ({address}) shares memory with "{other[2]}" ({other[3]}): '
+                    findings.append({"file": str(path), "line": line, "column": 1, "severity": "warning",
+                                     "message": f'"{name}" ({address}) shares memory with "{other[1]}" ({other[2]}): '
                                                 "writing one changes the other"})
-                taken.append((first, after, name, address))
-        elif path.suffix.lower() != ".xml":
+                taken.append((where, name, address))
+        elif path.suffix.lower() == ".xml":
+            if not blocks:
+                continue
             count += 1
-            text = path.read_text(encoding="utf-8-sig", errors="replace")
-            for found in analyse(text, workspace.symbols(path)):
+            symbols = workspace.symbols(path)
+            for found in ladder.check(path.read_bytes(), symbols):
                 findings.append({"file": str(path), **found})
             declared = [("data type" if b.kind == "UDT" else "block", b.name, *b.pos) for b in blocks]
+        else:
+            count += 1
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+            symbols = workspace.symbols(path)
+            for found in analyse(text, symbols):
+                findings.append({"file": str(path), **found})
+            declared = [("data type" if b.kind == "UDT" else "block", b.name, *b.pos) for b in blocks]
+        entries.setdefault(scope(path), []).extend((path, b) for b in blocks)
         for kind, name, line, column in declared:
             if kind == "tag" and name.upper() in REFUSED_TAG | NOT_ALONE:
                 refused = name.upper() in REFUSED_TAG
@@ -96,6 +116,9 @@ def audit(roots):
                 findings.append({"file": str(path), "line": line, "column": column, "severity": "error",
                                  "message": f'the {kind} "{name}" has the same name as the {first[0]} in '
                                             f"{first[1].name}, line {first[2]}: names are not case-sensitive"})
+    for where, blocks in entries.items():
+        if blocks:
+            findings += writes.project_findings(blocks, workspace.symbols(blocks[0][0]))
     return {"files": count, "findings": findings}
 
 

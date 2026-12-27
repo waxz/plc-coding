@@ -3,6 +3,7 @@ import os
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from . import ladder, writes
 from .parser import parse
 from .symbols import Symbols, declared_type
 
@@ -34,19 +35,28 @@ class Workspace:
         seen = self._cache.get(path)
         if seen and seen[0] == stat.st_mtime_ns:
             return seen
-        blocks, tags = [], None
+        blocks, tags, addresses = [], None, {}
         if stat.st_size <= MAX_SIZE:
             if path.suffix.lower() == ".xml":
-                if b"SW.Tags.PlcTagTable" in path.read_bytes():
+                data = path.read_bytes()
+                if b"SW.Tags.PlcTagTable" in data:
                     tags = {}
                     for element in ET.parse(path).getroot().iter():
                         if element.tag in ("SW.Tags.PlcTag", "SW.Tags.PlcUserConstant"):
                             name = element.findtext("./AttributeList/Name") or ""
                             tags[name.upper()] = declared_type(element.findtext("./AttributeList/DataTypeName"))
+                            if element.tag == "SW.Tags.PlcTag":
+                                addresses[name.upper()] = element.findtext("./AttributeList/LogicalAddress") or ""
+                elif b"SW.Blocks." in data:
+                    try:
+                        blocks = ladder.read(data)  # LAD, FBD and DBs as SimaticML; their interfaces count too
+                    except ValueError:
+                        blocks = []
             else:
                 text = path.read_text(encoding="utf-8-sig", errors="replace")
                 blocks = [] if "\0" in text else parse(text)
-        entry = self._cache[path] = (stat.st_mtime_ns, blocks, tags)
+                writes.mark_optimized(blocks, text)
+        entry = self._cache[path] = (stat.st_mtime_ns, blocks, tags, addresses)
         return entry
 
     def contents(self, near=None):
@@ -59,7 +69,7 @@ class Workspace:
 
         for path in sorted(self._files(), key=shared, reverse=True):
             try:
-                _, blocks, tags = self._read(path)
+                _, blocks, tags, _ = self._read(path)
             except (OSError, ET.ParseError, RecursionError):
                 continue
             yield path, blocks, tags
@@ -68,8 +78,9 @@ class Workspace:
         """Of two declarations of one name, the file closest to "near" wins."""
         found = Symbols()
         # add_blocks keeps the last one, so the closest goes in last
-        for _, blocks, tags in reversed(list(self.contents(near))):
+        for path, blocks, tags in reversed(list(self.contents(near))):
             found.add_blocks(blocks)
+            found.addresses.update(self._cache[path][3])
             if tags is not None:
                 found.tags.update(tags)
                 found.complete = True  # without a tag table every tag would be reported as unknown

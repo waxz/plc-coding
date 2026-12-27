@@ -4,11 +4,13 @@ of standard instructions. Whatever is not known for certain is not reported.
 """
 import difflib
 import json
+import re
 from pathlib import Path
 
 from .flow import LEAVES, check_flow, literal
 from .parser import ELEMENTARY, Block, parse
 
+ABSOLUTE_MEMBER = re.compile(r"DB[XBWDL]\d+$")
 RULES = json.loads(Path(__file__).with_name("tia_rules.json").read_text(encoding="utf-8"))
 NOT_ASSIGNABLE = {k: set(v) for k, v in RULES.items()}  # "assign" | "literal" | operator -> {"A|B"}
 MEASURED = set(RULES["types"]) if "types" in RULES else set()
@@ -393,6 +395,8 @@ class Checker:
         member = f"{shown}.{name}"
         if not found:
             return None, member
+        if ABSOLUTE_MEMBER.match(key):
+            return None, member  # "DB".DBX0.0 is absolute access, judged by writes.absolute_access
         if found[0] == "struct":
             if key in found[1]:
                 return self.resolve(found[1][key].type), member

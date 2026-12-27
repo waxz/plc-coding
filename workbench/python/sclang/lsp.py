@@ -12,7 +12,8 @@ from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
-from . import analyse, navigate
+from . import addresses, analyse, ladder, navigate
+from .symbols import Symbols
 from .project import Workspace
 
 SEVERITY = {"error": 1, "warning": 2}
@@ -32,7 +33,21 @@ def path_of(uri):
     return Path(path)
 
 
-def diagnostics(text, symbols=None):
+def findings(text, symbols=None, path=None):
+    """SCL sources, LAD/FBD blocks and tag tables as SimaticML; other XML gives nothing."""
+    if path is not None and str(path).lower().endswith(".xml"):
+        if "SW.Blocks." in text:
+            return ladder.check(text.encode("utf-8"), symbols or Symbols())
+        if "SW.Tags.PlcTagTable" in text:
+            try:
+                return addresses.table_findings(text.encode("utf-8"))
+            except ValueError as error:
+                return [{"line": 1, "column": 1, "severity": "error", "message": f"the XML cannot be read: {error}"}]
+        return []
+    return analyse(text, symbols)
+
+
+def diagnostics(text, symbols=None, path=None):
     """The findings of the check, as LSP diagnostics."""
     lines = text.replace("\r\n", "\n").lstrip("\ufeff").split("\n")
 
@@ -40,7 +55,7 @@ def diagnostics(text, symbols=None):
         return len(part.encode("utf-16-le")) // 2
 
     out = []
-    for found in analyse(text, symbols):
+    for found in findings(text, symbols, path):
         line = min(found["line"], len(lines)) - 1
         start = found["column"] - 1
         word = WORD.match(lines[line], start)
@@ -97,7 +112,7 @@ class Server:
     def publish(self, uri, text):
         self.documents[uri] = text
         try:
-            found = diagnostics(text, self.workspace.symbols(path_of(uri)))
+            found = diagnostics(text, self.workspace.symbols(path_of(uri)), path_of(uri))
         except Exception as error:  # a fault of ours must not take the server down
             log(f"check failed for {uri}: {error!r}")
             return

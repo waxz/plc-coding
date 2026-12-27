@@ -16,4 +16,6 @@ def analyse(text, symbols=None):
         found += check_types(text, symbols)
     except Exception:  # a fault in the deeper check must not lose the simple findings
         pass
+    from .writes import absolute_access
+    found += absolute_access(text, symbols)
     return sorted(found, key=lambda d: (d["line"], d["column"]))

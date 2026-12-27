@@ -15,6 +15,7 @@ def declared_type(text):
 class Symbols:
     def __init__(self):
         self.blocks, self.types, self.tags = {}, {}, {}
+        self.addresses = {}  # tag NAME -> its absolute address as written, "%I0.0"
         self.complete = False  # True when tags are known too, so that a missing name means something
 
     def add_blocks(self, blocks):
@@ -28,7 +29,7 @@ class Symbols:
         """These blocks instead of the stored ones of the same name: the text being edited."""
         other = Symbols()
         other.blocks, other.types = dict(self.blocks), dict(self.types)
-        other.tags, other.complete = self.tags, self.complete
+        other.tags, other.complete, other.addresses = self.tags, self.complete, self.addresses
         other.add_blocks(blocks)
         return other
 
