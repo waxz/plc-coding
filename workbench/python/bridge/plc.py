@@ -103,10 +103,17 @@ def default_approver():
 # ---- which PLC is which ----
 
 class Targets:
-    """PLCSIM or real, from the running PLCSIM Advanced instances on this PC."""
+    """PLCSIM or real, from the running PLCSIM Advanced instances on this PC.
 
-    def __init__(self, instances=None):
+    Interfaces that reach simulators only: the PLCSIM softbus; the PLCSIM virtual adapter and Windows'
+    loopback adapter (PLCSIM's "TCP/IP Single Adapter" mode can use either) for an address a running
+    instance owns, as long as the loopback adapter is not bridged to a real network. Every other
+    adapter is physical or a VPN, and may reach a real PLC with any address.
+    """
+
+    def __init__(self, instances=None, loopback_isolated=None):
         self._instances = instances or plcsim_instances
+        self._loopback_isolated = loopback_isolated or loopback_is_isolated
 
     def addresses(self):
         try:
@@ -119,9 +126,27 @@ class Targets:
             name = interface.strip().upper()
             if name == "PLCSIM":
                 return "plcsim"  # the softbus reaches simulators only
-            if "PLCSIM" not in name:
+            if "LOOPBACK" in name:
+                try:
+                    isolated = self._loopback_isolated(interface)
+                except Exception:
+                    isolated = False
+                if not isolated:
+                    return "real"  # bridged to a network, or not known: it may reach a real PLC
+            elif "PLCSIM" not in name:
                 return "real"  # a physical adapter can reach a real PLC with any address
         return "plcsim" if address in self.addresses() else "real"
+
+
+def loopback_is_isolated(interface):
+    """True when no Windows loopback adapter is a member of a network bridge (MAC bridge protocol bound)."""
+    import subprocess
+    script = ("$a = Get-NetAdapter -IncludeHidden | Where-Object InterfaceDescription -like '*Loopback*';"
+              "if (-not $a) { 'none' } else { $b = $a | ForEach-Object { Get-NetAdapterBinding -Name $_.Name -ComponentID ms_bridge "
+              "-ErrorAction SilentlyContinue } | Where-Object Enabled; if ($b) { 'bridged' } else { 'isolated' } }")
+    done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                          capture_output=True, text=True, timeout=30)
+    return done.stdout.strip().endswith("isolated")
 
 
 def plcsim_instances():
@@ -357,6 +382,23 @@ class PlcService:
 
     def instances(self):
         return self.targets._instances() if hasattr(self.targets, "_instances") else []
+
+    def scan(self, seconds=3.0):
+        """PROFINET devices on each adapter that is up, by DCP "identify all" (TIA's accessible devices).
+        Needs Npcap. Reads only: DCP identify changes nothing."""
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from webmon import scan as dcp
+        found = []
+        for adapter in dcp.interfaces():
+            entry = {"adapter": adapter.get("description") or adapter.get("name"), "addresses": adapter.get("addresses")}
+            try:
+                entry["devices"] = dcp.scan(adapter["id"])
+            except Exception as error:  # Npcap missing, adapter without layer 2 access, ...
+                entry["error"] = str(error)
+            found.append(entry)
+        return found
 
     def connect(self, protocol, address, **options):
         if not re.fullmatch(r"[A-Za-z0-9.\-:]+", address or ""):

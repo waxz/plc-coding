@@ -53,6 +53,7 @@ Target (changes a PLC)
            [--answer <question>=<choice>]...   reply to a question TIA asks during the download
   download --list-answers                every question and its choices; connects to nothing
   compare-online --interface <i> [--address <ip>] [--number <n>] [--trust-plc]   project against what the PLC runs
+  reach [--address <ip>] [--device <plc>] [--trust-plc]   which PC interfaces reach the PLC (online, then offline)
   upload --address <ip> --interface <i> [--number <n>] [--trust-plc]   station at <ip> into the project
            the PLC password is read from the TIA_PLC_PASSWORD environment variable
 
@@ -150,6 +151,7 @@ Exit code: 0 done, 1 failed, 2 wrong usage.";
                 case "interfaces": return TargetCommands.Interfaces(session, args);
                 case "download": return TargetCommands.Download(session, args);
                 case "compare-online": return TargetCommands.CompareOnline(session, args);
+                case "reach": return TargetCommands.Reach(session, args);
                 case "upload": return TargetCommands.Upload(session, args);
                 default: throw new UsageException($"unknown command '{args[0]}' (see 'tia help')");
             }
@@ -183,7 +185,7 @@ Exit code: 0 done, 1 failed, 2 wrong usage.";
         /// Openness keeps the reason of a failed online or download call in DetailMessageData (and MessageData)
         /// of its exceptions, not in Message. Read by reflection, so that a TIA version without them still builds.
         /// </summary>
-        private static IEnumerable<string> Details(Exception e)
+        internal static IEnumerable<string> Details(Exception e)
         {
             for (var current = e; current != null; current = current.InnerException)
                 foreach (var name in new[] { "DetailMessageData", "MessageData" })

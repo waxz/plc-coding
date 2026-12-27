@@ -97,6 +97,14 @@ class HttpTia(RemoteTia):
         """The PLCSIM Advanced instances on the PC: [{name, state, addresses}]."""
         return self._job("/v1/plc/instances", method="GET")
 
+    def plc_scan(self):
+        """PROFINET devices on the PC's adapters, by DCP (needs Npcap on the PC)."""
+        return self._job("/v1/plc/scan", method="GET")
+
+    def reach(self, address, device=None):
+        """Which of the PC's interfaces reach the PLC at the address (tia reach: online, then offline)."""
+        return self.run("reach", "--address", address, *(["--device", device] if device else []))
+
     def connect_plc(self, protocol, address, **options):
         """A tag connection: protocol "opcua" (symbols) or "s7" (absolute addresses)."""
         found = self._job("/v1/plc/connect", {"protocol": protocol, "address": address, **options})

@@ -57,8 +57,13 @@ def check(url):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m bridge", description=__doc__.split("\n\n")[0])
     actions = parser.add_subparsers(dest="action", required=True)
-    for name in ("login", "check", "forget", "instances"):
+    for name in ("login", "check", "forget", "instances", "scan"):
         actions.add_parser(name).add_argument("url")
+    reach = actions.add_parser("reach", help="which PC interfaces reach a PLC (TIA goes online, then offline)")
+    reach.add_argument("url")
+    reach.add_argument("--project", required=True)
+    reach.add_argument("--address", required=True)
+    reach.add_argument("--device")
     for name, text in (("read", "read tags"), ("write", "write tags: TAG=VALUE ..."), ("test", "run a test script")):
         step = actions.add_parser(name, help=text)
         step.add_argument("url")
@@ -108,6 +113,21 @@ def plc_action(arguments):
         with HttpTia(arguments.url) as tia:
             if arguments.action == "instances":
                 print(json.dumps(tia.plc_instances(), indent=1))
+                return 0
+            if arguments.action == "scan":
+                for entry in tia.plc_scan():
+                    print(f"{entry['adapter']} {entry.get('addresses') or ''}")
+                    for device in entry.get("devices", []):
+                        print(f"   {json.dumps(device)}")
+                    if entry.get("error"):
+                        print(f"   ({entry['error']})")
+                return 0
+            if arguments.action == "reach":
+                tia.run("project", "use", arguments.project)
+                found = tia.reach(arguments.address, arguments.device)
+                for item in found["interfaces"]:
+                    mark = "reached" if item["reached"] else "no     "
+                    print(f"{mark} {item['interface']}  {item['state']} {item.get('reason', '')}".rstrip())
                 return 0
             if arguments.action == "download":
                 tia.run("project", "use", arguments.project)

@@ -124,7 +124,7 @@ class SiemensAdapter(Adapter):
             warnings.append(f"{path} was removed here; nothing is deleted in the project: delete it in TIA Portal")
         return steps, warnings
 
-    def push(self, folder, *, dry_run=False, backup=True, force=False):
+    def push(self, folder, *, dry_run=False, backup=True, force=False, hardware=False):
         """Changed files into the project, then a compile, then a save. Refused when verify finds errors
         (unless force); nothing is saved when an import fails or TIA reports compile errors."""
         folder = Path(folder)
@@ -174,6 +174,8 @@ class SiemensAdapter(Adapter):
             compiled = Report("compile")
             for plc in manifest.get("plcs", []):
                 self._compiled(folder, plc["name"], self.tia.plc(plc["name"]).compile(), compiled)
+                if hardware:  # what a download with hardware will compile anyway: better known before the save
+                    self._compiled(folder, plc["name"], self.tia.plc(plc["name"]).compile(hardware=True), compiled)
             if compiled.errors:
                 report.entries += [e for e in compiled.entries if e.severity == "error"]
                 raise TiaError(f"TIA reports {compiled.errors} compile errors")
@@ -198,7 +200,7 @@ class SiemensAdapter(Adapter):
         """push (verify, import, compile, save), then download through the bridge. PLCSIM goes ahead; a real
         PLC waits until a person confirms at the PC. Only over the HTTP bridge: locally, download stays
         with a person (human_only)."""
-        report = self.push(folder, backup=backup, force=force)
+        report = self.push(folder, backup=backup, force=force, hardware=bool(options.get("hardware")))
         report.step = "deploy"
         if report.errors:
             report.add("error", "deploy stopped before the download: the push did not succeed")
@@ -214,6 +216,8 @@ class SiemensAdapter(Adapter):
             report.add("error", f"download: {error}")
             return report
         target = next(iter((self.tia.notes or "").splitlines()), "")
+        if isinstance(result, dict) and "messages" in result:  # TIA's download log, folded like compile messages
+            self._compiled(folder, device, result, report)
         report.done.append(f"downloaded to {device} through {interface}{': ' + target if target else ''}")
         return report
 
@@ -231,12 +235,14 @@ class SiemensAdapter(Adapter):
             report.done.append(f"hardware: {kind} {op.get('name') or op.get('address')}")
 
     # ---- compile ----
-    def compile(self, folder):
+    def compile(self, folder, hardware=False):
         manifest = read_manifest(folder)
         report = Report("compile")
         self._open(manifest["project"])
         for plc in manifest.get("plcs", []):
             self._compiled(folder, plc["name"], self.tia.plc(plc["name"]).compile(), report)
+            if hardware:
+                self._compiled(folder, plc["name"], self.tia.plc(plc["name"]).compile(hardware=True), report)
         return report
 
     def _compiled(self, folder, plc_name, result, report):

@@ -43,6 +43,8 @@ def main(argv=None):
             step.add_argument("--force", action="store_true", help="push even when verify finds errors")
         if name in ("push", "compile"):
             step.add_argument("--via", help="instead of the one recorded at the pull")
+        if name == "compile":
+            step.add_argument("--hardware", action="store_true", help="the hardware configuration too")
     arguments = parser.parse_args(argv)
     folder = Path(arguments.folder)
 
@@ -69,7 +71,7 @@ def main(argv=None):
                                        allow_stop=arguments.allow_stop), folder)
         if arguments.step == "push":
             return show(adapter.push(folder, backup=not arguments.no_backup, force=arguments.force), folder)
-        return show(adapter.compile(folder), folder)
+        return show(adapter.compile(folder, hardware=arguments.hardware), folder)
 
 
 def run(argv=None):

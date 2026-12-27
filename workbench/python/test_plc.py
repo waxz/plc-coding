@@ -82,6 +82,15 @@ class TargetTests(unittest.TestCase):
         self.assertEqual("real", targets.kind("192.168.0.1", "Intel(R) Ethernet Connection"))
         self.assertEqual("real", Targets(lambda: 1 / 0).kind("192.168.0.1"))  # PLCSIM not readable: real
 
+    def test_the_loopback_adapter_counts_only_while_it_is_isolated(self):
+        isolated = Targets(lambda: SIM, loopback_isolated=lambda name: True)
+        bridged = Targets(lambda: SIM, loopback_isolated=lambda name: False)
+        unknown = Targets(lambda: SIM, loopback_isolated=lambda name: 1 / 0)
+        self.assertEqual("plcsim", isolated.kind("192.168.0.1", "Microsoft KM-TEST Loopback Adapter"))
+        self.assertEqual("real", isolated.kind("192.168.0.2", "Microsoft KM-TEST Loopback Adapter"))  # no instance
+        self.assertEqual("real", bridged.kind("192.168.0.1", "Microsoft KM-TEST Loopback Adapter"))
+        self.assertEqual("real", unknown.kind("192.168.0.1", "Microsoft KM-TEST Loopback Adapter"))
+
 
 class ServiceTests(unittest.TestCase):
     def service(self, person, link):

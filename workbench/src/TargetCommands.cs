@@ -152,6 +152,65 @@ namespace OpennessCli
             }
         }
 
+        /// <summary>
+        /// Which PC interfaces reach the PLC: for each one the download configuration offers (mode PN/IE),
+        /// go online at the address and offline again. Reads nothing and changes nothing on the PLC.
+        /// </summary>
+        public static int Reach(Session session, Args args)
+        {
+            var plc = Plc.Find(session.Project, args.Get("device"));
+            var online = plc.Cpu.GetService<OnlineProvider>()
+                         ?? throw new InvalidOperationException($"{plc.Name} offers no online connection");
+            var configuration = online.Configuration;
+            var modeName = args.Get("mode", "PN/IE");
+            var mode = configuration.Modes.Find(modeName)
+                       ?? throw new InvalidOperationException($"No mode '{modeName}' (see 'interfaces')");
+            var address = args.Get("address");
+            var results = new List<object>();
+            OnlineConfigurationDelegate trust =
+                connection => Legitimate(connection, Answers.Password(null), args.Has("trust-plc"));
+            configuration.OnlineLegitimation += trust;
+            try
+            {
+                foreach (var pc in mode.PcInterfaces)
+                {
+                    var target = pc.TargetInterfaces.FirstOrDefault();
+                    string state, reason = "";
+                    if (target == null)
+                    {
+                        results.Add(new { @interface = pc.Name, number = pc.Number, reached = false, state = "no target interface", reason });
+                        continue;
+                    }
+                    try
+                    {
+                        configuration.ApplyConfiguration(target);
+                        var reached = address == null
+                            ? online.GoOnline()
+                            : online.GoOnline(pc.Addresses.Find(address) ?? pc.Addresses.Create(address));
+                        state = reached.ToString();
+                    }
+                    catch (Exception e)
+                    {
+                        state = "failed";
+                        reason = string.Join(" | ", new[] { e.Message.Trim() }.Concat(Cli.Details(e)));
+                    }
+                    finally
+                    {
+                        try { if (online.State != OnlineState.Offline) online.GoOffline(); } catch (Exception) { }
+                    }
+                    var ok = state == OnlineState.Online.ToString();
+                    Console.WriteLine($"{(ok ? "reached " : "no      ")} {pc.Name} [{pc.Number}]  {state} {reason}".TrimEnd());
+                    results.Add(new { @interface = pc.Name, number = pc.Number, reached = ok, state, reason });
+                }
+            }
+            finally
+            {
+                configuration.OnlineLegitimation -= trust;
+            }
+            Reply.Data = new { device = plc.Name, address, interfaces = results };
+            return 0;
+        }
+
         /// <summary>The objects (not the folders) that are not the same on both sides.</summary>
         private static void Differences(CompareResultElement element, string path, List<object> found)
         {
