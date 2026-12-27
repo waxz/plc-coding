@@ -66,6 +66,15 @@ class Block:
         return [v for v in self.vars.values() if v.section in sections]
 
 
+class Sized(str):
+    """An elementary type with a length: String[10] is "String" with .length 10 (the checks see "String")."""
+
+    def __new__(cls, name, length):
+        made = super().__new__(cls, name)
+        made.length = length
+        return made
+
+
 class Pos(tuple):
     """(line, column), with what a run needs and the checks ignore: .arms of a CASE [(labels | None, [stmt])],
     labels [(low expr, high expr)]; .repeat for a REPEAT (its condition ends the loop)."""
@@ -230,8 +239,14 @@ class Parser:
             raise Skip
         self.take()
         if kind == "word" and word in ELEMENTARY:
+            length = None
             if self.word() == "[":
+                self.take()
+                size = self.peek()
+                length = int(size[1]) if size[0] == "number" and size[1].isdigit() else None
                 self.skip_past("]")
+            if length is not None:
+                return Sized(ELEMENTARY[word], length)
             return ELEMENTARY[word]
         named = ("named", value.strip('"'), kind == "quoted")
         block.types.append((named, (line, column)))

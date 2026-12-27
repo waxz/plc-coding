@@ -1,0 +1,33 @@
+FUNCTION "TcpFrame_Unpack" : Int
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// A payload into any variable, with Deserialize (the reverse of TcpFrame_Pack).
+// Returns 0, or Deserialize's error (negative), or 1 when the payload's length is not the data type's:
+// a telegram of another version, say. With 1 the variable has been written all the same.
+   VAR_INPUT
+      payloadLen : UInt;
+   END_VAR
+
+   VAR_IN_OUT
+      payload : "TcpFrame_typeBuffer";
+      data : Variant;
+   END_VAR
+
+   VAR_TEMP
+      pos : DInt;
+      status : Int;
+   END_VAR
+
+BEGIN
+   #pos := 0;
+   #status := Deserialize(SRC_ARRAY := #payload.data, DEST_VARIABLE => #data, POS := #pos);
+   IF #status <> 0 THEN
+      #TcpFrame_Unpack := #status;
+      RETURN;
+   END_IF;
+   IF #pos <> UINT_TO_DINT(#payloadLen) THEN
+      #TcpFrame_Unpack := 1;
+      RETURN;
+   END_IF;
+   #TcpFrame_Unpack := 0;
+END_FUNCTION

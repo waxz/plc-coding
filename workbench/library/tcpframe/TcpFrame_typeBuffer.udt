@@ -1,0 +1,9 @@
+TYPE "TcpFrame_typeBuffer"
+VERSION : 0.1
+// A frame, a payload or a TRCV chunk: 1024 bytes. A frame adds 6 bytes to its payload, so a payload
+// holds at most 1018 bytes.
+   STRUCT
+      data : Array[0..1023] of Byte;
+   END_STRUCT;
+
+END_TYPE

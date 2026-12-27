@@ -1,0 +1,140 @@
+FUNCTION_BLOCK "TcpFrame_Client"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// A framed TCP client: connects to a server (and again after an error, every 2 s), sends a payload as
+// one frame on a rising edge of `send`, and gives each frame received (frameReady for one call).
+// Call it every cycle. Payloads go in and out as "TcpFrame_typeBuffer"; TcpFrame_Pack and
+// TcpFrame_Unpack turn them into UDTs and back.
+//
+// interfaceId: the PROFINET interface's hardware identifier (64 = X1 of an S7-1500 by default);
+// connectionId: unique among the CPU's connections.
+   VAR_INPUT
+      enable : Bool;
+      ip1 : Byte;
+      ip2 : Byte;
+      ip3 : Byte;
+      ip4 : Byte;
+      port : UInt;
+      interfaceId : HW_ANY := 64;
+      connectionId : CONN_OUC := 1;
+      send : Bool;              // rising edge: txPayload (txLen bytes) goes out as a frame
+      txLen : UInt;
+      timeout : Time := T#2S;   // for an unfinished frame received
+   END_VAR
+
+   VAR_OUTPUT
+      connected : Bool;
+      sendDone : Bool;          // for one call
+      sendBusy : Bool;
+      frameReady : Bool;        // for one call: rxPayload holds a frame of rxLen bytes
+      rxLen : UInt;
+      framesOk : UDInt;
+      crcErrors : UDInt;
+      droppedBytes : UDInt;
+      sent : UDInt;
+      attempts : UDInt;
+      lastError : Word;         // the STATUS of the last instruction that failed
+   END_VAR
+
+   VAR_IN_OUT
+      txPayload : "TcpFrame_typeBuffer";
+      rxPayload : "TcpFrame_typeBuffer";
+   END_VAR
+
+   VAR
+      statConnected : Bool;
+      statSent : UDInt;
+      statAttempts : UDInt;
+      statLastError : Word;
+      parameters : TCON_IP_v4;
+      connect : TCON;
+      disconnect : TDISCON;
+      sender : TSEND;
+      receive : TRCV;
+      receiver : "TcpFrame_Receiver";
+      retry : TON_TIME;
+      retryPulse : Bool;
+      lastSend : Bool;
+      sendReq : Bool;
+      drop : Bool;
+      frameLen : UDInt;
+      txFrame : "TcpFrame_typeBuffer";
+      rxChunk : "TcpFrame_typeBuffer";
+   END_VAR
+
+BEGIN
+   IF NOT #statConnected THEN
+      #parameters.InterfaceId := #interfaceId;
+      #parameters.ID := #connectionId;
+      #parameters.ConnectionType := 16#0B;       // TCP
+      #parameters.ActiveEstablished := TRUE;     // this side opens the connection
+      #parameters.RemoteAddress.ADDR[1] := #ip1;
+      #parameters.RemoteAddress.ADDR[2] := #ip2;
+      #parameters.RemoteAddress.ADDR[3] := #ip3;
+      #parameters.RemoteAddress.ADDR[4] := #ip4;
+      #parameters.RemotePort := #port;
+      #parameters.LocalPort := 0;
+   END_IF;
+
+   // connect: a pulse every 2 s while enabled and not connected (the pulse is kept in a variable:
+   // reading a timer's Q updates the timer on an S7-1500)
+   #retry(IN := #enable AND NOT #statConnected AND NOT #retryPulse AND NOT #connect.BUSY, PT := T#2S);
+   #retryPulse := #retry.Q;
+   #connect(REQ := #retryPulse, ID := #connectionId, CONNECT := #parameters);
+   IF #retryPulse THEN
+      #statAttempts += 1;
+   END_IF;
+   IF #connect.DONE THEN
+      #statConnected := TRUE;
+   ELSIF #connect.ERROR THEN
+      #statLastError := #connect.STATUS;
+      #drop := TRUE;
+   END_IF;
+
+   // send: one frame per rising edge
+   #sendDone := FALSE;
+   #sendReq := FALSE;
+   IF #send AND NOT #lastSend AND #statConnected AND NOT #sender.BUSY THEN
+      #frameLen := UINT_TO_UDINT("TcpFrame_Build"(payloadLen := #txLen, payload := #txPayload, frame := #txFrame));
+      #sendReq := #frameLen > 0;
+   END_IF;
+   #lastSend := #send;
+   #sender(REQ := #sendReq, ID := #connectionId, LEN := #frameLen, DATA := #txFrame.data);
+   #sendBusy := #sender.BUSY;
+   IF #sender.DONE THEN
+      #sendDone := TRUE;
+      #statSent += 1;
+   ELSIF #sender.ERROR THEN
+      #statLastError := #sender.STATUS;
+      #drop := TRUE;
+   END_IF;
+
+   // receive: whatever has arrived, into the frame receiver
+   // (only while the frame receiver has room for a whole chunk: the rest waits in the connection)
+   #receive(EN_R := #statConnected AND #receiver.ready, ID := #connectionId, LEN := 0, ADHOC := TRUE, DATA := #rxChunk.data);
+   IF #receive.ERROR THEN
+      #statLastError := #receive.STATUS;
+      #drop := TRUE;
+   END_IF;
+   #receiver(newData := #receive.NDR, rcvdLen := #receive.RCVD_LEN, timeout := #timeout,
+             reset := FALSE, chunk := #rxChunk, payload := #rxPayload);
+   #frameReady := #receiver.frameReady;
+   #rxLen := #receiver.payloadLen;
+   #framesOk := #receiver.framesOk;
+   #crcErrors := #receiver.crcErrors;
+   #droppedBytes := #receiver.droppedBytes;
+
+   // a broken connection is closed, so the next pulse can open it again
+   #disconnect(REQ := #drop OR (#statConnected AND NOT #enable), ID := #connectionId);
+   IF #drop OR NOT #enable THEN
+      #statConnected := FALSE;
+   END_IF;
+   IF #disconnect.DONE OR #disconnect.ERROR THEN
+      #drop := FALSE;
+   END_IF;
+   // the outputs, from the statics that keep them between calls
+   #connected := #statConnected;
+   #sent := #statSent;
+   #attempts := #statAttempts;
+   #lastError := #statLastError;
+END_FUNCTION_BLOCK

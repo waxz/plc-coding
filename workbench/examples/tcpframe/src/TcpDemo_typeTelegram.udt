@@ -1,0 +1,16 @@
+TYPE "TcpDemo_typeTelegram"
+VERSION : 0.1
+// The demo's telegram. Serialized (standard layout) it is 32 bytes:
+//    0 cmd  2 seq  6 setpoint  10.0 enable  10.1 reverse  11 mode  12 values[0..3]  20 text (2 + 10)
+   STRUCT
+      cmd : UInt;
+      seq : UDInt;
+      setpoint : Real;
+      enable : Bool;
+      reverse : Bool;
+      mode : Byte;
+      values : Array[0..3] of Int;
+      text : String[10];
+   END_STRUCT;
+
+END_TYPE

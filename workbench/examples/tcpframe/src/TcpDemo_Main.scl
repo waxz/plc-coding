@@ -1,0 +1,8 @@
+ORGANIZATION_BLOCK "TcpDemo_Main"
+TITLE = Program cycle: the framed TCP demo
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+
+BEGIN
+   "TcpDemo_DB"();
+END_ORGANIZATION_BLOCK

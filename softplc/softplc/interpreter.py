@@ -286,6 +286,8 @@ class Interpreter:
             name = target[1]
             function = cpu.registry.function(name)
             if function is not None:
+                if function.by_reference:
+                    return function.call(cpu, self.references(arguments, frame))
                 return function.call(cpu, self.arguments(arguments, frame))
             raise Fault(f"{name} needs an instance (line {pos[0]})")
         if isinstance(target, tuple) and target[0] == "method":
@@ -310,6 +312,21 @@ class Interpreter:
                 found[None].append(self.value(expression, frame))
             elif operator == ":=":
                 found[name.upper()] = self.value(expression, frame)
+        return found
+
+    def references(self, arguments, frame):
+        """{UPPER NAME: Place} for a function that writes its parameters (by_reference)."""
+        found = {None: []}
+        for name, operator, expression, _ in arguments:
+            if expression[0] == "ref":
+                place = self.place(expression, frame)
+            else:
+                value = self.value(expression, frame)
+                place = Place(lambda v=value: v, _readonly(name or "a constant"))
+            if name is None:
+                found[None].append(place)
+            else:
+                found[name.upper()] = place
         return found
 
     def _bind(self, state, arguments, frame, outputs_only=False):

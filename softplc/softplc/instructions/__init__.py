@@ -15,9 +15,12 @@ from ..values import Struct, Unsupported, coerce
 
 
 class Function:
-    """Stateless. call(cpu, args) -> value. args: {UPPER NAME: value} and positional in args[None]."""
+    """Stateless. call(cpu, args) -> value. args: {UPPER NAME: value} and positional in args[None].
+    With by_reference = True, args holds a Place (get(), set(value), .type) for every parameter written as
+    a variable, ":=" or "=>" alike: for in-out and output parameters (Serialize's POS, DEST_ARRAY)."""
     name = ""
     names = ()  # more names it answers to
+    by_reference = False
 
     def call(self, cpu, args):
         raise NotImplementedError
@@ -42,6 +45,12 @@ class Block:
 class Registry:
     def __init__(self):
         self.functions, self.blocks, self.types = {}, {}, {}
+        self.structs = {}  # system data types that are structs: TCON_IP_v4, IP_V4 -> sclang type
+
+    def add_struct(self, name, members):
+        """A system struct type: members [(name, type)] in sclang's type forms."""
+        from sclang.parser import Var
+        self.structs[name.upper()] = ("struct", {m.upper(): Var(m, t, "MEMBER", (0, 0)) for m, t in members})
 
     def add(self, instruction):
         if isinstance(instruction, type):
@@ -79,9 +88,10 @@ class Registry:
 
 
 def default_registry():
-    from . import standard
+    from . import communication, standard
     registry = Registry()
     standard.install(registry)
+    communication.install(registry)
     return registry
 
 

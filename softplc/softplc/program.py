@@ -56,7 +56,13 @@ def sources_of(folder):
         root = plcs[0]
     else:
         root = folder
-    files = sorted(p for p in root.rglob("*") if p.is_file() and p.suffix.lower() in SOURCES + (".xml",)
+    extra = []
+    settings = folder / "softplc.json"
+    if settings.is_file():  # {"sources": ["../library/x"]}: blocks kept elsewhere, a library say
+        for more in json.loads(settings.read_text(encoding="utf-8")).get("sources", []):
+            extra += sorted(p for p in (folder / more).resolve().rglob("*")
+                            if p.is_file() and p.suffix.lower() in SOURCES + (".xml",))
+    files = extra + sorted(p for p in root.rglob("*") if p.is_file() and p.suffix.lower() in SOURCES + (".xml",)
                    and ".tia-sync" not in p.parts and "watch" not in p.parts)
     return files, numbers
 

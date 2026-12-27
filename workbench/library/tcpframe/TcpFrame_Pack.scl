@@ -1,0 +1,38 @@
+FUNCTION "TcpFrame_Pack" : Int
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// Any variable (a UDT, a struct, an array) into a payload, with Serialize: S7's standard memory layout,
+// big-endian, Bools packed into bytes, 16-bit and longer types on even bytes.
+// Returns 0, or Serialize's error (negative), or -1 when the result is longer than 1018 bytes.
+   VAR_INPUT
+      data : Variant;
+   END_VAR
+
+   VAR_OUTPUT
+      payloadLen : UInt;
+   END_VAR
+
+   VAR_IN_OUT
+      payload : "TcpFrame_typeBuffer";
+   END_VAR
+
+   VAR_TEMP
+      pos : DInt;
+      status : Int;
+   END_VAR
+
+BEGIN
+   #payloadLen := 0;
+   #pos := 0;
+   #status := Serialize(SRC_VARIABLE := #data, DEST_ARRAY => #payload.data, POS := #pos);
+   IF #status <> 0 THEN
+      #TcpFrame_Pack := #status;
+      RETURN;
+   END_IF;
+   IF #pos > 1018 THEN
+      #TcpFrame_Pack := -1;
+      RETURN;
+   END_IF;
+   #payloadLen := DINT_TO_UINT(#pos);
+   #TcpFrame_Pack := 0;
+END_FUNCTION

@@ -1,0 +1,26 @@
+FUNCTION "TcpFrame_Crc16Step" : Word
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// One byte into a CRC-16/CCITT-FALSE (polynomial 16#1021, start 16#FFFF, no reflection, no final XOR).
+// Start with crc := 16#FFFF and call it for each byte; "123456789" gives 16#29B1.
+   VAR_INPUT
+      crc : Word;
+      value : Byte;
+   END_VAR
+
+   VAR_TEMP
+      c : Word;
+      k : Int;
+   END_VAR
+
+BEGIN
+   #c := #crc XOR SHL(IN := BYTE_TO_WORD(#value), N := 8);
+   FOR #k := 1 TO 8 DO
+      IF (#c AND 16#8000) <> 16#0000 THEN
+         #c := SHL(IN := #c, N := 1) XOR 16#1021;
+      ELSE
+         #c := SHL(IN := #c, N := 1);
+      END_IF;
+   END_FOR;
+   #TcpFrame_Crc16Step := #c;
+END_FUNCTION

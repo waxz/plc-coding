@@ -1,0 +1,173 @@
+FUNCTION_BLOCK "TcpFrame_Receiver"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// Frames out of a TCP byte stream. TCP keeps the bytes in order but not the boundaries: one TRCV may
+// bring half a frame, or three frames and the start of a fourth. Call this every cycle with TRCV's
+// outputs (TRCV in ad-hoc mode: ADHOC := TRUE). It keeps the bytes that are not a whole frame yet, and
+// gives one frame per call (frameReady for that call); frames that arrived together come out in the
+// following calls, so keep calling it while pending > 0 even without new data.
+//
+// Backpressure: enable TRCV only while `ready` (room for a whole chunk): TRCV.EN_R := connected AND ready.
+// Then many small frames arriving faster than one per cycle wait in the TCP connection instead of
+// overflowing here. Without it, an overflow drops the kept bytes (counted in overflows).
+//
+// Frame: 16#A5 16#5A | length (UInt, big-endian, at most 1018) | payload | CRC-16/CCITT-FALSE over
+// length and payload (big-endian). Bytes that do not start a valid frame are dropped one at a time until
+// a header with a good length and CRC is found again (resynchronisation). An unfinished frame waits at
+// most `timeout` for its last bytes; then its first byte is dropped and the search starts again.
+   VAR_INPUT
+      newData : Bool;           // TRCV.NDR
+      rcvdLen : UDInt;          // TRCV.RCVD_LEN
+      timeout : Time := T#2S;
+      reset : Bool;             // drops what is kept and zeroes the counters
+   END_VAR
+
+   VAR_OUTPUT
+      frameReady : Bool;        // for this call: payload and payloadLen hold a frame
+      payloadLen : UInt;
+      pending : DInt;           // bytes kept for the next frames
+      ready : Bool;             // room for a whole chunk: TRCV may receive
+      framesOk : UDInt;
+      crcErrors : UDInt;
+      lengthErrors : UDInt;     // a header with a length over 1018
+      droppedBytes : UDInt;     // bytes thrown away while searching for a frame
+      overflows : UDInt;        // the kept bytes and a new chunk did not fit: the kept bytes were dropped
+      timeouts : UDInt;
+   END_VAR
+
+   VAR_IN_OUT
+      chunk : "TcpFrame_typeBuffer";     // TRCV.DATA
+      payload : "TcpFrame_typeBuffer";   // the frame's payload when frameReady
+   END_VAR
+
+   VAR
+      statFramesOk : UDInt;
+      statCrcErrors : UDInt;
+      statLengthErrors : UDInt;
+      statDroppedBytes : UDInt;
+      statOverflows : UDInt;
+      statTimeouts : UDInt;
+      acc : Array[0..2047] of Byte;      // bytes not yet used, from index 0
+      fill : DInt;
+      waiting : TON_TIME;
+      waitPulse : Bool;
+   END_VAR
+
+   VAR_TEMP
+      i : DInt;
+      n : DInt;
+      head : DInt;              // where the search is in acc
+      len : DInt;
+      crc : Word;
+      got : Word;
+      searching : Bool;
+   END_VAR
+
+   VAR CONSTANT
+      ACC_SIZE : DInt := 2048;
+      CHUNK_SIZE : DInt := 1024;
+      MAX_PAYLOAD : DInt := 1018;
+      HEAD1 : Byte := 16#A5;
+      HEAD2 : Byte := 16#5A;
+   END_VAR
+
+BEGIN
+   #frameReady := FALSE;
+   IF #reset THEN
+      #fill := 0;
+      #statFramesOk := 0;
+      #statCrcErrors := 0;
+      #statLengthErrors := 0;
+      #statDroppedBytes := 0;
+      #statOverflows := 0;
+      #statTimeouts := 0;
+   END_IF;
+
+   // 1. the new bytes go behind those kept
+   IF #newData AND #rcvdLen > 0 THEN
+      #n := UDINT_TO_DINT(#rcvdLen);
+      IF #n > #CHUNK_SIZE THEN
+         #n := #CHUNK_SIZE;
+      END_IF;
+      IF #fill + #n > #ACC_SIZE THEN
+         #statOverflows += 1;
+         #statDroppedBytes += DINT_TO_UDINT(#fill);
+         #fill := 0;
+      END_IF;
+      FOR #i := 0 TO #n - 1 DO
+         #acc[#fill + #i] := #chunk.data[#i];
+      END_FOR;
+      #fill += #n;
+   END_IF;
+
+   // 2. one frame: search from head, then move what is left to the front once
+   #head := 0;
+   #searching := TRUE;
+   WHILE #searching DO
+      IF #fill - #head < 2 THEN
+         #searching := FALSE;
+      ELSIF #acc[#head] <> #HEAD1 OR #acc[#head + 1] <> #HEAD2 THEN
+         #head += 1;
+         #statDroppedBytes += 1;
+      ELSIF #fill - #head < 4 THEN
+         #searching := FALSE;                  // the length is still on its way
+      ELSE
+         #len := WORD_TO_DINT(SHL(IN := BYTE_TO_WORD(#acc[#head + 2]), N := 8) OR BYTE_TO_WORD(#acc[#head + 3]));
+         IF #len > #MAX_PAYLOAD THEN
+            #statLengthErrors += 1;
+            #head += 1;
+            #statDroppedBytes += 1;
+         ELSIF #fill - #head < #len + 6 THEN
+            #searching := FALSE;               // the rest of the frame is still on its way
+         ELSE
+            #crc := 16#FFFF;
+            FOR #i := #head + 2 TO #head + #len + 3 DO
+               #crc := "TcpFrame_Crc16Step"(crc := #crc, value := #acc[#i]);
+            END_FOR;
+            #got := SHL(IN := BYTE_TO_WORD(#acc[#head + #len + 4]), N := 8) OR BYTE_TO_WORD(#acc[#head + #len + 5]);
+            IF #crc <> #got THEN
+               #statCrcErrors += 1;
+               #head += 1;
+               #statDroppedBytes += 1;
+            ELSE
+               FOR #i := 0 TO #len - 1 DO
+                  #payload.data[#i] := #acc[#head + 4 + #i];
+               END_FOR;
+               #payloadLen := DINT_TO_UINT(#len);
+               #frameReady := TRUE;
+               #statFramesOk += 1;
+               #head += #len + 6;
+               #searching := FALSE;
+            END_IF;
+         END_IF;
+      END_IF;
+   END_WHILE;
+   IF #head > 0 THEN
+      FOR #i := #head TO #fill - 1 DO
+         #acc[#i - #head] := #acc[#i];
+      END_FOR;
+      #fill -= #head;
+   END_IF;
+   // 3. an unfinished frame that waited too long without anything new: drop its first byte, so the
+   //    next call searches again (the pulse goes back to FALSE in the next call: IN falls with it and the
+   //    timer starts again). Calls that give a frame restart the timer: a backlog is not a timeout.
+   #waiting(IN := #fill > 0 AND NOT #newData AND NOT #frameReady AND NOT #waitPulse, PT := #timeout);
+   #waitPulse := #waiting.Q;
+   IF #waitPulse THEN
+      #statTimeouts += 1;
+      #statDroppedBytes += 1;
+      FOR #i := 1 TO #fill - 1 DO
+         #acc[#i - 1] := #acc[#i];
+      END_FOR;
+      #fill -= 1;
+   END_IF;
+   #pending := #fill;
+   #ready := #fill <= #ACC_SIZE - #CHUNK_SIZE;
+   // the outputs, from the statics that keep them between calls
+   #framesOk := #statFramesOk;
+   #crcErrors := #statCrcErrors;
+   #lengthErrors := #statLengthErrors;
+   #droppedBytes := #statDroppedBytes;
+   #overflows := #statOverflows;
+   #timeouts := #statTimeouts;
+END_FUNCTION_BLOCK

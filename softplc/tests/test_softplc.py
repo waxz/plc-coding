@@ -274,6 +274,73 @@ class ExtensionTests(unittest.TestCase):
         self.assertIsInstance(make("softplc.extensions:Extension"), Extension)
 
 
+class SerializeTests(unittest.TestCase):
+    def test_the_standard_layout(self):
+        udt = """TYPE "T"
+           STRUCT a : Bool; b : Bool; c : Byte; d : Int; e : Bool; f : DInt; g : Array[0..1] of Byte; h : String[4]; END_STRUCT;
+           END_TYPE"""
+        files = main('"D".a := Serialize(SRC_VARIABLE := "S".t, DEST_ARRAY => "S".buf, POS := "S".pos);'
+                     '"S".pos := 0; "D".b := Deserialize(SRC_ARRAY := "S".buf, DEST_VARIABLE => "S".u, POS := "S".pos);', udt)
+        files["S.db"] = """DATA_BLOCK "S"
+           NON_RETAIN
+           VAR t : "T"; u : "T"; buf : Array[0..31] of Byte; pos : DInt; END_VAR
+           BEGIN
+           t.a := TRUE; t.c := 16#11; t.d := -2; t.e := TRUE; t.f := 16#01020304; t.g[1] := 16#AA; t.h := 'ab';
+           END_DATA_BLOCK
+           """
+        cpu = cpu_of(files)
+        cpu.cycle()
+        self.assertEqual("RUN", cpu.state, cpu.reason)
+        data = bytes(cpu.read('"S".buf'))
+        # a,b in byte 0; c byte 1; d word 2; e 4.0; f on the next even byte 6; g at 10; h at 12: 4, 2, "ab", 2 more
+        expected = bytes([0x01, 0x11, 0xFF, 0xFE, 0x01, 0x00, 1, 2, 3, 4, 0x00, 0xAA, 4, 2]) + b"ab\0\0"
+        self.assertEqual(expected, data[:18])
+        self.assertEqual(18, cpu.read('"S".pos'))  # Deserialize read the same 18 bytes back
+        self.assertEqual(cpu.read('"S".t'), cpu.read('"S".u'))
+
+
+class TcpTests(unittest.TestCase):
+    def test_tcon_tsend_trcv_against_an_echo_server(self):
+        import threading
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        port = listener.getsockname()[1]
+
+        def echo():
+            connection, _ = listener.accept()
+            with connection:
+                while data := connection.recv(100):
+                    connection.sendall(data.upper())
+        threading.Thread(target=echo, daemon=True).start()
+        extra = """FUNCTION_BLOCK "Echo"
+           VAR p : TCON_IP_v4; c : TCON; s : TSEND; r : TRCV; up : Bool; go : Bool; tx : Array[0..4] of Char;
+               rx : Array[0..9] of Char; got : UDInt; END_VAR
+           BEGIN
+           #p.ConnectionType := 16#0B; #p.ActiveEstablished := TRUE; #p.RemoteAddress.ADDR[1] := 127;
+           #p.RemoteAddress.ADDR[4] := 1; #p.RemotePort := "D".w; #p.ID := 1;
+           #c(REQ := TRUE, ID := 1, CONNECT := #p);
+           IF #c.DONE THEN #up := TRUE; #go := TRUE; END_IF;
+           #tx[0] := 'h'; #tx[1] := 'e'; #tx[2] := 'l'; #tx[3] := 'l'; #tx[4] := 'o';
+           #s(REQ := #go, ID := 1, LEN := 5, DATA := #tx);
+           #go := FALSE;
+           #r(EN_R := #up, ID := 1, ADHOC := TRUE, DATA := #rx);
+           IF #r.NDR THEN #got := #got + #r.RCVD_LEN; END_IF;
+           END_FUNCTION_BLOCK
+           DATA_BLOCK "Echo_DB" "Echo" BEGIN END_DATA_BLOCK"""
+        cpu = cpu_of(main('"Echo_DB"();', extra))
+        try:
+            cpu.write('"D".w', port)
+            cpu.advance(0.5)
+            self.assertEqual("RUN", cpu.state, cpu.reason)
+            self.assertTrue(cpu.realtime)
+            self.assertEqual(5, cpu.read('"Echo_DB".got'))
+            self.assertEqual("HELLO", "".join(cpu.read('"Echo_DB".rx')[:5]))
+        finally:
+            cpu.close()
+            listener.close()
+
+
 @unittest.skipUnless(HAVE_OPCUA, "asyncua is not installed")
 class OpcUaTests(unittest.TestCase):
     def test_a_client_reads_and_writes_by_plcsim_names(self):

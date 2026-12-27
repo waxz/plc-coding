@@ -1,0 +1,89 @@
+FUNCTION_BLOCK "TcpDemo"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// Sends a telegram (TcpDemo_typeTelegram) every `period` through TcpFrame_Client, and checks the
+// replies: one per request, in order (seq one more than the last reply's).
+   VAR_INPUT
+      enable : Bool := TRUE;
+      ip1 : Byte := 127;
+      ip2 : Byte := 0;
+      ip3 : Byte := 0;
+      ip4 : Byte := 1;
+      port : UInt := 2000;
+      period : Time := T#200MS;
+   END_VAR
+
+   VAR_OUTPUT
+      connected : Bool;
+      sent : UDInt;
+      received : UDInt;
+      inOrder : UDInt;
+      outOfOrder : UDInt;
+      unpackErrors : UDInt;
+      lastStatus : Int;
+   END_VAR
+
+   VAR
+      statSent : UDInt;
+      statReceived : UDInt;
+      statInOrder : UDInt;
+      statOutOfOrder : UDInt;
+      statUnpackErrors : UDInt;
+      client : "TcpFrame_Client";
+      tx : "TcpDemo_typeTelegram";
+      rx : "TcpDemo_typeTelegram";
+      txBuf : "TcpFrame_typeBuffer";
+      rxBuf : "TcpFrame_typeBuffer";
+      txLen : UInt;
+      tick : TON_TIME;
+      tickPulse : Bool;
+      send : Bool;
+      lastRxSeq : UDInt;
+   END_VAR
+
+BEGIN
+   #tick(IN := NOT #tickPulse, PT := #period);
+   #tickPulse := #tick.Q;
+   #send := FALSE;
+   IF #tickPulse AND #client.connected AND NOT #client.sendBusy THEN
+      #tx.cmd := 1;
+      #tx.seq := #tx.seq + 1;
+      #tx.setpoint := UDINT_TO_REAL(#tx.seq) * 0.5;
+      #tx.enable := TRUE;
+      #tx.reverse := (#tx.seq MOD 2) = 1;
+      #tx.mode := 16#03;
+      #tx.values[0] := 10;
+      #tx.values[1] := -20;
+      #tx.values[2] := 300;
+      #tx.values[3] := UDINT_TO_INT(#tx.seq);
+      #tx.text := 'hello';
+      #lastStatus := "TcpFrame_Pack"(data := #tx, payloadLen => #txLen, payload := #txBuf);
+      #send := #lastStatus = 0;
+   END_IF;
+
+   #client(enable := #enable, ip1 := #ip1, ip2 := #ip2, ip3 := #ip3, ip4 := #ip4, port := #port,
+           send := #send, txLen := #txLen, txPayload := #txBuf, rxPayload := #rxBuf);
+   #connected := #client.connected;
+   IF #client.sendDone THEN
+      #statSent += 1;
+   END_IF;
+   IF #client.frameReady THEN
+      #statReceived += 1;
+      #lastStatus := "TcpFrame_Unpack"(payloadLen := #client.rxLen, payload := #rxBuf, data := #rx);
+      IF #lastStatus <> 0 THEN
+         #statUnpackErrors += 1;
+      ELSIF #rx.seq = #lastRxSeq + 1 THEN
+         #statInOrder += 1;
+         #lastRxSeq := #rx.seq;
+      ELSE
+         #statOutOfOrder += 1;
+         #lastRxSeq := #rx.seq;
+      END_IF;
+   END_IF;
+   // the outputs, from the statics that keep them between calls
+   #sent := #statSent;
+   #received := #statReceived;
+   #inOrder := #statInOrder;
+   #outOfOrder := #statOutOfOrder;
+   #unpackErrors := #statUnpackErrors;
+END_FUNCTION_BLOCK

@@ -50,6 +50,15 @@ The folder can be:
 - **Faults** put the CPU in STOP with the reason, as on a CPU without an error OB: division by zero, an index out of range, a loop that never ends, calls nested too deep.
 - **Refusals:** an instruction, data type or LAD part the runner doesn't model stops the run and names it. Nothing is guessed. Today that includes `PEEK`, GET/PUT, TCON, `MOVE_BLK`, slices (`.%X3`), absolute addresses inside SCL, STL blocks, and SCL that the parser skipped.
 
+## Communication and serialization
+
+- **TCP:** `TCON`, `TSEND`, `TRCV` (ad hoc or fixed length) and `TDISCON` run on real sockets of this machine, with `TCON_IP_v4`. A program that uses them makes the CPU follow the wall clock, so a partner on the network sees real cycle times. An active TCON keeps trying while BUSY, as on an S7-1500. A partner that closes gives STATUS 16#80A1.
+- **`Serialize` / `Deserialize`:** S7's standard memory layout (`softplc/layout.py`): Bools packed, 16-bit and longer types on even bytes, structs and arrays padded to even, `String[n]` with its two length bytes. The layout agrees with a hand-written one (the TcpFrame demo telegram). A CPU's own output hasn't been compared yet.
+- **`Variant` parameters** pass the caller's variable by reference.
+- **`softplc.json` `sources`:** blocks from other folders, a library for example: `{"sources": ["../../library/tcpframe"]}`.
+
+First user: the TcpFrame library (`workbench/library/tcpframe`), run against `workbench/python/tcpframe.py`.
+
 ## Extending it (PROFINET devices, technology objects, the plant)
 
 There are two kinds of extension point, both in Python:

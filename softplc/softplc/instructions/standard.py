@@ -5,7 +5,7 @@ import math
 import re
 
 from . import Block, Function, Registry
-from ..values import INTEGERS, Unsupported, coerce
+from ..values import INTEGERS, Fault, Unsupported, coerce
 
 
 def _values(args, *names):
@@ -105,6 +105,80 @@ class Convert(Function):
         if self.target in INTEGERS and isinstance(value, float):
             value = _round(value)
         return coerce(value, self.target)
+
+
+class Shift(Function):
+    """SHL, SHR, ROL, ROR: within the width of IN's data type."""
+    by_reference = True
+
+    def __init__(self, name):
+        self.name = name
+
+    def call(self, cpu, args):
+        source = args.get("IN") or (args[None][0] if args.get(None) else None)
+        count = args.get("N") or (args[None][1] if len(args.get(None, [])) > 1 else None)
+        if source is None or count is None:
+            raise Unsupported(f"{self.name} needs IN and N")
+        value, n = source.get(), int(count.get())
+        kind = source.type if isinstance(source.type, str) else None
+        bits = INTEGERS.get(kind, (32, False))[0] if kind else 32
+        mask = (1 << bits) - 1
+        value &= mask
+        if self.name == "SHL":
+            result = (value << n) & mask if n < bits else 0
+        elif self.name == "SHR":
+            result = value >> n if n < bits else 0
+        elif self.name == "ROL":
+            n %= bits
+            result = ((value << n) | (value >> (bits - n))) & mask
+        else:
+            n %= bits
+            result = ((value >> n) | (value << (bits - n))) & mask
+        return coerce(result, kind) if kind else result
+
+
+class Serialize(Function):
+    """Serialize(SRC_VARIABLE, DEST_ARRAY, POS): the variable in S7's standard layout into an Array of Byte
+    from POS; POS then points after it. RET_VAL 0, or 16#80B0-ish errors (as negative Int)."""
+    name, by_reference = "Serialize", True
+
+    def call(self, cpu, args):
+        from ..layout import write
+        source, array, pos = args.get("SRC_VARIABLE"), args.get("DEST_ARRAY"), args.get("POS")
+        if not (source and array and pos):
+            raise Unsupported("Serialize needs SRC_VARIABLE, DEST_ARRAY and POS")
+        target = array.get()
+        if not hasattr(target, "items"):
+            raise Fault("Serialize: DEST_ARRAY is not an array")
+        try:
+            end = write(source.get(), source.type, target.items, int(pos.get()))
+        except Fault:
+            return coerce(0x80B4, "Int")  # the array is too small (TIA: 16#80B4 in RET_VAL)
+        pos.set(end)
+        return 0
+
+
+class Deserialize(Function):
+    """Deserialize(SRC_ARRAY, DEST_VARIABLE, POS): the reverse of Serialize."""
+    name, by_reference = "Deserialize", True
+
+    def call(self, cpu, args):
+        from ..layout import read
+        array, target, pos = args.get("SRC_ARRAY"), args.get("DEST_VARIABLE"), args.get("POS")
+        if not (array and target and pos):
+            raise Unsupported("Deserialize needs SRC_ARRAY, DEST_VARIABLE and POS")
+        source = array.get()
+        if not hasattr(source, "items"):
+            raise Fault("Deserialize: SRC_ARRAY is not an array")
+        current = target.get()
+        try:
+            found, end = read(source.items, int(pos.get()), current, target.type)
+        except Fault:
+            return coerce(0x80B4, "Int")
+        if found is not current:
+            target.set(found)
+        pos.set(end)
+        return 0
 
 
 TYPES = "Bool Byte Word DWord LWord SInt Int DInt LInt USInt UInt UDInt ULInt Real LReal Time LTime".split()
@@ -233,6 +307,10 @@ class F_TRIG(Block):
 def install(registry: Registry):
     for function in FUNCTIONS:
         registry.add(function)
+    for name in ("SHL", "SHR", "ROL", "ROR"):
+        registry.add(Shift(name))
+    registry.add(Serialize)
+    registry.add(Deserialize)
     for block in (TON, TOF, TP, CTU, CTD, R_TRIG, F_TRIG):
         registry.add(block)
     if _conversion not in Registry.patterns:

@@ -1,0 +1,42 @@
+FUNCTION "TcpFrame_Build" : UInt
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// A payload into a frame, ready for TSEND (LEN := the returned length):
+//    16#A5 16#5A | length (UInt, big-endian) | payload | CRC-16/CCITT-FALSE of length and payload (big-endian)
+// Returns the frame's length in bytes, or 0 when the payload is longer than 1018 bytes.
+   VAR_INPUT
+      payloadLen : UInt;
+   END_VAR
+
+   VAR_IN_OUT
+      payload : "TcpFrame_typeBuffer";
+      frame : "TcpFrame_typeBuffer";
+   END_VAR
+
+   VAR_TEMP
+      i : DInt;
+      len : DInt;
+      crc : Word;
+   END_VAR
+
+BEGIN
+   #len := UINT_TO_DINT(#payloadLen);
+   IF #len > 1018 THEN
+      #TcpFrame_Build := 0;
+      RETURN;
+   END_IF;
+   #frame.data[0] := 16#A5;
+   #frame.data[1] := 16#5A;
+   #frame.data[2] := WORD_TO_BYTE(SHR(IN := UINT_TO_WORD(#payloadLen), N := 8));
+   #frame.data[3] := WORD_TO_BYTE(UINT_TO_WORD(#payloadLen));
+   FOR #i := 0 TO #len - 1 DO
+      #frame.data[#i + 4] := #payload.data[#i];
+   END_FOR;
+   #crc := 16#FFFF;
+   FOR #i := 2 TO #len + 3 DO
+      #crc := "TcpFrame_Crc16Step"(crc := #crc, value := #frame.data[#i]);
+   END_FOR;
+   #frame.data[#len + 4] := WORD_TO_BYTE(SHR(IN := #crc, N := 8));
+   #frame.data[#len + 5] := WORD_TO_BYTE(#crc);
+   #TcpFrame_Build := DINT_TO_UINT(#len + 6);
+END_FUNCTION

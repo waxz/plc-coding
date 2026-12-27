@@ -93,6 +93,8 @@ def elementary(type_):
 def coerce(value, type_):
     """The value as stored in a variable of this type."""
     name = elementary(type_)
+    if name is None and isinstance(type_, tuple) and type_[0] == "named" and type_[1].upper() in ALIASES:
+        name = ALIASES[type_[1].upper()]
     if name is None or isinstance(value, (Struct, Array)):
         return value
     if name == "Bool":
@@ -119,6 +121,12 @@ def coerce(value, type_):
     if name in ("Char", "WChar"):
         return (str(value) or "\0")[:1]
     return value
+
+
+# system types that are another name for an elementary one
+ALIASES = {"HW_ANY": "Word", "HW_IO": "Word", "HW_DEVICE": "Word", "HW_SUBMODULE": "Word", "HW_INTERFACE": "Word",
+           "HW_HSC": "Word", "HW_PWM": "Word", "CONN_OUC": "Word", "CONN_ANY": "Word", "CONN_PRG": "Byte",
+           "PORT": "UInt", "DB_ANY": "UInt", "OB_ANY": "Int", "EVENT_ANY": "DWord"}
 
 
 def default(name):

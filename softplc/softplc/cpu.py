@@ -18,7 +18,9 @@ import re
 from . import extensions as _extensions
 from .instructions import default_registry
 from .interpreter import Frame, Interpreter
-from .values import Array, Fault, Struct, Unsupported, coerce, default, read_area, write_area
+import time
+
+from .values import ALIASES, Array, Fault, Struct, Unsupported, coerce, default, read_area, write_area
 
 CYCLIC_DEFAULT_MS = {30: 5000, 31: 2000, 32: 1000, 33: 500, 34: 200, 35: 100, 36: 50, 37: 20, 38: 10}
 DEPTH_LIMIT = 24  # nesting depth of calls (S7-1500: 24 per priority class)
@@ -38,6 +40,9 @@ class Cpu:
         self.interpreter = Interpreter(self)
         self.extensions = []
         self.ob_settings = obs or {}
+        self.realtime = False  # set by instructions that talk to the world (TCP): cycles then follow the wall clock
+        self._wall = None
+        self.resources = []  # sockets and the like: closed by close()
         for extension in extensions:
             self.add(extension)
 
@@ -81,6 +86,13 @@ class Cpu:
             return found
         if kind == "named":
             name = type_[1]
+            if name.upper() in ("VARIANT", "ANY", "POINTER"):
+                return None  # a reference: what the caller passes
+            if name.upper() in ALIASES:
+                return default(ALIASES[name.upper()])
+            system_struct = self.registry.structs.get(name.upper())
+            if system_struct is not None:
+                return self.make(system_struct, None, frame)
             udt = self.program.types.get(name.upper())
             if udt is not None:
                 found = self.make(udt.type, None, frame) if udt.type else self._members(udt, ("MEMBER", "VAR"))
@@ -216,6 +228,21 @@ class Cpu:
             extension.after_cycle(self)
         self.cycles += 1
         self.now_ms += self.cycle_ms
+        if self.realtime:  # wait for the wall clock, so a partner on the network sees real time
+            if self._wall is None:
+                self._wall = time.monotonic() - self.now_ms / 1000
+            late = self._wall + self.now_ms / 1000 - time.monotonic()
+            if late > 0:
+                time.sleep(late)
+
+    def close(self):
+        """Closes what the program opened (TCP connections)."""
+        for resource in self.resources:
+            try:
+                resource.close()
+            except Exception:  # noqa: BLE001 - closing what may already be gone
+                pass
+        self.resources = []
 
     def advance(self, seconds):
         """Cycles until the clock has moved on by this much (simulated time)."""
