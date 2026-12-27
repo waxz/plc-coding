@@ -1,0 +1,40 @@
+DATA_BLOCK "GameIn"
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+// What the web page writes, shared by the games. "paused" is the PLC's own verdict.
+   VAR
+      active : Int;           // 1 Bolt Rally, 2 Night Shift, 3 Reversi
+      beat : Int;             // counts up while the page is there
+      paused : Bool;          // no sign of life from the page
+      start : Bool;           // push button, the game takes it back
+      boost : Bool;           // push button (Bolt Rally)
+      targetY : Int := 120;   // Bolt Rally: where the player wants the paddle
+      moveLeft : Bool;        // Night Shift: held buttons
+      moveRight : Bool;
+      jump : Bool;
+      dash : Bool;
+      cell : Int := -1;       // Reversi: the square clicked, 0..63, or -1
+   END_VAR
+BEGIN
+END_DATA_BLOCK
+
+FUNCTION_BLOCK "PageWatch"
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+// The games hold still when the page stops counting.
+   VAR
+      watchdog : TON_TIME;
+      lastBeat : Int;
+   END_VAR
+BEGIN
+   #watchdog(IN := "GameIn".beat = #lastBeat, PT := T#2S);
+   "GameIn".paused := #watchdog.Q;
+   #lastBeat := "GameIn".beat;
+END_FUNCTION_BLOCK
+
+DATA_BLOCK "PageWatch_DB"
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+"PageWatch"
+BEGIN
+END_DATA_BLOCK

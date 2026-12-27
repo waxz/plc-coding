@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PLC monitor</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="statuspanel.css">
+<link rel="stylesheet" href="devicescanner.css">
+<link rel="stylesheet" href="theme.css">
+</head>
+<body>
+<div class="titlebar"><span class="brand"><i></i>PLC Workbench</span>
+  <nav><a href="#tags" data-page="tags">PLC tags</a><a href="#watch" data-page="watch">Watch table</a><a href="#trends" data-page="trends">Trends</a><a href="#monitor" data-page="monitor" id="goOnline" title="watch table, interactive test and trends">Online &amp; monitor</a><a href="game.html" target="_blank">PLC games</a></nav>
+  <div id="status"></div><button id="conflicts" class="hidden"></button><button id="version" class="hidden" title="Are your files, the TIA project and the PLC the same? Click to check."></button><div id="cpu"></div></div>
+<div class="toolbar">
+  <span><label>Project</label> <input id="path" size="30" placeholder="C:\...\Project.ap21 or export folder"> <button id="load">Load</button>
+    <button id="reload" title="export again with TIA Portal, even if the project has not changed">⟳ TIA</button>
+    <select id="recent" title="recent projects and PLCs"></select></span>
+  <span><label>PLC</label> <input id="address" size="12" value="192.168.10.20"> <label>slot</label> <input id="slot" size="2" value="1">
+    <label>every</label> <select id="interval"><option value="0.1">100 ms</option><option value="0.2" selected>200 ms</option><option value="0.5">500 ms</option><option value="1">1 s</option></select>
+    <button id="connect" class="primary">Connect</button>
+    <button id="scan" title="find devices on a network interface">Scan…</button></span>
+  <span><label>Layout</label> <select id="layouts"></select> <button id="layoutSave" title="save over the selected layout">Save</button>
+    <button id="layoutSaveAs">Save as…</button> <button id="layoutDelete">Delete</button></span>
+</div>
+<div id="forced"></div>
+<div id="layout">
+  <section>
+    <div class="panel-title">Project tree</div>
+    <div class="bar"><button class="ltab active" data-left="projectView">Project</button> <button class="ltab" data-left="varView">Variables</button></div>
+    <div class="scroll" id="projectView"><div id="ptree"></div></div>
+    <div id="varView" class="hidden" style="display:flex;flex-direction:column;flex:1;min-height:0">
+    <div class="bar">Variables <input id="filter" placeholder="filter" size="14"></div>
+    <div class="scroll" id="tree"></div>
+    <div id="problems"></div>
+    </div>
+  </section>
+  <div class="splitter" id="splitLeft" title="drag to change the width"></div>
+  <div id="right">
+    <div id="etabs"></div>
+    <div id="bench">
+    <div id="monitorView" class="hidden">
+    <section id="top">
+      <div class="bar"><button class="tab active" data-tab="watchTab">Watch table</button> <button class="tab" data-tab="testTab">Interactive test</button> <button id="addTable" title="another watch table">+ Table</button></div>
+      <div class="scroll" id="watchTab"><div id="watchTables"></div></div>
+      <div id="testTab" class="hidden" style="display:flex;flex-direction:column;flex:1;min-height:0">
+        <div id="test">
+          <div>
+            <div><select id="addWidget"></select> <label>Change a command, watch the feedback.</label></div>
+            <div id="widgets"></div>
+          </div>
+          <div>
+            <div><button id="run" class="primary">Run test</button> <button id="stop">Stop</button> <span id="summary"></span></div>
+            <textarea id="script" spellcheck="false" placeholder="set Cmd.start = true&#10;expect Rig_DB.running == true within 1&#10;expect Rig_DB.speed ~ 600 +- 5 within 3&#10;wait 0.5"></textarea>
+            <div class="scroll"><table><tbody id="results"></tbody></table></div>
+          </div>
+        </div>
+      </div>
+    </section>
+    <div class="splitter" id="splitTop" title="drag to change the height"></div>
+    <section style="flex:none">
+      <div class="bar">Trends <button id="addChart">+ Panel</button>
+        <label>columns <select id="columns"><option>1</option><option>2</option><option>3</option></select></label>
+        <button id="pause">Pause</button> <button id="csv">Save CSV</button></div>
+    </section>
+    <div id="charts"></div>
+    </div>
+    </div>
+  </div>
+</div>
+<script src="dialogs.js"></script>
+<script src="statuspanel.js"></script>
+<script src="devicescanner.js"></script>
+<script src="cpustatus.js"></script>
+<script src="charts.js"></script>
+<script src="watch.js"></script>
+<script src="scl.js"></script>
+<script src="test.js"></script>
+<script src="treeview.js"></script>
+<script src="workbench.js"></script>
+<script src="quick.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

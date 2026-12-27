@@ -1,0 +1,380 @@
+{
+  "name": "tia-scl",
+  "displayName": "TIA SCL",
+  "description": "SCL colouring, go to definition, offline checks, and check and compile with TIA Portal",
+  "version": "0.17.0",
+  "publisher": "local",
+  "private": true,
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "main": "./extension.js",
+  "categories": [
+    "Programming Languages",
+    "Linters"
+  ],
+  "activationEvents": [],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "The extension runs Python and TIA Portal."
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "scl",
+        "aliases": [
+          "SCL"
+        ],
+        "extensions": [
+          ".scl",
+          ".udt",
+          ".db"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "scl",
+        "scopeName": "source.scl",
+        "path": "./scl.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "tiaScl.checkFile",
+        "title": "Check File with TIA Portal",
+        "category": "TIA SCL",
+        "icon": "$(check)"
+      },
+      {
+        "command": "tiaScl.compileProject",
+        "title": "Compile TIA Project",
+        "category": "TIA SCL",
+        "icon": "$(tools)"
+      },
+      {
+        "command": "tiaScl.selectProject",
+        "title": "Select TIA Project…",
+        "category": "TIA SCL",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "tiaScl.refresh",
+        "title": "Refresh",
+        "category": "TIA SCL",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "tiaScl.pull",
+        "title": "Pull Project from TIA",
+        "category": "TIA SCL",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "tiaScl.push",
+        "title": "Push Changes to TIA",
+        "category": "TIA SCL",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "tiaScl.resolve",
+        "title": "Resolve Sync Conflict…",
+        "category": "TIA SCL"
+      },
+      {
+        "command": "tiaScl.openViewer",
+        "title": "Open Project Viewer",
+        "category": "TIA SCL",
+        "icon": "$(window)"
+      },
+      {
+        "command": "tiaScl.stage",
+        "title": "Send to TIA Source",
+        "category": "TIA SCL",
+        "icon": "$(arrow-right)"
+      },
+      {
+        "command": "tiaScl.pushNow",
+        "title": "Push to TIA",
+        "category": "TIA SCL",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "tiaScl.setTarget",
+        "title": "Set PLC Address",
+        "category": "TIA SCL"
+      },
+      {
+        "command": "tiaScl.useDevice",
+        "title": "Use as Target PLC",
+        "category": "TIA SCL",
+        "icon": "$(target)"
+      },
+      {
+        "command": "tiaScl.scan",
+        "title": "Scan Accessible Devices…",
+        "category": "TIA SCL",
+        "icon": "$(search)"
+      },
+      {
+        "command": "tiaScl.plcState",
+        "title": "Refresh CPU State",
+        "category": "TIA SCL",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "tiaScl.download",
+        "title": "Download to PLC…",
+        "category": "TIA SCL",
+        "icon": "$(arrow-down)"
+      },
+      {
+        "command": "tiaScl.upload",
+        "title": "Upload from PLC…",
+        "category": "TIA SCL",
+        "icon": "$(arrow-up)"
+      },
+      {
+        "command": "tiaScl.plcStart",
+        "title": "Start CPU",
+        "category": "TIA SCL",
+        "icon": "$(debug-start)"
+      },
+      {
+        "command": "tiaScl.plcStop",
+        "title": "Stop CPU",
+        "category": "TIA SCL",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "tiaScl.plcRestart",
+        "title": "Restart CPU",
+        "category": "TIA SCL",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "tiaScl.openTags",
+        "title": "Open PLC Tags",
+        "category": "TIA SCL",
+        "icon": "$(symbol-variable)"
+      },
+      {
+        "command": "tiaScl.openWatch",
+        "title": "Open Watch Table",
+        "category": "TIA SCL",
+        "icon": "$(eye)"
+      },
+      {
+        "command": "tiaScl.openTrends",
+        "title": "Open Trends",
+        "category": "TIA SCL",
+        "icon": "$(graph-line)"
+      },
+      {
+        "command": "tiaScl.editBlock",
+        "title": "Edit Block",
+        "category": "TIA SCL"
+      },
+      {
+        "command": "tiaScl.release",
+        "title": "Release Project (close TIA Portal)",
+        "category": "TIA SCL",
+        "icon": "$(unlock)"
+      },
+      {
+        "command": "tiaScl.compare",
+        "title": "Compare with Project",
+        "category": "TIA SCL",
+        "icon": "$(git-compare)"
+      },
+      {
+        "command": "tiaScl.audit",
+        "title": "Check All Files (offline)",
+        "category": "TIA SCL",
+        "icon": "$(checklist)"
+      },
+      {
+        "command": "tiaScl.deploy",
+        "title": "Deploy to PLC (push, download, check)",
+        "category": "TIA SCL",
+        "icon": "$(rocket)"
+      },
+      {
+        "command": "tiaScl.comparePlc",
+        "title": "Compare PLC with the TIA project",
+        "category": "TIA SCL",
+        "icon": "$(vm)"
+      },
+      {
+        "command": "tiaScl.importProject",
+        "title": "Import a TIA project into this folder",
+        "category": "TIA SCL",
+        "icon": "$(desktop-download)"
+      },
+      {
+        "command": "tiaScl.buildProject",
+        "title": "Make a TIA project from these files",
+        "category": "TIA SCL",
+        "icon": "$(package)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "tiaScl.checkFile",
+          "when": "editorLangId == scl",
+          "group": "navigation"
+        },
+        {
+          "command": "tiaScl.compileProject",
+          "when": "editorLangId == scl",
+          "group": "navigation"
+        },
+        {
+          "command": "tiaScl.pushNow",
+          "when": "resourceLangId == scl && resourcePath =~ /tia-source/",
+          "group": "navigation"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "tiaScl.deploy",
+          "when": "view == tiaScl.main",
+          "group": "navigation@1"
+        },
+        {
+          "command": "tiaScl.compare",
+          "when": "view == tiaScl.main",
+          "group": "navigation@2"
+        },
+        {
+          "command": "tiaScl.openViewer",
+          "when": "view == tiaScl.main",
+          "group": "navigation@3"
+        },
+        {
+          "command": "tiaScl.refresh",
+          "when": "view == tiaScl.main",
+          "group": "navigation@4"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "tiaScl.stage",
+          "when": "viewItem == file",
+          "group": "inline"
+        },
+        {
+          "command": "tiaScl.stage",
+          "when": "viewItem == library",
+          "group": "inline@1"
+        },
+        {
+          "command": "tiaScl.pushNow",
+          "when": "viewItem == library",
+          "group": "inline@2"
+        },
+        {
+          "command": "tiaScl.pushNow",
+          "when": "viewItem == source",
+          "group": "inline"
+        },
+        {
+          "command": "tiaScl.useDevice",
+          "when": "viewItem == device",
+          "group": "inline"
+        },
+        {
+          "command": "tiaScl.pull",
+          "when": "viewItem == sourceSection",
+          "group": "inline@2"
+        },
+        {
+          "command": "tiaScl.push",
+          "when": "viewItem == sourceSection",
+          "group": "inline@3"
+        },
+        {
+          "command": "tiaScl.compare",
+          "when": "viewItem == sourceSection",
+          "group": "inline@1"
+        },
+        {
+          "command": "tiaScl.comparePlc",
+          "when": "viewItem == sourceSection",
+          "group": "inline@0"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "tiaScl.useDevice",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.editBlock",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.pushNow",
+          "when": "false"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "TIA SCL",
+      "properties": {
+        "tiaScl.toolsPath": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "Folder of the openness tools (the one with python/ and bin/). Empty: the folder above the extension."
+        },
+        "tiaScl.python": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "Python to run. Empty: the .venv of the tools folder, else \"python\"."
+        },
+        "tiaScl.project": {
+          "type": "string",
+          "scope": "window",
+          "default": "",
+          "description": "The TIA Portal project (.ap21) to check and compile against. Empty: ask once per workspace."
+        },
+        "tiaScl.device": {
+          "type": "string",
+          "scope": "window",
+          "default": "",
+          "description": "PLC name, when the project has more than one."
+        },
+        "tiaScl.libraryPath": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "Folder of reusable SCL blocks. Empty: library/ of the tools folder."
+        }
+      }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "tiaScl",
+          "title": "TIA SCL",
+          "icon": "icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "tiaScl": [
+        {
+          "id": "tiaScl.main",
+          "name": "Project"
+        }
+      ]
+    }
+  }
+}

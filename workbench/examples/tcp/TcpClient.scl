@@ -1,0 +1,107 @@
+FUNCTION_BLOCK "TcpClient"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// TCP client: connects to a server, sends (sequence, last value received) twice a second
+// and receives (sequence, value). Reconnects after an error.
+   VAR_INPUT
+      ip1 : USInt;
+      ip2 : USInt;
+      ip3 : USInt;
+      ip4 : USInt;
+      port : UInt;
+   END_VAR
+
+   VAR_OUTPUT
+      connected : Bool;
+      sent : DInt;
+      received : DInt;
+      lastValue : DInt;
+      lastError : Word;
+      attempts : DInt;
+      connectStatus : Word;   // TCON's answer on the scan that asked for the connection
+   END_VAR
+
+   VAR
+      parameters : TCON_IP_v4;
+      connect : TCON;
+      disconnect : TDISCON;
+      send : TSEND;
+      receive : TRCV;
+      retry : TON_TIME;
+      tick : TON_TIME;
+      retryPulse : Bool;
+      tickPulse : Bool;
+      txData : Array[0..1] of DInt;
+      rxData : Array[0..1] of DInt;
+      drop : Bool;
+   END_VAR
+
+BEGIN
+   IF NOT #connected THEN
+      #parameters.InterfaceId := 64;         // PROFINET interface X1
+      #parameters.ID := 1;
+      #parameters.ConnectionType := 16#0B;   // TCP
+      #parameters.ActiveEstablished := TRUE; // this side opens the connection
+      #parameters.RemoteAddress.ADDR[1] := #ip1;
+      #parameters.RemoteAddress.ADDR[2] := #ip2;
+      #parameters.RemoteAddress.ADDR[3] := #ip3;
+      #parameters.RemoteAddress.ADDR[4] := #ip4;
+      #parameters.RemotePort := #port;
+      #parameters.LocalPort := 0;
+   END_IF;
+
+   // A pulse every 2 s while there is no connection. The pulse is kept in a variable because
+   // reading a timer's Q updates the timer: "IN := NOT #retry.Q" would reset it unseen.
+   #retry(IN := NOT #connected AND NOT #retryPulse, PT := T#2S);
+   #retryPulse := #retry.Q;
+   #connect(REQ := #retryPulse, ID := 1, CONNECT := #parameters);
+   IF #retryPulse THEN
+      #attempts += 1;
+      #connectStatus := #connect.STATUS;
+   END_IF;
+   IF #connect.DONE THEN
+      #connected := TRUE;
+   ELSIF #connect.ERROR THEN
+      #lastError := #connect.STATUS;
+      #drop := TRUE;
+   END_IF;
+
+   #tick(IN := NOT #tickPulse, PT := T#500MS);
+   #tickPulse := #tick.Q;
+   IF #tickPulse AND #connected AND NOT #send.BUSY THEN
+      #txData[0] := #sent + 1;
+      #txData[1] := #lastValue;
+   END_IF;
+   #send(REQ := #tickPulse AND #connected, ID := 1, DATA := #txData);
+   IF #send.DONE THEN
+      #sent := #sent + 1;
+   ELSIF #send.ERROR THEN
+      #lastError := #send.STATUS;
+      #drop := TRUE;
+   END_IF;
+
+   #receive(EN_R := #connected, ID := 1, DATA := #rxData);
+   IF #receive.NDR THEN
+      #received := #received + 1;
+      #lastValue := #rxData[1];
+   ELSIF #receive.ERROR THEN
+      #lastError := #receive.STATUS;
+      #drop := TRUE;
+   END_IF;
+
+   // Closes a broken connection so that the next retry can open it again.
+   #disconnect(REQ := #drop, ID := 1);
+   IF #drop THEN
+      #connected := FALSE;
+   END_IF;
+   IF #disconnect.DONE OR #disconnect.ERROR THEN
+      #drop := FALSE;
+   END_IF;
+END_FUNCTION_BLOCK
+
+DATA_BLOCK "TcpClient_DB"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+"TcpClient"
+BEGIN
+END_DATA_BLOCK

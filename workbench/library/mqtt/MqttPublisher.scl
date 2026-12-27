@@ -1,0 +1,198 @@
+FUNCTION_BLOCK "MqttPublisher"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// MQTT 3.1.1 publisher over plain TCP: QoS 0, clean session, no user name, no TLS.
+// While "enable" is TRUE it stays connected to the broker; a rising edge of "publish" sends
+// "payload" to "topic". Text goes out byte for byte as it is stored (ASCII is safe).
+// It subscribes to nothing, so all a broker sends is CONNACK and PINGRESP.
+   VAR_INPUT
+      enable : Bool;
+      ip1 : USInt;
+      ip2 : USInt;
+      ip3 : USInt;
+      ip4 : USInt;
+      port : UInt := 1883;
+      connectionId : CONN_OUC := 2;   // unused by any other connection of the CPU
+      clientId : String[23] := 'plc';
+      publish : Bool;
+      topic : String;
+      payload : String;
+   END_VAR
+
+   VAR_OUTPUT
+      ready : Bool;       // the broker accepted the connection
+      busy : Bool;        // a message is on its way out
+      published : DInt;
+      lastError : Word;   // status of the last failed TCP instruction, or 16#01xx: the broker refused with code xx
+   END_VAR
+
+   VAR
+      parameters : TCON_IP_v4;
+      connect : TCON;
+      disconnect : TDISCON;
+      send : TSEND;
+      receive : TRCV;
+      retry : TON_TIME;
+      idle : TON_TIME;
+      patience : TON_TIME;
+      step : Int;         // 0 off, 1 connecting, 2 sending CONNECT, 3 waiting for CONNACK, 4 ready, 5 sending, 6 closing
+      request : Bool;
+      wanted : Bool;
+      lastPublish : Bool;
+      connackNext : Bool;
+      pinging : Bool;     // the message on its way is a PINGREQ, not a publication
+      length : UDInt;
+      tx : Array[0..599] of Byte;
+      rx : Array[0..1] of Byte;
+   END_VAR
+
+   VAR_TEMP
+      i : Int;
+      n : Int;
+      topicLength : Int;
+      payloadLength : Int;
+      remaining : Int;
+   END_VAR
+
+BEGIN
+   IF #publish AND NOT #lastPublish AND #ready THEN
+      #wanted := TRUE;
+   END_IF;
+   #lastPublish := #publish;
+
+   #retry(IN := #enable AND #step = 0, PT := T#2S);
+   #idle(IN := #step = 4 AND NOT #wanted, PT := T#30S);
+   #patience(IN := #step = 1 OR #step = 2 OR #step = 3 OR #step = 5, PT := T#10S);
+   IF #patience.Q OR (NOT #enable AND #step <> 0) THEN
+      #step := 6;
+   END_IF;
+
+   CASE #step OF
+      0:
+         IF #retry.Q THEN
+            #parameters.InterfaceId := 64;         // PROFINET interface X1
+            #parameters.ID := #connectionId;
+            #parameters.ConnectionType := 16#0B;   // TCP
+            #parameters.ActiveEstablished := TRUE;
+            #parameters.RemoteAddress.ADDR[1] := #ip1;
+            #parameters.RemoteAddress.ADDR[2] := #ip2;
+            #parameters.RemoteAddress.ADDR[3] := #ip3;
+            #parameters.RemoteAddress.ADDR[4] := #ip4;
+            #parameters.RemotePort := #port;
+            #parameters.LocalPort := 0;
+            #connackNext := FALSE;
+            #step := 1;
+         END_IF;
+      1:
+         IF #connect.DONE THEN
+            // CONNECT: fixed header, "MQTT", level 4, clean session, keep alive 60 s, client id
+            #n := LEN(#clientId);
+            #tx[0] := 16#10;
+            #tx[1] := INT_TO_BYTE(12 + #n);
+            #tx[2] := 0;
+            #tx[3] := 4;
+            #tx[4] := 16#4D;
+            #tx[5] := 16#51;
+            #tx[6] := 16#54;
+            #tx[7] := 16#54;
+            #tx[8] := 4;
+            #tx[9] := 2;
+            #tx[10] := 0;
+            #tx[11] := 60;
+            #tx[12] := 0;
+            #tx[13] := INT_TO_BYTE(#n);
+            FOR #i := 1 TO #n DO
+               #tx[13 + #i] := CHAR_TO_BYTE(#clientId[#i]);
+            END_FOR;
+            #length := INT_TO_UDINT(14 + #n);
+            #step := 2;
+         ELSIF #connect.ERROR THEN
+            #lastError := #connect.STATUS;
+            #step := 6;
+         END_IF;
+      2:
+         IF #send.DONE THEN
+            #step := 3;
+         END_IF;
+      3, 4:
+         IF #receive.NDR THEN
+            IF #connackNext THEN                   // second half of CONNACK: flags, return code
+               #connackNext := FALSE;
+               IF #rx[1] = 0 THEN
+                  #step := 4;
+               ELSE
+                  #lastError := 16#0100 OR BYTE_TO_WORD(#rx[1]);
+                  #step := 6;
+               END_IF;
+            ELSIF #rx[0] = 16#20 THEN              // first half of CONNACK
+               #connackNext := TRUE;
+            END_IF;                                // anything else is a PINGRESP
+         END_IF;
+         IF #step = 4 AND #wanted AND NOT #send.BUSY THEN
+            // PUBLISH: fixed header, length of the rest (7 bits a byte), topic, payload
+            #topicLength := LEN(#topic);
+            #payloadLength := LEN(#payload);
+            #remaining := 2 + #topicLength + #payloadLength;
+            #tx[0] := 16#30;
+            IF #remaining < 128 THEN
+               #tx[1] := INT_TO_BYTE(#remaining);
+               #n := 2;
+            ELSE
+               #tx[1] := INT_TO_BYTE(#remaining MOD 128 + 128);
+               #tx[2] := INT_TO_BYTE(#remaining / 128);
+               #n := 3;
+            END_IF;
+            #tx[#n] := 0;
+            #tx[#n + 1] := INT_TO_BYTE(#topicLength);
+            #n := #n + 2;
+            FOR #i := 1 TO #topicLength DO
+               #tx[#n] := CHAR_TO_BYTE(#topic[#i]);
+               #n := #n + 1;
+            END_FOR;
+            FOR #i := 1 TO #payloadLength DO
+               #tx[#n] := CHAR_TO_BYTE(#payload[#i]);
+               #n := #n + 1;
+            END_FOR;
+            #length := INT_TO_UDINT(#n);
+            #wanted := FALSE;
+            #pinging := FALSE;
+            #step := 5;
+         ELSIF #step = 4 AND #idle.Q AND NOT #send.BUSY THEN
+            #tx[0] := 16#C0;                       // PINGREQ keeps the session alive
+            #tx[1] := 0;
+            #length := 2;
+            #pinging := TRUE;
+            #step := 5;
+         END_IF;
+      5:
+         IF #send.DONE THEN
+            IF NOT #pinging THEN
+               #published := #published + 1;
+            END_IF;
+            #step := 4;
+         END_IF;
+      6:
+         IF #disconnect.DONE OR #disconnect.ERROR THEN
+            #step := 0;
+            #wanted := FALSE;
+         END_IF;
+   END_CASE;
+
+   #connect(REQ := #step = 1, ID := #connectionId, CONNECT := #parameters);
+   // TSEND starts on a rising edge of REQ, so it is raised for one call after each new message
+   #send(REQ := (#step = 2 OR #step = 5) AND NOT #request, ID := #connectionId, LEN := #length, DATA := #tx);
+   #request := #step = 2 OR #step = 5;
+   IF #send.ERROR THEN
+      #lastError := #send.STATUS;
+      #step := 6;
+   END_IF;
+   #receive(EN_R := #step >= 3 AND #step <= 5, ID := #connectionId, DATA := #rx);
+   IF #receive.ERROR THEN
+      #lastError := #receive.STATUS;
+      #step := 6;
+   END_IF;
+   #disconnect(REQ := #step = 6, ID := #connectionId);
+
+   #ready := #step = 4 OR #step = 5;
+   #busy := #step = 5 OR #wanted;
+END_FUNCTION_BLOCK

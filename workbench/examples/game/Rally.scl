@@ -1,0 +1,238 @@
+FUNCTION_BLOCK "BoltRally"
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+// Bolt Rally: keep the spark out of your side of the machine hall and get it past the robot arm.
+// The field is 400 x 240. One step every 20 ms. The page only draws what is here.
+   VAR_OUTPUT
+      phase : Int;            // 0 ready, 1 serve, 2 play, 3 stage cleared, 4 lost, 5 champion
+      stage : Int;            // 1..3
+      youScore : Int;
+      armScore : Int;
+      points : DInt;          // over the whole run
+      youY : Real;            // middle of the paddle
+      armY : Real;
+      ballX : Real;           // middle of the spark
+      ballY : Real;
+      charge : Int;           // 0..100, a full meter can be spent on a boost
+      boosting : Bool;        // the next return is a hard one
+      bumperX : Array[0..3] of Int;
+      bumperY : Array[0..3] of Int;
+      bumperW : Array[0..3] of Int;
+      bumperH : Array[0..3] of Int;
+      boltX : Int;            // the bonus bolt
+      boltY : Int;
+      rally : Int;            // returns since the serve
+   END_VAR
+   VAR
+      clock : TON_TIME;
+      pulse : Bool;
+      seed : DInt := 7;
+      vx : Real;
+      vy : Real;
+      serveTicks : Int;
+      sliderDirection : Int := 1;
+      newStage : Bool;
+      serve : Bool;
+      i : Int;
+      oldX : Real;
+      reach : Real;
+      move : Real;
+      offset : Real;
+      speed : Real;
+   END_VAR
+BEGIN
+   IF "GameIn".active <> 1 THEN
+      RETURN;   // another game is on the screen
+   END_IF;
+
+   #clock(IN := NOT #pulse, PT := T#20MS);
+   #pulse := #clock.Q;
+
+   // ---- buttons ----
+   IF "GameIn".start THEN
+      "GameIn".start := FALSE;
+      CASE #phase OF
+         0, 4, 5:
+            #stage := 1;
+            #points := 0;
+            #newStage := TRUE;
+         3:
+            #stage := #stage + 1;
+            #newStage := TRUE;
+      END_CASE;
+   END_IF;
+   IF "GameIn".boost THEN
+      "GameIn".boost := FALSE;
+      IF #charge >= 100 AND #phase = 2 THEN
+         #boosting := TRUE;
+         #charge := 0;
+      END_IF;
+   END_IF;
+
+   IF #newStage THEN
+      #newStage := FALSE;
+      #youScore := 0;
+      #armScore := 0;
+      #charge := 0;
+      #youY := 120.0;
+      #armY := 120.0;
+      #boltX := 200;
+      #boltY := 40;
+      FOR #i := 0 TO 3 DO
+         #bumperX[#i] := 0;
+         #bumperY[#i] := 0;
+         #bumperW[#i] := 0;
+         #bumperH[#i] := 0;
+      END_FOR;
+      CASE #stage OF
+         1:  // one rivet
+            #bumperX[0] := 194; #bumperY[0] := 114; #bumperW[0] := 12; #bumperH[0] := 12;
+         2:  // two girders, offset
+            #bumperX[0] := 140; #bumperY[0] := 48; #bumperW[0] := 10; #bumperH[0] := 48;
+            #bumperX[1] := 250; #bumperY[1] := 144; #bumperW[1] := 10; #bumperH[1] := 48;
+         3:  // two rivets and a slider
+            #bumperX[0] := 130; #bumperY[0] := 60; #bumperW[0] := 14; #bumperH[0] := 14;
+            #bumperX[1] := 256; #bumperY[1] := 166; #bumperW[1] := 14; #bumperH[1] := 14;
+            #bumperX[2] := 196; #bumperY[2] := 20; #bumperW[2] := 8; #bumperH[2] := 56;
+      END_CASE;
+      #serve := TRUE;
+   END_IF;
+
+   IF #serve THEN
+      #serve := FALSE;
+      #phase := 1;
+      #serveTicks := 50;
+      #rally := 0;
+      #boosting := FALSE;
+      #seed := (#seed * 75 + 74) MOD 65537;
+      #ballX := 200.0;
+      #ballY := 60.0 + DINT_TO_REAL(#seed MOD 120);
+      #speed := 3.6 + 0.5 * INT_TO_REAL(#stage);
+      #vx := #speed;
+      IF (#seed MOD 2) = 0 THEN
+         #vx := -#speed;
+      END_IF;
+      #vy := DINT_TO_REAL(#seed MOD 5) * 0.7 - 1.4;
+   END_IF;
+
+   // ---- one step of the game ----
+   IF #pulse AND NOT "GameIn".paused AND (#phase = 1 OR #phase = 2) THEN
+      // the paddle goes where the page points, but no faster than 7 per step
+      #youY := #youY + LIMIT(MN := -7.0, IN := INT_TO_REAL("GameIn".targetY) - #youY, MX := 7.0);
+      #youY := LIMIT(MN := 24.0, IN := #youY, MX := 216.0);
+
+      // the arm chases a spark coming its way, else drifts to the middle
+      #reach := 1.8 + 0.7 * INT_TO_REAL(#stage);
+      IF #vx > 0.0 AND #ballX > 150.0 THEN
+         #move := #ballY - #armY;
+      ELSE
+         #move := 120.0 - #armY;
+      END_IF;
+      #armY := #armY + LIMIT(MN := -#reach, IN := #move, MX := #reach);
+      #armY := LIMIT(MN := 24.0, IN := #armY, MX := 216.0);
+
+      IF #stage = 3 THEN
+         #bumperY[2] := #bumperY[2] + #sliderDirection * 2;
+         IF #bumperY[2] >= 164 OR #bumperY[2] <= 20 THEN
+            #sliderDirection := -#sliderDirection;
+         END_IF;
+      END_IF;
+
+      IF #phase = 1 THEN
+         #serveTicks := #serveTicks - 1;
+         IF #serveTicks <= 0 THEN
+            #phase := 2;
+         END_IF;
+      ELSE
+         #oldX := #ballX;
+         #ballX := #ballX + #vx;
+         #ballY := #ballY + #vy;
+         IF #ballY < 4.0 THEN
+            #ballY := 4.0;
+            #vy := ABS(#vy);
+         ELSIF #ballY > 236.0 THEN
+            #ballY := 236.0;
+            #vy := -ABS(#vy);
+         END_IF;
+
+         FOR #i := 0 TO 3 DO
+            IF #bumperW[#i] > 0
+               AND #ballX + 4.0 > INT_TO_REAL(#bumperX[#i]) AND #ballX - 4.0 < INT_TO_REAL(#bumperX[#i] + #bumperW[#i])
+               AND #ballY + 4.0 > INT_TO_REAL(#bumperY[#i]) AND #ballY - 4.0 < INT_TO_REAL(#bumperY[#i] + #bumperH[#i]) THEN
+               // How far off the bumper's middle it hit steers the spark away, never flat:
+               // a level shot would otherwise bounce between a rivet and the arm for ever.
+               #offset := #ballY - (INT_TO_REAL(#bumperY[#i]) + INT_TO_REAL(#bumperH[#i]) * 0.5);
+               // came from the side, or from above/below?
+               IF #oldX + 4.0 <= INT_TO_REAL(#bumperX[#i]) THEN
+                  #vx := -ABS(#vx);
+                  #vy := #offset * 0.25;
+               ELSIF #oldX - 4.0 >= INT_TO_REAL(#bumperX[#i] + #bumperW[#i]) THEN
+                  #vx := ABS(#vx);
+                  #vy := #offset * 0.25;
+               END_IF;
+               IF #offset < 0.0 THEN
+                  #vy := -MAX(IN1 := ABS(#vy), IN2 := 1.2);
+               ELSE
+                  #vy := MAX(IN1 := ABS(#vy), IN2 := 1.2);
+               END_IF;
+            END_IF;
+         END_FOR;
+
+         // the bonus bolt
+         IF ABS(#ballX - INT_TO_REAL(#boltX)) < 10.0 AND ABS(#ballY - INT_TO_REAL(#boltY)) < 10.0 THEN
+            #points := #points + 50;
+            #seed := (#seed * 75 + 74) MOD 65537;
+            #boltX := 100 + DINT_TO_INT(#seed MOD 200);
+            #seed := (#seed * 75 + 74) MOD 65537;
+            #boltY := 24 + DINT_TO_INT(#seed MOD 192);
+         END_IF;
+
+         // your paddle: x 14..20, 44 high
+         IF #vx < 0.0 AND #ballX - 4.0 <= 20.0 AND #ballX >= 10.0 AND ABS(#ballY - #youY) <= 26.0 THEN
+            #offset := (#ballY - #youY) / 26.0;
+            #speed := MIN(IN1 := ABS(#vx) * 1.05, IN2 := 9.0);
+            IF #boosting THEN
+               #speed := MIN(IN1 := #speed * 1.6, IN2 := 11.0);
+               #boosting := FALSE;
+            END_IF;
+            #vx := #speed;
+            #vy := #offset * 4.0;
+            #rally := #rally + 1;
+            #charge := MIN(IN1 := #charge + 25, IN2 := 100);
+            #points := #points + 10;
+         END_IF;
+         // the arm: x 380..386
+         IF #vx > 0.0 AND #ballX + 4.0 >= 380.0 AND #ballX <= 390.0 AND ABS(#ballY - #armY) <= 26.0 THEN
+            #vx := -MIN(IN1 := #vx, IN2 := 9.0);
+            #vy := (#ballY - #armY) / 26.0 * 3.5;
+         END_IF;
+
+         IF #ballX < 0.0 THEN
+            #armScore := #armScore + 1;
+            #serve := TRUE;
+         ELSIF #ballX > 400.0 THEN
+            #youScore := #youScore + 1;
+            #points := #points + 100 * INT_TO_DINT(#stage);
+            #serve := TRUE;
+         END_IF;
+         IF #youScore >= 5 THEN
+            #serve := FALSE;
+            IF #stage >= 3 THEN
+               #phase := 5;
+            ELSE
+               #phase := 3;
+            END_IF;
+         ELSIF #armScore >= 5 THEN
+            #serve := FALSE;
+            #phase := 4;
+         END_IF;
+      END_IF;
+   END_IF;
+END_FUNCTION_BLOCK
+
+DATA_BLOCK "BoltRally_DB"
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+"BoltRally"
+BEGIN
+END_DATA_BLOCK

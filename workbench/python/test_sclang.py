@@ -1,0 +1,676 @@
+import io
+import json
+import os
+import re
+import tempfile
+import time
+from types import SimpleNamespace
+import unittest
+from pathlib import Path
+
+import project_sync
+import vscode_bridge
+from sclang import navigate
+from sclang import Symbols, analyse
+from sclang.parser import parse
+from sclang.lsp import path_of, Server, diagnostics
+from sclang.project import Workspace
+
+BAD = 'FUNCTION_BLOCK "A"\nBEGIN\n   "Nothing" := #x;\nEND_FUNCTION_BLOCK\n'
+TAGS = ('<Document><SW.Tags.PlcTagTable ID="0"><ObjectList><SW.Tags.PlcTag ID="1"><AttributeList><Name>Lamp</Name>'
+        '</AttributeList></SW.Tags.PlcTag></ObjectList></SW.Tags.PlcTagTable></Document>')
+
+
+def frame(**message):
+    data = json.dumps(dict(message, jsonrpc="2.0")).encode()
+    return b"Content-Length: %d\r\n\r\n" % len(data) + data
+
+
+def session(*messages):
+    out = io.BytesIO()
+    code = Server(io.BytesIO(b"".join(messages)), out).run()
+    replies, stream = [], io.BytesIO(out.getvalue())
+    reader = Server(stream, io.BytesIO())
+    while (reply := reader.receive()) is not None:
+        replies.append(reply)
+    return code, replies
+
+
+import contextlib
+
+
+def no_backup(project, say):
+    return contextlib.nullcontext(type("Guard", (), {})())
+
+
+class ServerTests(unittest.TestCase):
+    def test_a_session_publishes_what_the_check_finds(self):
+        uri = "file:///c%3A/x/A.scl"
+        code, replies = session(
+            frame(id=1, method="initialize", params={}),
+            frame(method="textDocument/didOpen", params={"textDocument": {"uri": uri, "text": BAD}}),
+            frame(method="textDocument/didChange", params={"textDocument": {"uri": uri}, "contentChanges": [{"text": ""}]}),
+            frame(id=2, method="textDocument/completion", params={}),
+            frame(id=3, method="shutdown"),
+            frame(method="exit"))
+        self.assertEqual(0, code)
+        self.assertEqual(1, replies[0]["result"]["capabilities"]["textDocumentSync"]["change"])
+        self.assertEqual(["#x is not declared"], [d["message"] for d in replies[1]["params"]["diagnostics"]])
+        self.assertEqual({"line": 2, "character": 16}, replies[1]["params"]["diagnostics"][0]["range"]["start"])
+        self.assertEqual([], replies[2]["params"]["diagnostics"])
+        self.assertEqual(-32601, replies[3]["error"]["code"])
+
+    def test_unknown_names_need_a_tag_table_in_the_folder(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "A.scl").write_text(BAD, encoding="utf-8")
+            workspace = Workspace([root])
+            self.assertFalse(workspace.symbols().complete)
+            (root / "IO.xml").write_text(TAGS, encoding="utf-8")
+            self.assertEqual({"a", "lamp"}, workspace.symbols().names())
+            self.assertIn('"Nothing" is not in the project', [d["message"] for d in diagnostics(BAD, workspace.symbols())])
+
+    def test_a_binary_database_is_left_alone(self):
+        self.assertEqual([], diagnostics("SQLite format 3\0\x10("))
+
+
+LIBRARY = """TYPE "Limits"
+STRUCT
+   low : Real;
+END_STRUCT;
+END_TYPE
+FUNCTION "Scale" : Real
+VAR_INPUT
+   raw : Int;
+   factor : Real;
+END_VAR
+BEGIN
+END_FUNCTION
+"""
+
+
+def body(*lines):
+    return """FUNCTION_BLOCK "B"
+VAR
+   flag : Bool;
+   value : Real;
+   count : Int;
+   limits : "Limits";
+   clock : TON;
+END_VAR
+BEGIN
+""" + "".join(f"   {line}\n" for line in lines) + "END_FUNCTION_BLOCK\n"
+
+
+class TypeTests(unittest.TestCase):
+    def messages(self, *lines):
+        symbols = Symbols()
+        symbols.add_source(LIBRARY)
+        return [d["message"] for d in analyse(body(*lines), symbols) if d["severity"] == "error"]
+
+    def test_correct_code_stays_quiet(self):
+        self.assertEqual([], self.messages(
+            "#value := #count; #count := #value;", "#value := 3; #count := 16#FF;", "#flag := #count > 5 AND NOT #flag;",
+            '#value := "Scale"(raw := #count, factor := 2.0);', "#value := SIN(#value) * #limits.low;",
+            "#clock(IN := #flag, PT := T#1s);", "#flag := #clock.Q AND #clock.ET > T#1s;", "#value := NOT_LISTED(#flag);",
+            "#flag := #count.%X3;", "#clock.TON(IN := #flag, PT := T#1s);"))
+
+    def test_operators_as_the_tia_help_ranks_them(self):
+        power = parse('FUNCTION "f" : Void\nBEGIN\n#a := -#b ** 2 ** 3;\nEND_FUNCTION\n')[0].body[0][3]
+        self.assertEqual(("**", "**", "un"), (power[1], power[2][1], power[2][2][0]))  # ((-b) ** 2) ** 3
+        self.assertEqual([], self.messages("#value += #count;", "#value := #count ** 2;"))
+        self.assertTrue(self.messages("#value += #flag;"))
+
+    def test_zero_and_one_are_bool_values(self):
+        """As TIA V21 answered for each of these lines."""
+        self.assertEqual([], self.messages("#flag := #flag = 0;", "#flag := 1 = #flag;", "#flag := #flag <> 1;",
+                                           "#flag := #flag AND 1;", "#flag := #count.%X0 = 1;", "#flag := 1;"))
+        for line in ("#flag := #flag = 2;", "#flag := #flag > 0;", "#flag := 2;", "#flag := #count = TRUE;",
+                     "#flag := #value = FALSE;", "#count := #flag + 1;"):
+            with self.subTest(line=line):
+                self.assertTrue(self.messages(line))
+
+    def test_name_at_the_start_of_a_line_is_not_always_a_header(self):
+        code = body('#clock(IN := #flag,', 'NAME := 1,', 'PT := T#1s);')
+        self.assertEqual(1, len(parse(code)[0].body))
+
+    def test_type_mistakes(self):
+        for line, part in (("#value := #flag;", "Bool cannot be converted"), ("#flag := 1.5;", "does not fit Bool"),
+                           ("IF #value THEN ; END_IF;", "a condition is a Bool"), ("#flag := #flag + 1;", "cannot combine"),
+                           ("#value := #value MOD 2.0;", "MOD needs integers"), ("EXIT;", "only inside a loop"),
+                           ("#value := #limits.high;", "has no member high"), ("#value := #count.x;", "has no member x"),
+                           ('#value := "Scale"(raw := #count);', "needs factor"), ('#value := "Scale"(raw := #flag, factor := 1.0);', "cannot be converted"),
+                           ('#value := "Scale"(raw := 1, factor := 1.0, more := 1);', "no parameter more"),
+                           ("#clock(IN := #flag);", "needs PT"), ("#flag := #clock.X;", "has no member X"),
+                           ("#value := SIN(#value, #value);", "takes 1 parameter")):
+            with self.subTest(line=line):
+                found = self.messages(line)
+                self.assertTrue(any(part in message for message in found), found)
+
+
+CALLER = """FUNCTION_BLOCK "Main"
+VAR
+   box : "Box";
+   list : Array[0..3] of "Box";
+END_VAR
+BEGIN
+   #box.size := 1.0;
+   #list[2].size := #box.size;
+   "Twice"(value := #box.size);
+   #box.size := "Lamp";
+END_FUNCTION_BLOCK
+"""
+OTHER = """TYPE "Box"
+STRUCT
+   size : Real;
+END_STRUCT;
+END_TYPE
+FUNCTION "Twice" : Void
+VAR_INPUT
+   value : Real;
+END_VAR
+BEGIN
+END_FUNCTION
+"""
+
+
+class NavigationTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        (self.root / "other.scl").write_text(OTHER, encoding="utf-8")
+        (self.root / "tags.xml").write_text(TAGS, encoding="utf-8")
+        self.main = self.root / "main.scl"
+        self.main.write_text(CALLER, encoding="utf-8")
+        self.index = navigate.Index(Workspace([self.root]), self.main, CALLER)
+
+    def goes_to(self, line, word, occurrence=0):
+        column = [m.start() for m in re.finditer(word, CALLER.split("\n")[line - 1])][occurrence] + 1
+        found = self.index.definition(line, column)
+        return found and (found.path.name, found.line)
+
+    def test_names_lead_to_their_declarations(self):
+        self.assertEqual(("main.scl", 3), self.goes_to(7, "#box"))
+        self.assertEqual(("other.scl", 3), self.goes_to(7, "size"))  # a member of a data type
+        self.assertEqual(("other.scl", 3), self.goes_to(8, "size"))  # of an array element
+        self.assertEqual(("other.scl", 6), self.goes_to(9, "Twice"))
+        self.assertEqual(("other.scl", 8), self.goes_to(9, "value"))  # a parameter of the call
+        self.assertEqual(("other.scl", 1), self.goes_to(3, "Box"))
+        self.assertIsNone(self.goes_to(7, "1"))
+
+    def test_a_tag_leads_into_its_table(self):
+        name = next(iter(navigate.tags(Workspace([self.root]))))["name"]
+        code = CALLER.replace('"Lamp"', f'"{name}"')
+        found = navigate.Index(Workspace([self.root]), self.main, code).definition(10, code.split("\n")[9].index(name) + 1)
+        self.assertEqual("tags.xml", found.path.name)
+
+    def test_the_server_answers_definition_hover_and_outline(self):
+        server = Server(None, None)
+        sent = []
+        server.send = sent.append
+        uri = self.main.as_uri()
+        server.initialize({"rootUri": self.root.as_uri()})
+        at = {"textDocument": {"uri": uri}, "position": {"line": 6, "character": 9}}
+        self.assertTrue(server.definition(at)["uri"].endswith("other.scl"))
+        self.assertIn("size : Real", server.hover(at)["contents"]["value"])
+        self.assertEqual(["box", "list"], [c["name"] for c in server.document_symbols(at)[0]["children"]])
+        self.assertEqual(["Box", "Main", "Twice"], [b["name"] for b in server.project_outline({})["blocks"]])
+
+
+class UriTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "drive letters")
+    def test_a_drive_letter_as_vs_code_writes_it(self):
+        for uri in ("file:///c%3A/x/a%20b.scl", "file:///c:/x/a%20b.scl"):
+            self.assertEqual(Path("c:/x/a b.scl"), path_of(uri))
+
+
+class BridgeTests(unittest.TestCase):
+    """What the VS Code extension runs."""
+
+    def test_tia_messages_become_places_in_the_files(self):
+        messages = [{"state": "Error", "text": "PLC_1", "depth": 0}, {"state": "Error", "text": "B (FB2)", "depth": 1},
+                    {"state": "Error", "text": "2 Tag #x not defined.", "depth": 2},
+                    {"state": "Error", "text": "Compiling finished (errors: 1; warnings: 0)", "depth": 0}]
+        self.assertEqual([{"file": "b.scl", "line": 11, "severity": "error", "message": "Tag #x not defined."}],
+                         vscode_bridge.findings(messages, {"B": ("b.scl", 9)}))
+
+    def test_tia_gets_crlf_and_an_unchanged_byte_order_mark(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "a.scl"
+            source.write_bytes(b"\xef\xbb\xbfone\r\ntwo\n")
+            (Path(folder) / "out").mkdir()
+            copy = vscode_bridge.for_import(source, Path(folder) / "out")
+            self.assertEqual(b"\xef\xbb\xbfone\r\ntwo\r\n", copy.read_bytes())
+
+
+class FakePlc:
+    """Blocks as a dictionary of name -> source; records what a push does."""
+
+    def __init__(self, sources):
+        self.sources, self.errors = dict(sources), 0
+        self.blocks = SimpleNamespace(list=lambda: [{"name": n, "folder": "", "language": "SCL"} for n in self.sources])
+        self.types = SimpleNamespace(list=lambda: [])
+        self.gone = []
+        self.tags = SimpleNamespace(list=lambda name=None: [], export=lambda folder, name=None: [])
+        self.blocks.delete = lambda name: (self.gone.append(name), self.sources.pop(name))
+
+    def export_source(self, target, name):
+        Path(target).write_text(self.sources[name], encoding="utf-8")
+
+    def import_sources(self, path):
+        text = Path(path).read_text(encoding="utf-8")
+        self.sources[re.search(r'"([^"]+)"', text)[1]] = text
+
+    def compile(self):
+        return {"errors": self.errors, "warnings": 0, "messages": []}
+
+
+class LockTests(unittest.TestCase):
+    def test_a_second_session_on_a_project_waits_for_the_first(self):
+        from tia import ProjectLock, TiaError
+        first = ProjectLock("C:/x/Demo.ap21")
+        with self.assertRaises(TiaError):
+            ProjectLock("c:/X/demo.ap21", seconds=0)  # the same file, spelled differently
+        ProjectLock("C:/x/Other.ap21", seconds=0).release()
+        first.release()
+        ProjectLock("C:/x/Demo.ap21", seconds=0).release()
+
+
+class FakeTia:
+    def __init__(self, calls):
+        self.calls, self.dirty = calls, False
+        calls.append("start")
+
+    def run(self, *words):
+        self.calls.append(" ".join(words[:2]))
+        if words[1] in ("close", "use"):
+            self.dirty = False
+
+    def close(self):
+        self.calls.append("quit")
+
+
+class BareTypeNameTests(unittest.TestCase):
+    def found(self, body):
+        import sclang
+        text = f'ORGANIZATION_BLOCK "Main"\nVAR_TEMP\n  clock : Int;\nEND_VAR\nBEGIN\n{body}\nEND_ORGANIZATION_BLOCK\n'
+        return [d["message"] for d in sclang.analyse(text) if "data type, not a variable" in d["message"]]
+
+    def test_a_tag_named_like_a_type_needs_quotes(self):
+        self.assertEqual(2, len(self.found("Counter := Counter + 1;")))
+
+    def test_quoted_tags_local_variables_and_conversions_are_fine(self):
+        self.assertEqual([], self.found('"Counter" := "Counter" + INT_TO_DINT(#clock);\n#clock := clock;'))
+
+
+class NameConflictTests(unittest.TestCase):
+    def messages(self, text, tags=()):
+        import sclang
+        symbols = sclang.Symbols()
+        symbols.tags = {name.upper(): "Int" for name in tags}
+        return [(d["severity"], d["message"]) for d in sclang.analyse(text, symbols)]
+
+    def block(self, declare, body):
+        return f'FUNCTION_BLOCK "B"\nVAR\n  {declare}\nEND_VAR\nBEGIN\n  {body}\nEND_FUNCTION_BLOCK\n'
+
+    def test_reserved_words_are_refused_as_declarations_without_quotes(self):
+        found = self.messages(self.block("Name : Int;\n  EN : Bool;", ";"))
+        self.assertEqual(["error", "error"], [severity for severity, _ in found])
+        self.assertEqual([], self.messages(self.block('"Name" : Int;\n  value : Int;', "#value := 1;")))
+
+    def test_a_tag_or_local_named_like_an_instruction_needs_its_mark(self):
+        self.assertIn("means something else", self.messages(self.block("v : Int;", "Max := 1;"), ["Max"])[0][1])
+        self.assertEqual("error", self.messages(self.block("Max : Int;", "Max := 1;"))[0][0])
+        self.assertEqual("warning", self.messages(self.block("v : Int;", "v := 1;"))[0][0])
+
+    def test_the_audit_finds_names_declared_twice_and_tags_that_need_quotes(self):
+        from sclang.audit import audit
+        with tempfile.TemporaryDirectory() as root:
+            for name, block_name in (("a.scl", "Motor"), ("b.scl", "MOTOR")):
+                (Path(root) / name).write_text(f'FUNCTION_BLOCK "{block_name}"\nBEGIN\nEND_FUNCTION_BLOCK\n', "utf-8")
+            tag = "<SW.Tags.PlcTag><AttributeList><Name>Counter</Name></AttributeList></SW.Tags.PlcTag>"
+            (Path(root) / "t.xml").write_text(f"<Document><SW.Tags.PlcTagTable>{tag}</SW.Tags.PlcTagTable></Document>", "utf-8")
+            found = audit([root])
+        self.assertEqual(3, found["files"])
+        self.assertEqual(["error", "warning"], sorted(f["severity"] for f in found["findings"]))
+
+
+class FlowTests(unittest.TestCase):
+    def found(self, declare, body, temps=""):
+        import sclang
+        text = (f'FUNCTION_BLOCK "B"\nVAR\n{declare}\nEND_VAR\nVAR_TEMP\n{temps}\nEND_VAR\nBEGIN\n{body}\n'
+                "END_FUNCTION_BLOCK\n")
+        return [d["message"] for d in sclang.analyse(text)]
+
+    ARRAY = "a : Array[0..9] of Int;\n n : Int;"
+
+    def test_constant_indices_and_loops_outside_an_array(self):
+        self.assertIn("index 10 is outside #a [0..9]", self.found(self.ARRAY, "#a[10] := 1;\n#n := 1;"))
+        found = self.found(self.ARRAY, "FOR #i := 0 TO 10 DO\n  #a[#i] := #n;\nEND_FOR;", "i : Int;")
+        self.assertEqual(["the loop takes i from 0 to 10, outside #a [0..9]"], found)
+
+    def test_guarded_and_fitting_loops_are_quiet(self):
+        for body in ("FOR #i := 0 TO 9 DO #a[#i] := #n; END_FOR;",
+                     "FOR #i := 0 TO 10 BY 3 DO #a[#i] := #n; END_FOR;",
+                     "FOR #i := 0 TO 10 DO IF #i < 10 THEN #a[#i] := #n; END_IF; END_FOR;",
+                     "FOR #i := 0 TO 10 DO IF #i > 9 THEN EXIT; END_IF; #a[#i] := #n; END_FOR;"):
+            self.assertEqual([], self.found(self.ARRAY, body, "i : Int;"), body)
+
+    def test_unused_variables_and_temporaries_read_first(self):
+        self.assertEqual(["#spare is never used"], self.found("n : Int;", "#n := 1;", "spare : Int;"))
+        found = self.found("n : Int;", "#n := #t;\n#t := 1;", "t : Int;")
+        self.assertIn("#t is read before anything writes it", found[0])
+
+    def test_temporaries_written_on_some_path_are_quiet(self):
+        for body in ("IF #n > 0 THEN #t := 1; END_IF; #n := #t;", "FOR #n := 0 TO 3 DO IF #n > 0 THEN #n := #t; END_IF; #t := 1; END_FOR;",
+                     '"Fill"(out => #t); #n := #t;', '"Fill"(buffer := #t); #n := #t;', "#t.%X0 := TRUE; #n := #t;"):
+            self.assertEqual([], self.found("n : Int;", body, "t : Int;"), body)
+
+    def test_the_audit_finds_tags_that_share_memory(self):
+        from sclang.audit import audit
+        tag = lambda name, at: (f"<SW.Tags.PlcTag><AttributeList><LogicalAddress>{at}</LogicalAddress>"
+                                f"<Name>{name}</Name></AttributeList></SW.Tags.PlcTag>")
+        tags = tag("Total", "%MW10") + tag("Flag", "%M11.0") + tag("Next", "%MW12") + tag("Input", "%IW10")
+        with tempfile.TemporaryDirectory() as root:
+            (Path(root) / "t.xml").write_text(f"<Document><SW.Tags.PlcTagTable>{tags}</SW.Tags.PlcTagTable></Document>", "utf-8")
+            found = audit([root])["findings"]
+        self.assertEqual(1, len(found), found)
+        self.assertIn('"Flag" (%M11.0) shares memory with "Total" (%MW10)', found[0]["message"])
+
+
+class VersionAndConflictTests(unittest.TestCase):
+    def test_names_and_addresses_that_collide(self):
+        from webmon.editing import replaced, tag_conflicts
+        rows = [{"name": "Counter2", "address": "%MD12"}, {"name": "counter2", "address": "%MD14"},
+                {"name": "Level", "address": "%MD20"}, {"name": "Main", "address": "%M40.0"}]
+        found = tag_conflicts(rows, "IO", [("Other", "Speed", "%MW22")], ["Main"])
+        said = {(f["row"], f["severity"], f["overwrite"]) for f in found}
+        self.assertIn((1, "error", True), said)     # the name twice: the later row may replace the earlier
+        self.assertIn((1, "warning", True), said)   # %MD14 reaches into %MD12
+        self.assertIn((2, "warning", True), said)   # %MD20 and another table's %MW22
+        self.assertIn((3, "error", False), said)    # a block has the name: nothing to overwrite
+        self.assertEqual(["counter2", "Level", "Main"], [r["name"] for r in replaced(rows)])
+
+    def test_overwrite_saves_the_later_row_of_a_name(self):
+        from webmon.server import App
+        app, saved = App(), []
+        app.loaded, app.project = (Path("p.ap21"), None, None), {"state": "ready"}
+        app.saver = lambda source, device, change, *rest: saved.append([r["name"] for r in change["rows"]])
+        rows = [{"name": "A", "type": "Int", "address": "%MW0"}, {"name": "a", "type": "Int", "address": "%MW2"}]
+        change = {"kind": "tags", "table": "IO", "rows": rows, "dry": True}
+        with self.assertRaises(ValueError):
+            app.save(change)
+        app.save({**change, "force": True})
+        deadline = time.monotonic() + 3
+        while not saved and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual([["a"]], saved)
+
+    def test_going_online_needs_the_same_version(self):
+        from webmon.server import App
+        connected = []
+        app = App(monitor=type("Monitor", (), {"connect": lambda _, *a: connected.append(a[0]), "disconnect": lambda _: None})())
+        app.loaded, app.project = (Path("p.ap21"), None, None), {"state": "ready"}
+        for state, expected in (("mismatch", []), ("error", []), ("match", ["10.0.0.1"])):
+            app.verify = lambda project, address, state=state: {"state": state, "address": address}
+            app.post("/api/connect", {"address": "10.0.0.1"})
+            deadline = time.monotonic() + 3
+            while app.version["state"] == "checking" and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertEqual((state, expected), (app.version["state"], connected))
+        app.job_finished(["push"], {"saved": True})
+        self.assertEqual("unknown", app.version["state"])
+
+    def test_the_plc_column_of_a_comparison(self):
+        from webmon.version import with_plc
+        rows = [{"name": "Main", "kind": "block", "status": "same"}, {"name": "IO", "kind": "tag", "status": "here"}]
+        differences = [{"name": "Main [OB1]", "path": "PLC_1/Program blocks/"}, {"name": "Old [FB9]", "path": "PLC_1/Program blocks/"}]
+        found = with_plc([dict(r) for r in rows], differences)
+        self.assertEqual([("Main", "differs"), ("IO", "same"), ("Old [FB9]", "differs")], [(r["name"], r["plc"]) for r in found])
+        self.assertEqual({"unknown"}, {r["plc"] for r in with_plc([dict(r) for r in rows], None)})
+
+    def test_only_the_configured_and_answering_plc_can_be_verified(self):
+        from webmon.version import plc_differences
+        ran = []
+
+        def run(*words):
+            ran.append(words[0])
+            return {"project": {"plcs": [{"name": "PLC_1"}]}, "devices": [{"items": [
+                {"name": "PLC_1", "addresses": [{"address": "10.0.0.1"}]}]}], "compare-online": {"differences": []}}[words[0]]
+
+        tia = type("Tia", (), {"run": staticmethod(run)})()
+        adapters = [{"description": "A", "addresses": ["10.0.0.9"]}]
+        self.assertIn("configured for 10.0.0.1", plc_differences(tia, "10.0.0.2", adapters, lambda ip: True)[1])
+        self.assertIn("no PLC answers", plc_differences(tia, "10.0.0.1", adapters, lambda ip: False)[1])
+        self.assertNotIn("compare-online", ran)
+        self.assertEqual(([], None), plc_differences(tia, "10.0.0.1", adapters, lambda ip: True))
+
+    def test_a_tag_table_in_another_order_is_the_same_table(self):
+        from project_sync import alike
+
+        def table(*tags):
+            rows = "".join(f'<Tag ID="{n}"><Name>{name}</Name><Address>{at}</Address></Tag>'
+                           for n, (name, at) in enumerate(tags))
+            return f'<?xml version="1.0"?><Table><ObjectList>{rows}</ObjectList></Table>'
+
+        self.assertTrue(alike(table(("a", "%M0.0"), ("b", "%M0.1")), table(("b", "%M0.1"), ("a", "%M0.0"))))
+        self.assertFalse(alike(table(("a", "%M0.0")), table(("a", "%M0.1"))))
+        self.assertFalse(alike("x := 1;", "x := 2;"))
+
+    def test_a_value_the_program_takes_back_is_reported(self):
+        import threading
+        from webmon.monitor import Monitor
+        from webmon.model import Variable
+        counter = Variable("Counter2", "IO", "DInt", "M", 0, 12, 0, "%MD12")
+        other = Variable("Counter3", "IO", "DInt", "M", 0, 14, 0, "%MD14")
+        clear = Variable("Far", "IO", "DInt", "M", 0, 16, 0, "%MD16")
+        for stays in (True, False):
+            link = type("Link", (), {"write": lambda self, v, d: None,
+                                     "read": lambda self, vs, stays=stays: ({"Counter2": 7 if stays else 4649046}, {})})()
+            monitor = type("M", (), {"lock": threading.RLock(), "link": link, "_sharing": Monitor._sharing,
+                                     "variables": {v.name: v for v in (counter, other, clear)},
+                                     "_variable": Monitor._variable})()
+            done = Monitor.write(monitor, "Counter2", "7")
+            self.assertEqual((stays, [] if stays else ["Counter3 (%MD14)"]), (done["kept"], done["shares"]))
+
+    def test_backups_are_reused_dropped_and_pruned(self):
+        import os
+        import tempfile
+        from pathlib import Path
+        import backups
+        with tempfile.TemporaryDirectory() as work:
+            project = Path(work) / "p" / "P.ap21"
+            project.parent.mkdir()
+            project.write_text("1")
+            kept = Path(work) / "backups"
+            copies = lambda: sorted(d.name for d in kept.iterdir() if d.is_dir())
+
+            def change(saves=True, text=None):
+                with backups.before(project, lambda text: None, kept) as guard:
+                    if saves:
+                        guard.saving = guard.saved = True
+                        project.write_text(text or project.read_text() + "x")
+
+            change(saves=False)
+            self.assertEqual([], copies())
+            change()
+            change()
+            self.assertEqual(1, len(copies()))
+            for number in range(8):  # saved by someone else each time: a new copy, the oldest dropped
+                project.write_text("elsewhere" + "y" * (3 * number))  # sizes differ: the clock is coarse
+                change()
+            self.assertEqual(backups.KEEP, len(copies()))
+
+    def test_the_check_tries_the_adapters_of_the_address(self):
+        from webmon.version import adapters
+        found = [{"description": "WiFi", "addresses": ["192.168.0.103"]},
+                 {"description": "Loopback Adapter", "addresses": ["192.168.10.2"]},
+                 {"description": "Siemens PLCSIM Virtual Ethernet Adapter", "addresses": ["192.168.10.11"]}]
+        self.assertEqual(["Siemens PLCSIM Virtual Ethernet Adapter", "Loopback Adapter"], adapters("192.168.10.20", found))
+
+
+class SharedSessionTests(unittest.TestCase):
+    def setUp(self):
+        from tia import SharedSession
+        self.calls = []
+        lock = lambda project: type("Lock", (), {"release": lambda _: self.calls.append("unlock")})()
+        self.shared = SharedSession(idle=999, factory=lambda: FakeTia(self.calls), lock=lock)
+        self.addCleanup(self.shared.release)
+
+    def job(self, project, dirty=False):
+        with self.shared.open(project) as tia:
+            tia.dirty = dirty
+
+    def test_one_portal_serves_job_after_job_and_keeps_the_project_open(self):
+        self.job("a.ap21")
+        self.job("a.ap21")
+        self.assertEqual(["start", "project use"], self.calls)
+
+    def test_unsaved_changes_are_dropped_and_another_project_takes_its_place(self):
+        self.job("a.ap21", dirty=True)
+        self.job("b.ap21")
+        self.assertEqual(["start", "project use", "project close", "project close", "unlock", "project use"], self.calls)
+
+    def test_a_failed_job_and_release_end_the_portal(self):
+        with self.assertRaises(RuntimeError):
+            with self.shared.open("a.ap21"):
+                raise RuntimeError("boom")
+        self.assertEqual(["quit", "unlock"], self.calls[-2:])
+        self.assertIsNone(self.shared.held)
+        self.job("a.ap21")
+        self.assertEqual("project use", self.calls[-1])
+
+
+class SyncTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.plc = FakePlc({"A": block("A", 1), "../B": block("../B", 1)})
+        self.saved = 0
+        self.tia = SimpleNamespace(project_info=lambda: {"plcs": [{"name": "PLC_1"}]}, plc=lambda name: self.plc,
+                                   save_project=lambda: setattr(self, "saved", self.saved + 1))
+        self.file = self.root / "tia-source" / "PLC_1" / "blocks" / "A.scl"
+
+    def pull(self):
+        return project_sync.pull(self.tia, self.root, None, lambda text: None)
+
+    def push(self):
+        return project_sync.push(self.tia, self.root, [], "p.ap21", lambda text: None, no_backup)
+
+    def test_pull_keeps_what_was_changed_here_and_reports_a_conflict(self):
+        self.assertEqual(2, len(self.pull()["added"]))
+        self.assertTrue((self.file.parent / "_B.scl").is_file())  # a name cannot leave the folder
+        self.assertEqual([], project_sync.Folder(self.root).changed())
+        self.plc.sources["A"] = block("A", 2)
+        self.assertEqual(["tia-source/PLC_1/blocks/A.scl"], self.pull()["updated"])
+        self.file.write_text(block("A", 3), encoding="utf-8")
+        self.assertEqual(["tia-source/PLC_1/blocks/A.scl"], self.pull()["kept"])
+        self.plc.sources["A"] = block("A", 4)
+        self.assertEqual(["tia-source/PLC_1/blocks/A.scl"], self.pull()["conflicts"])
+        self.assertEqual(block("A", 3), self.file.read_text(encoding="utf-8"))
+        self.file.write_text(block("A", 34), encoding="utf-8")  # merged by hand
+        project_sync.Folder(self.root).resolve(self.file, take_theirs=False)
+        self.assertEqual([], project_sync.Folder(self.root).conflicts())
+        self.assertEqual(["tia-source/PLC_1/blocks/A.scl"], self.pull()["kept"])  # no longer a conflict
+        self.assertTrue(self.push()["saved"])
+
+    def test_push_saves_only_what_compiles_and_refuses_a_conflict(self):
+        self.pull()
+        self.file.write_text(block("A", 5), encoding="utf-8")
+        self.plc.errors = 1
+        self.assertFalse(self.push()["saved"])
+        self.assertEqual(0, self.saved)
+        self.plc.sources["A"], self.plc.errors = block("A", 1), 0  # TIA as it was: nothing was saved
+        self.assertTrue(self.push()["saved"])
+        self.assertEqual((1, []), (self.saved, project_sync.Folder(self.root).changed()))
+        self.file.write_text(block("A", 6), encoding="utf-8")
+        self.plc.sources["A"] = block("A", 7)  # someone else changed it in TIA
+        self.assertEqual(["tia-source/PLC_1/blocks/A.scl"], self.push()["conflicts"])
+        self.assertEqual(1, self.saved)
+
+    def test_code_from_elsewhere_is_staged_one_block_per_file(self):
+        self.pull()
+        outside = self.root / "lib.scl"
+        outside.write_text("// new\n" + block("C", 1) + '\nDATA_BLOCK "C_DB"\n"C"\nBEGIN\nEND_DATA_BLOCK\n', encoding="utf-8")
+        self.assertEqual([], project_sync.Folder(self.root).changed())  # outside tia-source: never pushed
+        staged = project_sync.Folder(self.root).stage(outside)["staged"]
+        self.assertEqual(["tia-source/PLC_1/blocks/C.scl", "tia-source/PLC_1/blocks/C_DB.db"], staged)
+        self.assertTrue((self.root / staged[0]).read_text(encoding="utf-8").startswith("// new"))
+        self.assertTrue(self.push()["saved"])
+
+    def test_a_deleted_file_is_deleted_in_tia_and_not_brought_back(self):
+        self.pull()
+        self.file.unlink()
+        folder = project_sync.Folder(self.root)
+        self.assertEqual(["tia-source/PLC_1/blocks/A.scl"], folder.deleted())
+        self.assertEqual(["tia-source/PLC_1/blocks/A.scl"], self.pull()["kept"])
+        self.assertFalse(self.file.exists())
+        self.assertTrue(self.push()["saved"])
+        self.assertEqual((["A"], []), (self.plc.gone, project_sync.Folder(self.root).deleted()))
+
+    def test_staging_asks_before_it_replaces_a_different_block(self):
+        self.pull()
+        outside = self.root / "a.scl"
+        outside.write_text(block("A", 8), encoding="utf-8")
+        answer = project_sync.Folder(self.root).stage(outside)
+        self.assertEqual((["tia-source/PLC_1/blocks/A.scl"], block("A", 1)),
+                         (answer["differing"], self.file.read_text(encoding="utf-8")))
+        project_sync.Folder(self.root).stage(outside, overwrite=True)
+        self.assertEqual(block("A", 8), self.file.read_text(encoding="utf-8"))
+
+    def test_push_can_overwrite_a_conflict_on_request(self):
+        self.pull()
+        self.file.write_text(block("A", 6), encoding="utf-8")
+        self.plc.sources["A"] = block("A", 7)
+        self.assertTrue(project_sync.push(self.tia, self.root, [], "p.ap21", lambda text: None,
+                                          no_backup, overwrite=True)["saved"])
+        self.assertEqual(block("A", 6), self.plc.sources["A"])
+
+    def test_compare_says_which_side_changed_and_changes_nothing(self):
+        self.pull()
+        status = lambda: {r["name"]: r["status"] for r in
+                          project_sync.compare(self.tia, self.root, None, lambda text: None)["rows"]}
+        self.assertEqual("same", status()["A"])
+        self.file.write_text(block("A", 6), encoding="utf-8")
+        self.assertEqual("here", status()["A"])
+        self.plc.sources["A"] = block("A", 7)
+        self.assertEqual("both", status()["A"])
+        self.file.write_text(block("A", 1), encoding="utf-8")
+        self.assertEqual("tia", status()["A"])
+        self.assertEqual(block("A", 1), self.file.read_text(encoding="utf-8"))
+        theirs = self.root / ".tia-sync" / "compare" / "tia-source/PLC_1/blocks/A.scl"
+        self.assertEqual(block("A", 7), theirs.read_text(encoding="utf-8"))
+        (self.file.parent / "New.scl").write_text(block("New", 1), encoding="utf-8")
+        self.assertEqual("only-here", status()["New"])
+
+    def test_compare_ends_a_conflict_that_is_over(self):
+        self.pull()
+        self.file.write_text(block("A", 6), encoding="utf-8")
+        self.plc.sources["A"] = block("A", 7)
+        compare = lambda: project_sync.compare(self.tia, self.root, None, lambda text: None)
+        compare()
+        folder = project_sync.Folder(self.root)
+        self.assertEqual(1, len(folder.conflicts()))
+        self.plc.sources["A"] = block("A", 6)  # both sides now say the same
+        compare()
+        self.assertEqual([], folder.conflicts())
+        self.assertEqual([], folder.changed())
+
+    def test_an_export_time_is_no_change(self):
+        xml = "<Document>\n  <DocumentInfo>\n    <Created>{}</Created>\n  </DocumentInfo>\n  <Tags/>\n</Document>\n"
+        self.assertEqual(project_sync.stable(xml.format(1)), project_sync.stable(xml.format(2)))
+
+    def test_a_new_file_does_not_replace_a_block_it_was_not_pulled_from(self):
+        self.pull()
+        (self.file.parent / "copy.scl").write_text(block("A", 9), encoding="utf-8")
+        self.assertEqual(["tia-source/PLC_1/blocks/copy.scl"], self.push()["conflicts"])
+
+
+def block(name, value):
+    return f'FUNCTION "{name}" : Void\nBEGIN\n   #x := {value};\nEND_FUNCTION\n'
+
+
+if __name__ == "__main__":
+    unittest.main()

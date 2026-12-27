@@ -1,0 +1,291 @@
+FUNCTION_BLOCK "NightShift"
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+// Night Shift: a service robot brings the fuses back to the breaker door before the night is over.
+// The screen is 400 x 240 and follows the robot along a longer hall. One step every 20 ms.
+   VAR_OUTPUT
+      phase : Int;                      // 0 ready, 2 play, 3 stage cleared, 4 lost, 5 all done
+      stage : Int;                      // 1..2
+      lives : Int;
+      points : DInt;
+      secondsLeft : Int;
+      cameraX : Int;
+      botX : Real;                      // left and top of the robot, 12 x 16
+      botY : Real;
+      facing : Int := 1;
+      dashing : Bool;
+      fusesLeft : Int;
+      worldWidth : Int;
+      platX : Array[0..15] of Int;
+      platY : Array[0..15] of Int;
+      platW : Array[0..15] of Int;
+      platH : Array[0..15] of Int;
+      fuseX : Array[0..4] of Int;       // 0 = taken or unused
+      fuseY : Array[0..4] of Int;
+      droneX : Array[0..3] of Int;      // 0 = disabled or unused
+      droneY : Array[0..3] of Int;
+      ventX : Array[0..2] of Int;
+      ventOn : Array[0..2] of Bool;
+      doorX : Int;
+   END_VAR
+   VAR
+      clock : TON_TIME;
+      pulse : Bool;
+      droneFrom : Array[0..3] of Int;
+      droneTo : Array[0..3] of Int;
+      droneStep : Array[0..3] of Int;
+      vx : Real;
+      vy : Real;
+      standing : Bool;
+      jumpWasHeld : Bool;
+      dashWasHeld : Bool;
+      dashTicks : Int;
+      dashRest : Int;
+      ticks : DInt;
+      i : Int;
+      newStage : Bool;
+      respawn : Bool;
+   END_VAR
+BEGIN
+   IF "GameIn".active <> 2 THEN
+      RETURN;
+   END_IF;
+
+   #clock(IN := NOT #pulse, PT := T#20MS);
+   #pulse := #clock.Q;
+
+   IF "GameIn".start THEN
+      "GameIn".start := FALSE;
+      CASE #phase OF
+         0, 4, 5:
+            #stage := 1;
+            #points := 0;
+            #lives := 3;
+            #newStage := TRUE;
+         3:
+            #stage := #stage + 1;
+            #newStage := TRUE;
+      END_CASE;
+   END_IF;
+
+   IF #newStage THEN
+      #newStage := FALSE;
+      #phase := 2;
+      #secondsLeft := 120;
+      #ticks := 0;
+      FOR #i := 0 TO 15 DO
+         #platX[#i] := 0; #platY[#i] := 0; #platW[#i] := 0; #platH[#i] := 0;
+      END_FOR;
+      FOR #i := 0 TO 4 DO
+         #fuseX[#i] := 0; #fuseY[#i] := 0;
+      END_FOR;
+      FOR #i := 0 TO 3 DO
+         #droneX[#i] := 0; #droneStep[#i] := 1;
+      END_FOR;
+      FOR #i := 0 TO 2 DO
+         #ventX[#i] := 0;
+      END_FOR;
+      CASE #stage OF
+         1:
+            #worldWidth := 1000;
+            // floor pieces with two pits, then catwalks
+            #platX[0] := 0;   #platY[0] := 216; #platW[0] := 280; #platH[0] := 24;
+            #platX[1] := 330; #platY[1] := 216; #platW[1] := 310; #platH[1] := 24;
+            #platX[2] := 700; #platY[2] := 216; #platW[2] := 300; #platH[2] := 24;
+            #platX[3] := 120; #platY[3] := 168; #platW[3] := 70;  #platH[3] := 8;
+            #platX[4] := 230; #platY[4] := 124; #platW[4] := 80;  #platH[4] := 8;
+            #platX[5] := 450; #platY[5] := 164; #platW[5] := 90;  #platH[5] := 8;
+            #platX[6] := 760; #platY[6] := 160; #platW[6] := 80;  #platH[6] := 8;
+            #fuseX[0] := 266; #fuseY[0] := 110;
+            #fuseX[1] := 492; #fuseY[1] := 150;
+            #fuseX[2] := 796; #fuseY[2] := 146;
+            #droneFrom[0] := 360; #droneTo[0] := 600; #droneY[0] := 204;
+            #droneFrom[1] := 720; #droneTo[1] := 900; #droneY[1] := 204;
+            #droneX[0] := 500; #droneX[1] := 800;
+            #ventX[0] := 420;
+            #doorX := 950;
+         2:
+            #worldWidth := 1200;
+            #platX[0] := 0;    #platY[0] := 216; #platW[0] := 200; #platH[0] := 24;
+            #platX[1] := 260;  #platY[1] := 216; #platW[1] := 120; #platH[1] := 24;
+            #platX[2] := 450;  #platY[2] := 216; #platW[2] := 260; #platH[2] := 24;
+            #platX[3] := 780;  #platY[3] := 216; #platW[3] := 130; #platH[3] := 24;
+            #platX[4] := 980;  #platY[4] := 216; #platW[4] := 220; #platH[4] := 24;
+            #platX[5] := 90;   #platY[5] := 170; #platW[5] := 60;  #platH[5] := 8;
+            #platX[6] := 170;  #platY[6] := 126; #platW[6] := 60;  #platH[6] := 8;
+            #platX[7] := 280;  #platY[7] := 90;  #platW[7] := 90;  #platH[7] := 8;
+            #platX[8] := 520;  #platY[8] := 168; #platW[8] := 60;  #platH[8] := 8;
+            #platX[9] := 620;  #platY[9] := 124; #platW[9] := 80;  #platH[9] := 8;
+            #platX[10] := 860; #platY[10] := 164; #platW[10] := 70; #platH[10] := 8;
+            #fuseX[0] := 320; #fuseY[0] := 76;
+            #fuseX[1] := 656; #fuseY[1] := 110;
+            #fuseX[2] := 892; #fuseY[2] := 150;
+            #fuseX[3] := 1100; #fuseY[3] := 200;
+            #droneFrom[0] := 460; #droneTo[0] := 690; #droneY[0] := 204;
+            #droneFrom[1] := 990; #droneTo[1] := 1080; #droneY[1] := 204;
+            #droneFrom[2] := 280; #droneTo[2] := 360; #droneY[2] := 78;
+            #droneX[0] := 600; #droneX[1] := 1040; #droneX[2] := 340;
+            #ventX[0] := 140; #ventX[1] := 540; #ventX[2] := 820;
+            #doorX := 1160;
+      END_CASE;
+      #fusesLeft := 0;
+      FOR #i := 0 TO 4 DO
+         IF #fuseX[#i] > 0 THEN
+            #fusesLeft := #fusesLeft + 1;
+         END_IF;
+      END_FOR;
+      #respawn := TRUE;
+   END_IF;
+
+   IF #respawn THEN
+      #respawn := FALSE;
+      #botX := 20.0;
+      #botY := 200.0;
+      #vx := 0.0;
+      #vy := 0.0;
+      #dashTicks := 0;
+      #facing := 1;
+      #cameraX := 0;
+   END_IF;
+
+   IF NOT #pulse OR "GameIn".paused OR #phase <> 2 THEN
+      RETURN;
+   END_IF;
+
+   #ticks := #ticks + 1;
+   IF (#ticks MOD 50) = 0 THEN
+      #secondsLeft := #secondsLeft - 1;
+   END_IF;
+
+   // ---- the robot ----
+   #vx := 0.0;
+   IF "GameIn".moveLeft THEN
+      #vx := -2.6;
+      #facing := -1;
+   END_IF;
+   IF "GameIn".moveRight THEN
+      #vx := 2.6;
+      #facing := 1;
+   END_IF;
+   IF #dashRest > 0 THEN
+      #dashRest := #dashRest - 1;
+   END_IF;
+   IF "GameIn".dash AND NOT #dashWasHeld AND #dashRest = 0 THEN
+      #dashTicks := 10;
+      #dashRest := 45;
+   END_IF;
+   #dashWasHeld := "GameIn".dash;
+   #dashing := #dashTicks > 0;
+   IF #dashing THEN
+      #dashTicks := #dashTicks - 1;
+      #vx := 6.0 * INT_TO_REAL(#facing);
+      #vy := 0.0;
+   END_IF;
+
+   // a press jumps, letting go early makes a lower jump
+   IF "GameIn".jump AND NOT #jumpWasHeld AND #standing THEN
+      #vy := -7.4;
+   END_IF;
+   IF NOT "GameIn".jump AND #vy < -3.0 THEN
+      #vy := -3.0;
+   END_IF;
+   #jumpWasHeld := "GameIn".jump;
+   IF NOT #dashing THEN
+      #vy := MIN(IN1 := #vy + 0.38, IN2 := 7.0);
+   END_IF;
+
+   // sideways, then up and down, each pushed back out of what it ran into
+   #botX := LIMIT(MN := 0.0, IN := #botX + #vx, MX := INT_TO_REAL(#worldWidth - 12));
+   FOR #i := 0 TO 15 DO
+      IF #platW[#i] > 0
+         AND #botX + 12.0 > INT_TO_REAL(#platX[#i]) AND #botX < INT_TO_REAL(#platX[#i] + #platW[#i])
+         AND #botY + 16.0 > INT_TO_REAL(#platY[#i]) AND #botY < INT_TO_REAL(#platY[#i] + #platH[#i]) THEN
+         IF #vx > 0.0 THEN
+            #botX := INT_TO_REAL(#platX[#i]) - 12.0;
+         ELSE
+            #botX := INT_TO_REAL(#platX[#i] + #platW[#i]);
+         END_IF;
+      END_IF;
+   END_FOR;
+   #botY := #botY + #vy;
+   #standing := FALSE;
+   FOR #i := 0 TO 15 DO
+      IF #platW[#i] > 0
+         AND #botX + 12.0 > INT_TO_REAL(#platX[#i]) AND #botX < INT_TO_REAL(#platX[#i] + #platW[#i])
+         AND #botY + 16.0 > INT_TO_REAL(#platY[#i]) AND #botY < INT_TO_REAL(#platY[#i] + #platH[#i]) THEN
+         IF #vy >= 0.0 THEN
+            #botY := INT_TO_REAL(#platY[#i]) - 16.0;
+            #standing := TRUE;
+         ELSE
+            #botY := INT_TO_REAL(#platY[#i] + #platH[#i]);
+         END_IF;
+         #vy := 0.0;
+      END_IF;
+   END_FOR;
+
+   // ---- fuses, drones, steam, door ----
+   FOR #i := 0 TO 4 DO
+      IF #fuseX[#i] > 0 AND ABS(#botX + 6.0 - INT_TO_REAL(#fuseX[#i])) < 12.0
+         AND ABS(#botY + 8.0 - INT_TO_REAL(#fuseY[#i])) < 14.0 THEN
+         #fuseX[#i] := 0;
+         #fusesLeft := #fusesLeft - 1;
+         #points := #points + 200;
+      END_IF;
+   END_FOR;
+
+   FOR #i := 0 TO 3 DO
+      IF #droneX[#i] > 0 THEN
+         #droneX[#i] := #droneX[#i] + #droneStep[#i];
+         IF #droneX[#i] >= #droneTo[#i] OR #droneX[#i] <= #droneFrom[#i] THEN
+            #droneStep[#i] := -#droneStep[#i];
+         END_IF;
+         IF ABS(#botX + 6.0 - INT_TO_REAL(#droneX[#i])) < 14.0 AND ABS(#botY + 8.0 - INT_TO_REAL(#droneY[#i])) < 14.0 THEN
+            IF #dashing THEN
+               #droneX[#i] := 0;          // a dash switches it off
+               #points := #points + 100;
+            ELSE
+               #respawn := TRUE;
+            END_IF;
+         END_IF;
+      END_IF;
+   END_FOR;
+
+   FOR #i := 0 TO 2 DO
+      // each vent blows for 1 s of every 2.4 s, one after the other
+      #ventOn[#i] := #ventX[#i] > 0 AND ((#ticks + INT_TO_DINT(#i * 40)) MOD 120) < 50;
+      IF #ventOn[#i] AND ABS(#botX + 6.0 - INT_TO_REAL(#ventX[#i])) < 12.0 AND #botY + 16.0 > 160.0 THEN
+         #respawn := TRUE;
+      END_IF;
+   END_FOR;
+
+   IF #botY > 240.0 THEN
+      #respawn := TRUE;
+   END_IF;
+   IF #respawn THEN
+      #lives := #lives - 1;
+      IF #lives <= 0 THEN
+         #phase := 4;
+      END_IF;
+   END_IF;
+   IF #secondsLeft <= 0 THEN
+      #phase := 4;
+   END_IF;
+
+   IF #phase = 2 AND #fusesLeft = 0 AND ABS(#botX + 6.0 - INT_TO_REAL(#doorX)) < 14.0 AND #botY + 16.0 > 180.0 THEN
+      #points := #points + INT_TO_DINT(#secondsLeft) * 10;
+      IF #stage >= 2 THEN
+         #phase := 5;
+      ELSE
+         #phase := 3;
+      END_IF;
+   END_IF;
+
+   #cameraX := LIMIT(MN := 0, IN := REAL_TO_INT(#botX) - 180, MX := #worldWidth - 400);
+END_FUNCTION_BLOCK
+
+DATA_BLOCK "NightShift_DB"
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+"NightShift"
+BEGIN
+END_DATA_BLOCK
