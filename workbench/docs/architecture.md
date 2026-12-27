@@ -55,7 +55,7 @@ The Windows side is described in [siemens-adapter.md](siemens-adapter.md), and s
 | `pull` | writes the project into a folder: hardware (devices, modules, addresses, settings) and software (types, tag tables, blocks, and text sources) | yes |
 | `verify` | checks the folder offline, with the vendor's checker; checks hardware changes against their schema | **no** |
 | `status` | lists files changed, new or removed since the last pull or push | no |
-| `push` | plan → backup (project archive) → only what changed, in order → save. A failure stops the push and saves nothing | yes |
+| `push` | verify → plan → backup (project archive) → only what changed, in order → compile → save. Refused when verify finds errors (`--force` overrides); an import failure or a compile error stops it and nothing is saved | yes |
 | `compile` | compiles in the vendor tool; its messages become log entries | yes |
 
 ```bash
@@ -156,14 +156,13 @@ Most of these layers guard against mistakes, not against an attacker on the PC. 
 | tia-cli commands (existing) | earlier runs against TIA V21 and PLCSIM Advanced V8 (see tia-coverage.md) |
 | tia-cli remote mode | **built and run on the Windows PC (2026-12-27):** path outside the roots and `..` refused |
 | `build-windows.ps1`, `start-bridge.ps1`, Cloudflare Tunnel | **deployed (2026-12-27):** bridge reachable over HTTPS, token checked, download refused (403), a session in under 2 s |
-| Cloudflare Access in front of the bridge | **not yet set up:** a request without Access credentials reaches the bridge |
-| Real TIA Portal behind the bridge (open, export, compile) | **not tried yet** |
+| Cloudflare Access with a service token, checked in the tunnel | **deployed (2026-12-27):** without the service token Cloudflare answers 403 and the bridge never sees the request |
+| Real TIA Portal behind the bridge | **run (2026-12-27) on ModularDemo (S7-1513, ET 200SP, HMI):** pull 76 s cold (TIA Portal starting), verify, push with backup 12 s, compile 11 s; a broken SCL source refused by verify; with `--force`, TIA's compile error stopped the save, mapped to the same source line verify gave |
 
 160 Python tests pass on Linux (2 skipped).
 
 ## Open
 - **Hardware:** the pull reads devices, modules, addresses and settings. A full configuration (AML through Openness CAx export) is next for tia-cli.
-- **Compile messages:** TIA counts an SCL line from `BEGIN`, so its lines are not yet mapped to the line in `src/`.
 - **VS Code:** pull, verify, push and compile as commands in the extension, and a view of the logs.
 - **`sclang`:** real V21 LAD/FBD exports as tests; blocks with the IEC check on; checks of box pins (Move, Add, comparators).
 - **Bridge on Windows:** whether TIA Portal starts when the bridge runs without a desktop (as a service).

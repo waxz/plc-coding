@@ -82,8 +82,9 @@ class Adapter(ABC):
         """Writes the project into the folder; returns a Report."""
 
     @abstractmethod
-    def push(self, folder, *, dry_run=False, backup=True):
-        """Brings what changed in the folder since the pull into the project; returns a Report."""
+    def push(self, folder, *, dry_run=False, backup=True, force=False):
+        """Brings what changed in the folder since the pull into the project, compiles, and saves only
+        without errors; refused when verify finds errors unless force. Returns a Report."""
 
     @abstractmethod
     def compile(self, folder):

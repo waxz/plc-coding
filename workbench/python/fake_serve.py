@@ -112,8 +112,14 @@ def handle(words):
         return {"read": [open(inside(w), encoding="utf-8").read() for w in plain[2:]]}
     if words[0] == "compile":
         errors = int(os.environ.get("FAKE_COMPILE_ERRORS", "0"))
-        messages = [{"state": "Error", "text": f'PLC_1 Program blocks Motor Line {n + 3}: "x" is not defined', "depth": 2}
-                    for n in range(errors)]
+        # the shape TIA V21 gives (seen on a real project): a tree, each level marked with the worst state below it
+        state = "Error" if errors else "Information"
+        messages = [{"state": state, "text": "PLC_1", "depth": 0}, {"state": state, "text": "Program blocks", "depth": 1},
+                    {"state": state, "text": "Motor (FB1)", "depth": 2}]
+        messages += [{"state": "Error", "text": f"{n + 2} Tag #x not defined.", "depth": 3} for n in range(errors)]
+        if not errors:
+            messages.append({"state": "Information", "text": "Block was successfully compiled.", "depth": 3})
+        messages.append({"state": state, "text": f"Compiling finished (errors: {errors}; warnings: 0)", "depth": 0})
         return {"state": "Error" if errors else "Success", "errors": errors, "warnings": 0, "messages": messages}
     raise ValueError(f"the stand-in does not know '{' '.join(words[:2])}'")
 

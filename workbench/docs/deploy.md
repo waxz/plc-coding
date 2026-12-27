@@ -145,9 +145,11 @@ Use **a copy** of a project under `C:\Projects` for this. Stop at the first step
 | 8 | client | change one line of an SCL source, `plcc status`, then `plcc push --dry-run` | exactly that file is listed |
 | 9 | client | `python -m plcc push ~/plc/copy` | a backup under `C:\tia-remote\backups`, then import and save; in TIA Portal the block shows the change |
 | 10 | client | `python -m plcc compile ~/plc/copy` | TIA's messages, the same as compiling in TIA Portal |
-| 11 | client | break the SCL source on purpose, push, compile | the push or the compile reports the error, and nothing broken is saved |
+| 11 | client | break the SCL source on purpose, then push; then push `--force` | the plain push is refused by verify (nothing sent); with `--force`, TIA's compile error stops the push and nothing is saved |
 | 12 | client | `python -c "from bridge.client import HttpTia; t=HttpTia('https://tia-pc.example.com'); t.run('download','--mode','PN/IE','--interface','PLCSIM','--yes')"` | `HTTP 403 download is not available over the bridge` |
 | 13 | PC | stop the bridge, run 5 again | an error from Cloudflare (502), not a hang |
+
+**First run, 2026-12-27 (ModularDemo):** steps 3 to 13 passed after the fixes they led to: Cloudflare's bot check (error 1010) refusing the Python client; the file channel reaching the token; the token moved instead of rotated; and push saving code that did not compile. The first pull took 76 s with TIA Portal starting; push 12 s; compile 11 s.
 
 Things to watch and record:
 - the time of the first pull;

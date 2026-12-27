@@ -4,6 +4,7 @@ The session can be local (tia.Tia, on the Windows PC), over SSH (tia.remote.Remo
 (bridge.client.HttpTia); they offer the same commands.
 """
 import json
+import re
 import shutil
 import time
 from pathlib import Path
@@ -123,7 +124,9 @@ class SiemensAdapter(Adapter):
             warnings.append(f"{path} was removed here; nothing is deleted in the project: delete it in TIA Portal")
         return steps, warnings
 
-    def push(self, folder, *, dry_run=False, backup=True):
+    def push(self, folder, *, dry_run=False, backup=True, force=False):
+        """Changed files into the project, then a compile, then a save. Refused when verify finds errors
+        (unless force); nothing is saved when an import fails or TIA reports compile errors."""
         folder = Path(folder)
         report = Report("push")
         manifest = read_manifest(folder)
@@ -135,6 +138,14 @@ class SiemensAdapter(Adapter):
             for problem in problems:
                 report.add("error", problem, file="hardware/changes.json")
             return report
+        checked = self.verify(folder)
+        if checked.errors and steps:
+            for entry in checked.entries:
+                if entry.severity == "error":
+                    report.add("error" if not force else "warning", entry.text, file=entry.file, line=entry.line)
+            if not force:
+                report.add("error", f"push refused: verify found {checked.errors} errors; fix them, or push with --force")
+                return report
         if dry_run or not steps:
             report.done += [f"would {kind}{' on ' + plc if plc else ''}: {', '.join(paths)}" for kind, _, plc, paths in steps] \
                 or ["nothing changed since the pull"]
@@ -160,6 +171,13 @@ class SiemensAdapter(Adapter):
                     if result.get("failed"):
                         raise TiaError("import failed")
                 report.done.append(f"{kind} on {plc_name}: {len(files)} files")
+            compiled = Report("compile")
+            for plc in manifest.get("plcs", []):
+                self._compiled(folder, plc["name"], self.tia.plc(plc["name"]).compile(), compiled)
+            if compiled.errors:
+                report.entries += [e for e in compiled.entries if e.severity == "error"]
+                raise TiaError(f"TIA reports {compiled.errors} compile errors")
+            report.done.append("compiled without errors")
         except TiaError as error:
             report.add("error", f"push stopped, nothing saved: {error}")
             try:
@@ -195,14 +213,54 @@ class SiemensAdapter(Adapter):
         report = Report("compile")
         self._open(manifest["project"])
         for plc in manifest.get("plcs", []):
-            result = self.tia.plc(plc["name"]).compile()
-            for message in result.get("messages", []):
-                state = str(message.get("state", "")).lower()
-                severity = "error" if state == "error" else "warning" if state == "warning" else "info"
-                report.add(severity, message.get("text", ""), object=plc["name"])
-            report.done.append(f"{plc['name']}: {result.get('state')}, {result.get('errors', 0)} errors, "
-                               f"{result.get('warnings', 0)} warnings")
+            self._compiled(folder, plc["name"], self.tia.plc(plc["name"]).compile(), report)
         return report
+
+    def _compiled(self, folder, plc_name, result, report):
+        """TIA's message tree (PLC > Program blocks > block > message) as one entry per real message,
+        with the path as its object, and an SCL line (TIA counts from BEGIN) mapped to the source file."""
+        messages = result.get("messages", [])
+        path = []
+        for n, message in enumerate(messages):
+            depth, text = message.get("depth", 0), message.get("text", "").strip()
+            del path[depth:]
+            following = messages[n + 1].get("depth", 0) if n + 1 < len(messages) else -1
+            if following > depth:  # a level of the tree, not a message
+                path.append(text)
+                continue
+            state = str(message.get("state", "")).lower()
+            if text.startswith("Compiling finished"):
+                report.done.append(f"{plc_name}: {text}")
+                continue
+            severity = "error" if state == "error" else "warning" if state == "warning" else "info"
+            where = {"object": " > ".join(path) or plc_name}
+            numbered = SCL_LINE.match(text)
+            if numbered and path:
+                block = path[-1].split(" (")[0]
+                located = scl_line(folder, plc_name, block, int(numbered.group(1)))
+                if located:
+                    where.update(file=located[0], line=located[1])
+                    text = numbered.group(2)
+            report.add(severity, text, **where)
+        report.done.append(f"{plc_name}: {result.get('state')}, {result.get('errors', 0)} errors, "
+                           f"{result.get('warnings', 0)} warnings")
+
+
+SCL_LINE = re.compile(r"(\d+) (.+)$", re.S)
+
+
+def scl_line(folder, plc_name, block, number):
+    """(file in the folder, line) for line ``number`` of a block's body as TIA counts it (BEGIN is 1)."""
+    for suffix in (".scl", ".db", ".udt"):
+        relative = f"software/{plc_name}/src/{block}{suffix}"
+        source = Path(folder) / relative
+        if not source.is_file():
+            continue
+        lines = source.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+        begin = next((i for i, line in enumerate(lines, 1) if re.match(r"\s*BEGIN\b", line, re.I)), None)
+        if begin is not None and begin + number - 1 <= len(lines):
+            return relative, begin + number - 1
+    return None
 
 
 def hashes_of(folder, prefix):

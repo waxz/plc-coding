@@ -31,6 +31,7 @@ def main(argv=None):
         if name == "push":
             step.add_argument("--dry-run", action="store_true", help="only say what would be pushed")
             step.add_argument("--no-backup", action="store_true")
+            step.add_argument("--force", action="store_true", help="push even when verify finds errors")
         if name in ("push", "compile"):
             step.add_argument("--via", help="instead of the one recorded at the pull")
     arguments = parser.parse_args(argv)
@@ -54,7 +55,7 @@ def main(argv=None):
         return show(adapter.push(folder, dry_run=True), folder)
     with connect(manifest["vendor"], via) as adapter:
         if arguments.step == "push":
-            return show(adapter.push(folder, backup=not arguments.no_backup), folder)
+            return show(adapter.push(folder, backup=not arguments.no_backup, force=arguments.force), folder)
         return show(adapter.compile(folder), folder)
 
 

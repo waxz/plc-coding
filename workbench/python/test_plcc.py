@@ -87,7 +87,7 @@ class WorkflowTests(unittest.TestCase):
             report = adapter.push(self.folder)
         self.assertEqual(0, report.errors, [str(e) for e in report.entries])
         steps = [" ".join(r[:2]) for r in self.requests()[start:] if r[0] != "file"]
-        self.assertEqual(["project use", "project archive", "source import", "project save"], steps)
+        self.assertEqual(["project use", "project archive", "source import", "compile --device", "project save"], steps)
         self.assertEqual({"changed": [], "new": [], "removed": []}, changed(self.folder))
 
     def test_a_lad_block_goes_back_as_xml_and_an_scl_block_as_source(self):
@@ -129,10 +129,37 @@ class WorkflowTests(unittest.TestCase):
         os.environ["FAKE_COMPILE_ERRORS"] = "2"
         with self.adapter() as adapter:
             report = adapter.compile(self.folder)
-        self.assertEqual(2, report.errors)
-        self.assertIn('"x" is not defined', report.entries[0].text)
+        self.assertEqual(2, report.errors)  # the tree levels above the messages are not counted
+        first = report.entries[0]
+        self.assertEqual(("Tag #x not defined.", "PLC_1 > Program blocks > Motor (FB1)"), (first.text, first.object))
+        # TIA counts SCL lines from BEGIN (line 1); src/Motor.scl has BEGIN on line 6, so TIA's 2 is line 7
+        self.assertEqual(("software/PLC_1/src/Motor.scl", 7), (first.file, first.line))
         log = report.save(self.folder)
         self.assertEqual(2, json.loads(log.read_text())["errors"])
+
+    def test_push_is_refused_when_verify_finds_errors(self):
+        self.pulled()
+        source = self.folder / "software" / "PLC_1" / "src" / "Motor.scl"
+        source.write_text(source.read_text().replace("BEGIN\n", "BEGIN\n   #nothing := TRUE;\n"))
+        start = len(self.requests())
+        with self.adapter() as adapter:
+            report = adapter.push(self.folder)
+        self.assertIn("push refused: verify found 1 errors", report.entries[-1].text)
+        self.assertEqual([], [r for r in self.requests()[start:] if r[0] != "file"])  # nothing sent to TIA
+
+    def test_compile_errors_after_the_import_save_nothing(self):
+        self.pulled()
+        source = self.folder / "software" / "PLC_1" / "src" / "Motor.scl"
+        source.write_text(source.read_text().replace("start : Bool;", "start : Bool;\n      stop : Bool;"))
+        os.environ["FAKE_COMPILE_ERRORS"] = "1"  # what verify cannot see, TIA's compile does
+        start = len(self.requests())
+        with self.adapter() as adapter:
+            report = adapter.push(self.folder, backup=False)
+        self.assertEqual(2, report.errors)
+        self.assertIn("push stopped, nothing saved: TIA reports 1 compile errors", report.entries[-1].text)
+        steps = [" ".join(r[:2]) for r in self.requests()[start:] if r[0] != "file"]
+        self.assertEqual(["project use", "source import", "compile --device", "project close"], steps)
+        self.assertEqual(["software/PLC_1/src/Motor.scl"], changed(self.folder)["changed"])  # still to push
 
     def test_removed_files_are_not_deleted_in_the_project(self):
         self.pulled()

@@ -135,14 +135,16 @@ Closing a remote session deletes its `plc-coding/<session>/` folder on the PC.
 |---|---|
 | pull | `project use`; `project info`; `devices`; for each PLC: `device attribute "" --device`, then `types\|tags\|blocks list` and `export`, then `source export` for each SCL block, DB and data type |
 | verify | none: `sclang.audit` on `software/`, plus a schema check of `hardware/changes.json` |
-| push | `project use`; `project archive backups <name>-before-push-<time>`; hardware ops (`device add\|plug\|ip\|attribute`); `types import`; `tags import`; `source import` (`.udt`, then `.scl`, then `.db`); `blocks import` (LAD/FBD XML); `project save` |
+| push | (verify offline first); `project use`; `project archive backups <name>-before-push-<time>`; hardware ops (`device add\|plug\|ip\|attribute`); `types import`; `tags import`; `source import` (`.udt`, then `.scl`, then `.db`); `blocks import` (LAD/FBD XML); `compile --device` for each PLC; `project save` only without compile errors |
 | compile | `project use`; `compile --device` for each PLC |
 
 ### Push rules
 - **What is sent:** only files whose hash changed since the pull.
 - **SCL, DBs and data types** go back as text sources from `src/`, and their XML is ignored. LAD, FBD and other blocks go back as XML.
 - **Order:** types first, so the blocks that use them compile.
-- **On any failure:** the push stops, `project close` drops what was imported, nothing is saved, and the files stay marked as changed.
+- **Before anything is sent:** `verify` must find no errors; `--force` overrides it, and its findings then become warnings.
+- **After the imports, a compile:** TIA imports SCL that does not compile without complaint (seen on the first deployment, where a broken block was saved). So push compiles before it saves.
+- **On any failure** (an import, or a compile error): the push stops, `project close` drops what was imported, nothing is saved, and the files stay marked as changed.
 - **Hardware:** the change list is applied once, then moved to `logs/`.
 - **Nothing is deleted** in the project.
 
@@ -159,7 +161,7 @@ Closing a remote session deletes its `plc-coding/<session>/` folder on the PC.
 | A project is open in one TIA Portal only | the lease (remote) and `ProjectLock` (local) |
 | Starting TIA Portal takes about 30 s; a warm compile 0.4 to 1.5 s | one long-lived serve per bridge; jobs and polling |
 | Import order matters (data types before users) | the push order above |
-| Compile messages name the block; SCL lines are counted from `BEGIN` | not yet mapped back to `src/` lines |
+| Compile messages come as a tree (PLC > Program blocks > block > message), each level marked with the worst state below it; an SCL message starts with its line counted from `BEGIN` (BEGIN is 1) | folded into one entry per real message with the path as its object; the line is mapped to `src/<block>.scl` (on the real PC it matched verify's line) |
 | TIA Portal may need a desktop session (licence and dialogs) | run the bridge at the desktop of the approving user; as a service, not yet tried |
 | The Openness API changes between major versions (V21 broke V20 code) | build per TIA version (`-TiaVersion` in `build-windows.ps1`) |
 
