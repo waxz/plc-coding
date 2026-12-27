@@ -11,12 +11,8 @@ HISTORY = 6000  # samples kept: 20 minutes at 200 ms
 
 class Monitor:
     def __init__(self, link_factory=None):
-        if link_factory is None:
-            import os
-            if os.environ.get("PLC_BRIDGE_URL", "").strip():  # the PLC is reached from the TIA PC, through its bridge
-                from .bridge_link import BridgeS7Link as link_factory
-            else:
-                link_factory = S7Link
+        if link_factory is None:  # S7 where there is an absolute address, OPC UA for the rest (locally or via the bridge)
+            from .hybrid import HybridLink as link_factory
         self.link_factory = link_factory
         self.lock = threading.RLock()
         self.link = None

@@ -16,8 +16,9 @@ TYPES = {"Byte", "USInt", "SInt", "Char", "Word", "UInt", "Int", "DWord", "UDInt
 
 
 def tag(variable):
-    """The bridge's S7 tag for a variable, or None for a type it does not read (String, DTL, ...)."""
-    if variable.type not in TYPES:
+    """The bridge's S7 tag for a variable, or None for a type it does not read (String, DTL, ...) or a
+    variable without an absolute address."""
+    if variable.type not in TYPES or getattr(variable, "byte", 0) < 0:
         return None
     if variable.type == "Bool":
         return (f"%DB{variable.db}.DBX{variable.byte}.{variable.bit}" if variable.area == "DB"
@@ -31,6 +32,7 @@ def tag(variable):
 
 class BridgeS7Link:
     def __init__(self, address, rack=0, slot=1, port=102, session=None):
+        self.own_session = session is None  # a session handed in belongs to whoever handed it in
         if session is None:
             from tia import bridge_session
             session = bridge_session()
@@ -67,4 +69,5 @@ class BridgeS7Link:
         try:
             self.plc.close()
         finally:
-            self.tia.close()
+            if self.own_session:
+                self.tia.close()

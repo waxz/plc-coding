@@ -24,9 +24,14 @@ class Variable:
     type: str  # a key of SIZES, or String[n]
     area: str  # I, Q, M or DB
     db: int
-    byte: int
+    byte: int  # -1: no absolute address (a member of an optimized DB): reached by its symbol only
     bit: int
-    address: str
+    address: str  # "%DB1.DBW2", or "" without an absolute address
+    symbol: str = ""  # for OPC UA: '"Settings".limits.low', '"Lamp"'
+
+    @property
+    def absolute(self):
+        return self.byte >= 0
 
     def as_dict(self):
         return asdict(self)
@@ -57,9 +62,18 @@ def _address(area, db, bits, type_name):
     return f"%DB{db}.DB{letter}{tail}" if area == "DB" else f"%{area}{'' if size == 1 else letter}{tail}"
 
 
+def symbol_of(name, group):
+    """The OPC UA spelling: the DB or tag quoted, the members after it ('"Data".arr[3].x')."""
+    if name == group or "." not in name or not name.startswith(group + "."):
+        return f'"{name}"'
+    return f'"{group}"' + name[len(group):]
+
+
 def _variable(name, group, type_name, area, db, bits):
+    if bits is None:  # no offset: an optimized DB's member, by symbol only
+        return Variable(name, group, type_name, area, db, -1, 0, "", symbol_of(name, group))
     byte, bit = divmod(bits, 8)
-    return Variable(name, group, type_name, area, db, byte, bit, _address(area, db, bits, type_name))
+    return Variable(name, group, type_name, area, db, byte, bit, _address(area, db, bits, type_name), symbol_of(name, group))
 
 
 def _strip_namespaces(root):
@@ -73,15 +87,16 @@ def _offset(member):
     return None if found is None else int(found.text)
 
 
-def _members(parent, prefix, base, group, db, project):
+def _members(parent, prefix, base, group, db, project, symbolic=False):
+    """symbolic: an optimized DB, whose members have no offsets: they are listed by symbol (OPC UA)."""
     for member in parent.findall("Member"):
         name = prefix + member.get("Name")
         type_name = member.get("Datatype")
         offset = _offset(member)
-        if offset is None:
+        if offset is None and not symbolic:
             project.skipped.append(f"{name}: no offset in the export")
             continue
-        start = base + offset
+        start = None if symbolic else base + offset
         nested = member.findall("./Sections/Section")
         array = re.fullmatch(r"Array\[(-?\d+)\.\.(-?\d+)\] of (.+)", type_name)
         if array:
@@ -95,10 +110,10 @@ def _members(parent, prefix, base, group, db, project):
                 project.skipped.append(f"{name}: only the first {MAX_ARRAY} of {count} elements")
             for i in range(min(count, MAX_ARRAY)):
                 item = f"{name}[{low + i}]"
-                project.variables[item] = _variable(item, group, element, "DB", db, start + i * size)
+                project.variables[item] = _variable(item, group, element, "DB", db, None if start is None else start + i * size)
         elif nested:
             for section in nested:
-                _members(section, name + ".", start, group, db, project)
+                _members(section, name + ".", start, group, db, project, symbolic)
         elif size_bits(type_name) is None:
             project.skipped.append(f"{name}: type {type_name} is not supported")
         else:
@@ -118,11 +133,12 @@ def read_block(path, project):
     number = int(attributes.findtext("Number"))
     sections = attributes.findall("./Interface/Sections/Section")
     offsets = [_offset(m) for s in sections for m in s.findall("Member")]
-    if attributes.findtext("MemoryLayout") == "Optimized" or (offsets and all(o is None for o in offsets)):
-        project.skipped.append(f"{name}: optimized block access, so its members have no address")
-        return
+    symbolic = attributes.findtext("MemoryLayout") == "Optimized" or bool(offsets and all(o is None for o in offsets))
+    if symbolic:
+        project.skipped.append(f"{name}: optimized block access: its members have no absolute address, "
+                               "so they are read by symbol (OPC UA)")
     for section in sections:
-        _members(section, name + ".", 0, name, number, project)
+        _members(section, name + ".", 0, name, number, project, symbolic)
 
 
 def read_tag_table(path, project):

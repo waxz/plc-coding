@@ -145,6 +145,19 @@ class EditorBridgeTests(unittest.TestCase):
         self.assertIn(["compare-online", "--interface", "Microsoft KM-TEST Loopback Adapter"],
                       [r[:3] for r in self.requests()])
 
+    def test_the_watch_table_uses_s7_and_opc_ua_through_the_bridge(self):
+        from webmon.hybrid import HybridLink
+        speed = Variable("Data.speed", "Data", "Int", "DB", 1, 2, 0, "%DB1.DBW2", '"Data".speed')
+        fast = Variable("Fast.x", "Fast", "Real", "DB", 2, -1, 0, "", '"Fast".x')
+        self.link.values.update({"%DB1.DBW2:Int": 600, '"Fast".x': 1.5})
+        link = HybridLink("192.168.0.1")
+        try:
+            self.assertEqual(({"Data.speed": 600, "Fast.x": 1.5}, {}), link.read([speed, fast]))
+            link.write(fast, bytes(4))
+            self.assertIn({'"Fast".x': 0.0}, self.link.writes)
+        finally:
+            link.close()
+
     def test_the_web_monitor_reads_and_writes_through_the_bridge(self):
         speed = Variable("Data.speed", "Data", "Int", "DB", 1, 2, 0, "%DB1.DBW2")
         run = Variable("Data.run", "Data", "Bool", "DB", 1, 0, 3, "%DB1.DBX0.3")
@@ -184,3 +197,89 @@ class LadderSyncTests(unittest.TestCase):
                           "tia-source/PLC1/blocks/Lamp.xml"], ordered)
         self.assertEqual(".xml", project_sync.LANGUAGES["LAD"])
         self.assertEqual(".xml", project_sync.LANGUAGES["FBD"])
+
+
+class HybridLinkTests(unittest.TestCase):
+    """The watch table's link: S7 where there is an absolute address, OPC UA for the rest."""
+
+    def setUp(self):
+        from webmon.hybrid import HybridLink
+        self.HybridLink = HybridLink
+        self.speed = Variable("Data.speed", "Data", "Int", "DB", 1, 2, 0, "%DB1.DBW2", '"Data".speed')
+        self.lamp = Variable("Lamp", "IO", "Bool", "Q", 0, 0, 1, "%Q0.1", '"Lamp"')
+        self.fast = Variable("Fast.x", "Fast", "Real", "DB", 2, -1, 0, "", '"Fast".x')  # optimized DB
+
+    class S7:
+        def __init__(self, refuse=False):
+            self.refuse, self.asked, self.written = refuse, [], []
+
+        def read(self, variables):
+            self.asked += [v.name for v in variables]
+            if self.refuse:
+                return {}, {v.name: "CLI : function refused by CPU" for v in variables}
+            return {v.name: {"Data.speed": 600, "Lamp": True}[v.name] for v in variables}, {}
+
+        def write(self, variable, data):
+            self.written.append(variable.name)
+
+        def cpu(self):
+            return {"state": "RUN"}
+
+        def close(self):
+            pass
+
+    class OpcUa:
+        def __init__(self):
+            self.values, self.asked, self.written = {'"Fast".x': 1.5, '"Data".speed': 601, '"Lamp"': False}, [], []
+
+        def read(self, symbols):
+            self.asked += list(symbols)
+            unknown = [s for s in symbols if s not in self.values]
+            if unknown:
+                raise ValueError(f"BadNodeIdUnknown {unknown[0]}")
+            return {s: self.values[s] for s in symbols}
+
+        def write(self, values):
+            self.written.append(dict(values))
+
+        def close(self):
+            pass
+
+    def test_each_variable_goes_the_way_it_can(self):
+        s7, opcua = self.S7(), self.OpcUa()
+        link = self.HybridLink("192.168.0.1", s7=s7, opcua=opcua)
+        values, errors = link.read([self.speed, self.lamp, self.fast])
+        self.assertEqual(({"Data.speed": 600, "Lamp": True, "Fast.x": 1.5}, {}), (values, errors))
+        self.assertEqual(["Data.speed", "Lamp"], s7.asked)
+        self.assertEqual(['"Fast".x'], opcua.asked)
+        link.write(self.speed, (601).to_bytes(2, "big"))
+        link.write(self.fast, bytes(4))  # 0.0 as a Real
+        self.assertEqual(["Data.speed"], s7.written)
+        self.assertEqual([{'"Fast".x': 0.0}], opcua.written)
+        self.assertEqual("S7", link.cpu()["via"])
+
+    def test_opc_ua_takes_over_when_s7_is_refused(self):
+        s7, opcua = self.S7(refuse=True), self.OpcUa()
+        link = self.HybridLink("192.168.0.1", s7=s7, opcua=opcua)
+        values, errors = link.read([self.speed, self.lamp, self.fast])
+        self.assertEqual(({"Data.speed": 601, "Lamp": False, "Fast.x": 1.5}, {}), (values, errors))
+        self.assertTrue(link.s7_refused)
+        s7.asked.clear()
+        link.read([self.speed])
+        self.assertEqual([], s7.asked)  # S7 is not tried again
+        link.write(self.lamp, b"\x01")
+        self.assertEqual([{'"Lamp"': True}], opcua.written)
+        self.assertEqual("OPC UA", link.cpu()["via"])
+
+    def test_one_unknown_symbol_does_not_hide_the_others(self):
+        ghost = Variable("Fast.gone", "Fast", "Int", "DB", 2, -1, 0, "", '"Fast".gone')
+        link = self.HybridLink("192.168.0.1", s7=None, opcua=self.OpcUa())
+        values, errors = link.read([self.fast, ghost])
+        self.assertEqual({"Fast.x": 1.5}, values)
+        self.assertIn("BadNodeIdUnknown", errors["Fast.gone"])
+
+    def test_without_opc_ua_a_symbol_only_variable_says_why(self):
+        link = self.HybridLink("192.168.0.1", s7=self.S7(), opcua=None)
+        link.problems["opcua"] = "connection refused"
+        _, errors = link.read([self.fast])
+        self.assertIn("OPC UA is not available: connection refused", errors["Fast.x"])

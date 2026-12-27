@@ -236,7 +236,7 @@ Through the bridge, every button works on the PC:
 | Upload from PLC | makes the project on the PC (`uploads\` in the bridge's work folder) |
 | Make a TIA project from these files | makes the project on the PC (`builds\`) |
 | Select project, Import a TIA project | pick from the projects under the bridge's folders, or type a path on the PC |
-| PLC tags, Watch table, Trends | read and write through the bridge's S7 access (PUT/GET on, DBs not optimized, as over S7 directly) |
+| PLC tags, Watch table, Trends | each variable goes the way it can: **S7** where it has an absolute address (tags in %I/%Q/%M, DBs without optimized access; needs PUT/GET), **OPC UA by symbol** for members of optimized DBs, and for all of them when the PLC refuses S7 |
 
 **The sidebar, through the bridge:**
 - **PLC Status:** RUN or STOP, read every few seconds without disturbing anything; whether the target is a simulator or a real PLC; the bridge; how confirmations work; the last download.

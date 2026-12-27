@@ -107,8 +107,12 @@ class ModelTests(unittest.TestCase):
         self.assertEqual({
             "Lamp": "%Q1.2", "Speed": "%MW2", "Data.level": "%DB7.DBD0", "Data.limits.high": "%DB7.DBD8",
             "Data.history[0]": "%DB7.DBW12", "Data.history[1]": "%DB7.DBW14", "Data.history[2]": "%DB7.DBW16",
-            "Data.flag": "%DB7.DBX18.1"}, addresses)
+            "Data.flag": "%DB7.DBX18.1", "Fast.x": ""}, addresses)  # Fast is optimized: no address, a symbol
         self.assertEqual(2, len(project.skipped))
+        symbols = {name: v.symbol for name, v in project.variables.items()}
+        self.assertEqual(('"Lamp"', '"Data".limits.high', '"Data".history[1]', '"Fast".x'),
+                         (symbols["Lamp"], symbols["Data.limits.high"], symbols["Data.history[1]"], symbols["Fast.x"]))
+        self.assertFalse(project.variables["Fast.x"].absolute)
 
 
 class CodecTests(unittest.TestCase):
@@ -530,7 +534,7 @@ class ServerTests(unittest.TestCase):
             export_folder(Path(directory))
             self.app.load(directory).join(10)
         status, body = self.request("/api/project")
-        self.assertEqual((200, "ready", 8), (status, json.loads(body)["state"], len(json.loads(body)["variables"])))
+        self.assertEqual((200, "ready", 9), (status, json.loads(body)["state"], len(json.loads(body)["variables"])))
         self.assertIn(b"PLC monitor", self.request("/")[1])
 
     def test_a_taken_port_is_not_shared(self):
