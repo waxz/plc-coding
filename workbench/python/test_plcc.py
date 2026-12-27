@@ -183,7 +183,7 @@ class OverTheBridgeTests(unittest.TestCase):
     def setUp(self):
         self.here = Path(tempfile.mkdtemp())
         self.token = secrets.token_urlsafe(32)
-        self.bridge = Bridge(tia_starter(None, str(self.here / "windows"), command=[sys.executable, FAKE]), self.token)
+        self.bridge = Bridge(tia_starter(None, str(self.here / "windows"), command=[sys.executable, FAKE]), self.token, roots=[self.here / "windows"])
         self.server = make_server(self.bridge, port=0)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"

@@ -305,7 +305,7 @@ class OverTheBridgeTests(unittest.TestCase):
 
     def start(self, downloads=True):
         self.bridge = Bridge(tia_starter(None, str(self.here / "windows"), command=[sys.executable, FAKE],
-                                         downloads=downloads), self.token, plc=self.service, downloads=downloads)
+                                         downloads=downloads), self.token, plc=self.service, downloads=downloads, roots=[self.here / "windows"])
         self.server = make_server(self.bridge, port=0)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         return f"http://127.0.0.1:{self.server.server_address[1]}"

@@ -152,9 +152,13 @@ class SiemensAdapter(Adapter):
             return report
         self._open(manifest["project"])
         if backup:
-            name = f"{manifest.get('name') or 'project'}-before-push-{time.strftime('%Y%m%d-%H%M%S')}"
-            self.tia.archive_project("backups", name)
-            report.done.append(f"backup: backups/{name}")
+            if hasattr(self.tia, "backup"):  # the bridge decides on the PC: reuse or archive, at most two per project
+                found = self.tia.backup(manifest["project"])
+                report.done.append(f"backup: backups/{found['backup']}" + ("" if found.get("made") else " (still current)"))
+            else:
+                name = f"{manifest.get('name') or 'project'}-before-push-{time.strftime('%Y%m%d-%H%M%S')}"
+                self.tia.archive_project("backups", name)
+                report.done.append(f"backup: backups/{name}")
         try:
             for kind, _, plc_name, paths in steps:
                 files = [folder / p for p in paths]

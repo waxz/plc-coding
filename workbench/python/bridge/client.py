@@ -193,6 +193,10 @@ class HttpTia(RemoteTia):
                 pass
         self.lease = None
 
+    def backup(self, project):
+        """A fallback before a write, decided on the PC: {backup, made, removed?, kept?, note?}."""
+        return self._job("/v1/backup", {"project": project})
+
     def plc_state(self, address, rack=0, slot=1):
         """{state: RUN | STOP | ?, kind, instance?, error?}: read only, needs no lease."""
         from urllib.parse import quote

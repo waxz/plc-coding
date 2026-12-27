@@ -14,7 +14,7 @@ from pathlib import Path
 from webmon.cache import signature
 
 BACKUPS = Path(__file__).resolve().parent.parent / "backups"
-KEEP = 5
+KEEP = 2  # a fallback to the last good state: the files under version control are the source
 FRESH = 30 * 60
 
 
@@ -39,12 +39,12 @@ def _copy(project, folder, stamp):
 
 @contextlib.contextmanager
 def on_the_pc(tia, project, say):
-    """Through the bridge the project is on the TIA PC: a TIA archive there, in the bridge's work folder."""
-    from pathlib import PureWindowsPath
-    name = f"{PureWindowsPath(project).stem}-before-push-{time.strftime('%Y%m%d-%H%M%S')}"
+    """Through the bridge the project is on the TIA PC: the bridge decides there (a new TIA archive, or the
+    last one if the project has not changed since), and keeps at most two per project."""
     say("Backing up the project on the TIA PC…")
-    tia.archive_project("backups", name)
-    say(f"Backup on the TIA PC: backups\\{name}")
+    found = tia.backup(project)
+    say(f"Backup on the TIA PC: backups\\{found['backup']}" + ("" if found.get("made") else " (still current)")
+        + (f"; removed {len(found['removed'])} older" if found.get("removed") else ""))
     yield Guard()
 
 

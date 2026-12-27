@@ -10,6 +10,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -50,8 +51,10 @@ class EditorBridgeTests(unittest.TestCase):
         self.service = PlcService(Targets(lambda: SIM, loopback_isolated=lambda a: True, route=lambda a: "Loopback"),
                                   opener=lambda p, a, o: self.link, confirm="real")
         self.service._plcsim = staticmethod(lambda action, name: [dict(SIM[0], state="Stop" if action == "stop" else "Run")])
-        self.bridge = Bridge(tia_starter(None, str(self.here / "windows"), command=[sys.executable, FAKE], downloads=True),
-                             self.token, plc=self.service, downloads=True, roots=[self.here / "projects"])
+        self.bridge = Bridge(tia_starter(None, f"{self.here / 'windows'};{self.here / 'projects'}",
+                                         command=[sys.executable, FAKE], downloads=True),
+                             self.token, plc=self.service, downloads=True,
+                             roots=[self.here / "windows", self.here / "projects"])  # as on the PC: tia.exe's roots too
         self.server = make_server(self.bridge, port=0)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
@@ -118,6 +121,26 @@ class EditorBridgeTests(unittest.TestCase):
         self.assertIn(["project", "new", "uploads"], [r[:3] for r in self.requests()])
         self.assertFalse(Path("/home/me/somewhere").exists())
 
+    def test_backups_keep_two_and_reuse_while_the_project_is_unchanged(self):
+        project = self.here / "projects" / "Line1" / "Line1.ap21"
+        with HttpTia(self.url, token=self.token) as session:
+            first = session.backup(str(project))
+            again = session.backup(str(project))  # nothing saved in between (a failed attempt): the same one
+            self.assertTrue(first["made"])
+            self.assertEqual((False, first["backup"]), (again["made"], again["backup"]))
+            made = [first["backup"]]
+            for n in range(3):  # each save changes the project file: a new backup each time, two kept
+                time.sleep(0.01)
+                project.write_text(f"saved {n}")
+                os.utime(project, ns=(time.time_ns(), time.time_ns() + n * 1_000_000))
+                found = session.backup(str(project))
+                self.assertTrue(found["made"])
+                made.append(found["backup"])
+            self.assertEqual(made[-2:], found["kept"])
+            import json
+            index = json.loads((self.here / "windows" / "backups" / "index.json").read_text())
+            self.assertEqual(made[-2:], [e["file"] for e in index])
+
     def test_import_captures_the_hardware_with_a_scratch_project_on_the_pc(self):
         import json
         import tia_project
@@ -166,7 +189,8 @@ class EditorBridgeTests(unittest.TestCase):
         steps = [" ".join(r[:3]) for r in self.requests()[start:] if r[0] != "file"]
         self.assertIn("device attribute OpcUaServer", steps)
         compiled = next(i for i, step in enumerate(steps) if step.startswith("compile --hardware"))
-        self.assertLess(steps.index("project archive backups"), compiled)  # back up the saved project first, then change
+        archived = next(i for i, step in enumerate(steps) if step.startswith("project archive"))
+        self.assertLess(archived, compiled)  # back up the saved project first, then change
         self.assertIn("project save", " ".join(steps))
         self.assertTrue(tia_project.push_settings(project, root)["unchanged"])  # the base follows the push
 

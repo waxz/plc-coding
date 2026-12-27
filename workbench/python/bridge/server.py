@@ -213,6 +213,57 @@ class Bridge:
     def health(self):
         return {"ok": True, "tia": "running" if self._tia is not None else "stopped", "lease": self.lease is not None}
 
+    # -- backups: a fallback to the last good state, kept on the PC, at most KEEP per project --
+    KEEP_BACKUPS = 2
+
+    def backup(self, request, project):
+        """Before a write: a TIA archive of the saved project, unless it has not changed since the newest
+        backup (a failed attempt saved nothing, so its backup still holds). Then at most KEEP_BACKUPS per
+        project are kept; older ones are deleted here, on the PC: a remote client cannot delete backups."""
+        from pathlib import PureWindowsPath
+        path = Path(project)
+        if not self.roots:
+            return {"code": 2, "out": "", "err": "the bridge has no folder for backups (--root)", "data": None}
+        folder = self.roots[0] / "backups"
+        folder.mkdir(parents=True, exist_ok=True)
+        index_file = folder / "index.json"
+        try:
+            index = json.loads(index_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            index = []
+        key = str(path).lower()
+        mine = [e for e in index if e["project"] == key and (folder / e["file"]).is_file()]
+        now = _signature(path) if path.is_file() else None  # unreadable here: no reuse, always a new archive
+        if mine and now and mine[-1]["signature"] == now:
+            return {"code": 0, "out": "", "err": "", "data": {"backup": mine[-1]["file"], "made": False,
+                                                              "note": "the project has not changed since this backup"}}
+        stem = PureWindowsPath(project).stem
+        name = base = f"{stem}-backup-{time.strftime('%Y%m%d-%H%M%S')}"
+        taken = {e["file"].rsplit(".", 1)[0] for e in index} | {f.stem for f in folder.glob(base + "*")}
+        number = 1
+        while name in taken:  # two backups in one second keep two names
+            number += 1
+            name = f"{base}-{number}"
+        reply = request(["project", "archive", str(folder), name])
+        if reply.get("code"):
+            return reply
+        made = next((f.name for f in folder.glob(name + ".*")), name)
+        mine.append({"project": key, "file": made, "time": time.time(), "signature": now})
+        others = [e for e in index if e["project"] != key]
+        keep, drop = mine[-self.KEEP_BACKUPS:], mine[:-self.KEEP_BACKUPS]
+        # the archives of earlier versions of these tools (before-push-*) count as drop too
+        old = [f for f in folder.glob(f"{stem}-before-push-*") if f.name not in {e["file"] for e in keep}]
+        removed = []
+        for entry in drop:
+            (folder / entry["file"]).unlink(missing_ok=True)
+            removed.append(entry["file"])
+        for stale in old:
+            stale.unlink(missing_ok=True)
+            removed.append(stale.name)
+        index_file.write_text(json.dumps(others + keep, indent=1), encoding="utf-8")
+        return {"code": 0, "out": "", "err": "", "data": {"backup": made, "made": True, "removed": removed,
+                                                          "kept": [e["file"] for e in keep]}}
+
     def projects(self):
         """The TIA projects under the roots (the .ap* files, four folders deep at most), newest first."""
         found = []
@@ -329,6 +380,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(202, {"id": self.bridge.submit(words)})
             except PermissionError as error:
                 return self.reply(403, {"error": str(error)})
+        if parts == ["backup"] and self.command == "POST":
+            if not self.bridge.holds(self.headers.get("X-Lease")):
+                return self.reply(409, {"error": "take the lease first (POST /v1/lease)"})
+            project = self.body().get("project", "")
+            return self.reply(202, {"id": self.bridge.call(self.bridge.backup, project, tia=True)})
         if parts == ["projects"] and self.command == "GET":
             return self.reply(200, {"projects": self.bridge.projects()})
         if parts[:1] == ["plc"] and self.command in ("GET", "POST"):
@@ -398,6 +454,12 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(400, {"error": str(error)})
 
     do_GET = do_POST = do_DELETE = handle_one
+
+
+def _signature(project):
+    """Size and time of the project file and its data store: saving changes them, opening does not."""
+    files = [project] + [project.parent / "System" / name for name in ("PEData.plf", "PEData.idx")]
+    return [[f.name, f.stat().st_size, f.stat().st_mtime_ns] for f in files if f.is_file()]
 
 
 def make_server(bridge, port=8765, host="127.0.0.1"):

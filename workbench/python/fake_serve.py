@@ -92,6 +92,12 @@ def handle(words):
     if words[0] == "project":
         if words[1] == "simulation":
             return {"enabled": False}
+        if words[1] == "archive":  # project archive <folder> <name>: TIA writes <name>.zap21 there
+            folder = inside(plain[2])
+            os.makedirs(folder, exist_ok=True)
+            with open(os.path.join(folder, plain[3] + ".zap21"), "w") as out:
+                out.write("archive")
+            return None
         if words[1] == "new":
             return f"{plain[2]}\\{plain[3]}\\{plain[3]}.ap21"
         return PROJECT if words[1] == "info" else None
