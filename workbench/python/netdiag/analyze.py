@@ -23,6 +23,7 @@ S7_WARN_MS, S7_ERROR_MS = 100, 500              # 95th percentile of S7 response
 MODBUS_WARN_MS, MODBUS_ERROR_MS = 100, 500
 PN_GAP = 3.0                                    # a PROFINET cyclic gap this many times the usual interval
 UTILISATION_WARN = 0.5                          # share of the link's speed
+TINY_RATE, TINY_BYTES = 50, 8                   # data segments per second, average payload bytes
 
 
 def _percentile(values, share):
@@ -138,7 +139,7 @@ def analyze(packets, seconds=None, link=None):
             continue
         key = tuple(sorted([(p.src, p.sport), (p.dst, p.dport)]))
         flow = flows.setdefault(key, {"a": key[0], "b": key[1], "packets": 0, "bytes": 0, "data": 0,
-                                      "retransmissions": 0, "zero_windows": 0, "resets": 0, "dup_acks": 0,
+                                      "retransmissions": 0, "zero_windows": 0, "resets": 0, "dup_acks": 0, "_payload": 0,
                                       "_next": {}, "_last_ack": {}, "_syn": None, "handshake_ms": None,
                                       "_first": p.time, "_last": p.time})
         flow["packets"] += 1
@@ -155,6 +156,7 @@ def analyze(packets, seconds=None, link=None):
             flow["zero_windows"] += 1
         if p.payload:
             flow["data"] += 1
+            flow["_payload"] += p.payload
             expected = flow["_next"].get(side)
             end = (p.seq + p.payload) & 0xFFFFFFFF
             if expected is not None and _not_after(end, expected):
@@ -168,7 +170,7 @@ def analyze(packets, seconds=None, link=None):
             flow["_last_ack"][side] = (p.ack, p.window)
     tcp = []
     for flow in flows.values():
-        row = {k: v for k, v in flow.items() if not k.startswith("_")}
+        row = {k: v for k, v in flow.items() if not k.startswith("_") or k == "_payload"}
         row["a"], row["b"] = f"{flow['a'][0]}:{flow['a'][1]}", f"{flow['b'][0]}:{flow['b'][1]}"
         row["retransmission_share"] = round(flow["retransmissions"] / flow["data"], 4) if flow["data"] else 0.0
         row["seconds"] = round(flow["_last"] - flow["_first"], 3)
@@ -190,6 +192,12 @@ def analyze(packets, seconds=None, link=None):
         if row["resets"] >= 3:
             say("warning", "tcp", f"{pair}: {row['resets']} resets",
                 "connections refused or torn down: a closed port, a device restarting, or a firewall")
+        average = row["_payload"] / row["data"] if row["data"] else 0
+        if row["seconds"] > 0 and row["data"] / row["seconds"] > TINY_RATE and average < TINY_BYTES:
+            say("info", "tcp", f"{pair}: {row['data'] / row['seconds']:.0f} data segments per second of {average:.1f} "
+                               f"bytes on average", "a sender that writes a few bytes at a time (no buffering, "
+                               "Nagle off): many frames for little data, more work for the PLC and the network. "
+                               "Send whole telegrams at once")
         if row["handshake_ms"] and row["handshake_ms"] > 100:
             say("warning", "tcp", f"{pair}: the connection took {row['handshake_ms']} ms to answer",
                 "a slow or distant partner; on a local network this should be a few ms")
@@ -267,6 +275,8 @@ def analyze(packets, seconds=None, link=None):
             "packets larger than a link's MTU: usually harmless, but slower; an MTU mismatch shows up as ICMP "
             "'fragmentation needed'")
 
+    for row in tcp:
+        row["payload_bytes"] = row.pop("_payload", 0)
     if not any(f["level"] in ("error", "warning") for f in findings):
         say("ok", "summary", f"nothing unusual in {len(packets)} frames over {summary['seconds']} s "
                              f"({summary['mbit_per_s']} Mbit/s)")

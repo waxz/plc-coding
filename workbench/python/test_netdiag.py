@@ -105,6 +105,17 @@ class Analysis(unittest.TestCase):
         self.assertIn("sent again (8 of 108)", found[0]["text"])
         self.assertIn("cable", found[0]["remedy"])
 
+    def test_a_sender_of_tiny_segments(self):
+        frames, seq = [], 1
+        for n in range(300):
+            frames.append((n * 0.005, tcp_frame(PC, PLC, "192.168.10.11", "192.168.10.20", 2000, 59658, seq, payload=b"ab")))
+            seq += 2
+        result = analyze(packets(frames))
+        found = [f for f in findings(result, "info", "tcp") if "data segments per second" in f["text"]]
+        self.assertEqual(1, len(found))
+        self.assertIn("2.0 bytes on average", found[0]["text"])
+        self.assertEqual(600, result["tcp"][0]["payload_bytes"])
+
     def test_a_receiver_that_cannot_keep_up(self):
         frames = [(n * 0.01, tcp_frame(PLC, HMI, "192.168.0.10", "192.168.0.50", 4840, 50001, 1, 1 + n, flags=0x10,
                                        window=0 if n % 10 == 0 else 8192)) for n in range(40)]

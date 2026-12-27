@@ -1,6 +1,10 @@
 # netdiag: why the network is slow, or a device isn't reached
 
-Status (2026-12-28): the analysis, file reading and scan are tested (19 tests). A real scan ran on w1. Live capture works through Npcap (Windows) and libpcap (Linux); on Linux it needs root or CAP_NET_RAW. **Not yet run on a plant network.**
+Status (2026-12-28):
+- **Tested:** the analysis, file reading and scan (20 tests). A real scan ran on w1.
+- **Live capture works on the TIA PC** through the bridge and Npcap, on the PLCSIM adapter: 6,983 frames in 30 s while the TcpFrame demo ran. One connection, 0 retransmissions, 0 zero windows. It also showed about 156 data segments per second, which was the test server cutting replies into 1–3 byte pieces on purpose.
+- **On Linux,** capture needs root or CAP_NET_RAW.
+- **Not yet run on a plant network.**
 
 Three tools, in `python/netdiag`. They run on any machine, and on the TIA PC through the bridge:
 
@@ -30,7 +34,7 @@ python -m bridge diagnose https://tia-pc --plc 192.168.0.10 --client '"DB".clien
 | broadcast | broadcast and multicast over 300/s (warning) or 2,000/s (error), PROFINET not counted | a loop without spanning tree; a faulty device |
 | arp | over 50 ARP frames/s | a scanner; addresses that keep expiring |
 | duplicate ip | one IP address answered by two MAC addresses | an address given twice |
-| tcp | retransmissions over 1% / 5% of a connection's data; zero windows; resets; slow handshakes | packet loss (cable, duplex, overloaded switch port, noise); a receiver too slow; closed ports or firewalls |
+| tcp | retransmissions over 1% / 5% of a connection's data; zero windows; resets; slow handshakes; over 50 data segments/s of under 8 bytes on average | packet loss (cable, duplex, overloaded switch port, noise); a receiver too slow; closed ports or firewalls; a sender writing a few bytes at a time |
 | s7, modbus | response time per PLC (median, 95th percentile); over 100 ms / 500 ms | the PLC's communication load or cycle time, if TCP shows no loss |
 | profinet | cyclic frames per device: interval, jitter, gaps over 3× the interval | missing priority (QoS) on a switch; loss; three missed frames trip the device's watchdog |
 | icmp, ip | destination unreachable; fragmentation | routes, firewalls, MTU |
