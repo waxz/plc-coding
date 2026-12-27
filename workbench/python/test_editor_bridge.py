@@ -167,3 +167,20 @@ class EditorBridgeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LadderSyncTests(unittest.TestCase):
+    """LAD/FBD blocks as SimaticML files: pulled, pushed after the code they call."""
+
+    def test_what_is_pushed_and_in_which_order(self):
+        import project_sync
+        files = ["tia-source/PLC1/blocks/Lamp.xml", "tia-source/PLC1/blocks/Motor.scl", "tia-source/PLC1/blocks/Motor_DB.db",
+                 "tia-source/PLC1/types/Status.udt", "tia-source/PLC1/tags/IO.xml"]
+        self.assertTrue(all(project_sync.pushable(f) for f in files))
+        self.assertFalse(project_sync.pushable("tia-project/settings.xml"))
+        ordered = sorted(files, key=lambda r: (project_sync.order(r), r))
+        self.assertEqual(["tia-source/PLC1/types/Status.udt", "tia-source/PLC1/tags/IO.xml",
+                          "tia-source/PLC1/blocks/Motor.scl", "tia-source/PLC1/blocks/Motor_DB.db",
+                          "tia-source/PLC1/blocks/Lamp.xml"], ordered)
+        self.assertEqual(".xml", project_sync.LANGUAGES["LAD"])
+        self.assertEqual(".xml", project_sync.LANGUAGES["FBD"])

@@ -187,6 +187,10 @@ def build(root, into, say=lambda text: None):
             plc.tags.import_files(*tables)
         for suffixes in ((".udt",), (".scl", ".awl"), (".db",)):
             generate(plc, sorted(f for f in sources.rglob("*") if f.suffix.lower() in suffixes), say, for_import, work)
+        ladder = sorted((sources / "blocks").rglob("*.xml")) if (sources / "blocks").is_dir() else []
+        if ladder:  # LAD/FBD blocks, as SimaticML, after the code they call
+            say(f"Importing {len(ladder)} LAD/FBD block(s)…")
+            plc.blocks.import_files(*ladder)
         number(plc, config.get("blocks", {}), say)
         messages, found, errors, warnings = [], [], 0, 0
         for hardware in (True, False):

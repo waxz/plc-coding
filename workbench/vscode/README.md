@@ -229,7 +229,7 @@ Through the bridge, every button works on the PC:
 
 | Feature | How it works through the bridge |
 |---|---|
-| Compile, Check file with TIA, Pull, Push, Compare | the files go back and forth by themselves |
+| Compile, Check file with TIA, Pull, Push, Compare | the files go back and forth by themselves; LAD/FBD blocks come and go as SimaticML (`tia-source/<PLC>/blocks/*.xml`), pushed after the code they call, and read by the offline checker |
 | Download, Deploy | PLCSIM goes ahead; a real PLC waits until a person confirms in the window at the PC |
 | Start / Stop / Restart CPU | PLCSIM Advanced on the PC |
 | Scan accessible devices | the PC's adapters |

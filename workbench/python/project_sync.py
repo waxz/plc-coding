@@ -24,7 +24,7 @@ import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
 PUSHABLE = (".udt", ".scl", ".db", ".awl")
-LANGUAGES = {"SCL": ".scl", "DB": ".db", "STL": ".awl"}
+LANGUAGES = {"SCL": ".scl", "DB": ".db", "STL": ".awl", "LAD": ".xml", "FBD": ".xml"}  # LAD/FBD as SimaticML
 ORDER = {".udt": 0, ".xml": 1, ".scl": 2, ".awl": 2, ".db": 3}  # types, tags, code, then instance blocks
 STATE = ".tia-sync"
 SOURCE = "tia-source"
@@ -34,7 +34,15 @@ SUFFIX_OF = {"TYPE": ".udt", "DATA_BLOCK": ".db"}  # everything else is .scl
 
 def pushable(relative):
     suffix = Path(relative).suffix.lower()
-    return suffix in PUSHABLE or suffix == ".xml" and "/tags/" in f"/{relative}"
+    return suffix in PUSHABLE or suffix == ".xml" and ("/tags/" in f"/{relative}" or "/blocks/" in f"/{relative}")
+
+
+def order(relative):
+    """Types, tag tables, code, instance blocks, then LAD/FBD blocks (they call the others)."""
+    suffix = Path(relative).suffix.lower()
+    if suffix == ".xml" and "/blocks/" in f"/{relative}":
+        return 4
+    return ORDER.get(suffix, 9)
 
 
 def split(text):
@@ -187,6 +195,11 @@ def objects(plc):
 
 
 def export_text(plc, name, suffix, work):
+    if suffix == ".xml":  # a LAD/FBD block: its SimaticML, without the export's date
+        with tempfile.TemporaryDirectory(dir=work) as into:
+            files = [f for f in plc.blocks.export(Path(into), name=name) if Path(f).stem.lower() == name.lower()] or \
+                plc.blocks.export(Path(into), name=name)
+            return stable(read(Path(files[0]))) if files else None
     target = Path(work) / f"object{suffix}"
     target.unlink(missing_ok=True)
     plc.export_source(target, name)
@@ -239,7 +252,7 @@ def exported(tia, folder, device, say):
             listed = list(objects(plc))
             for number, (kind, object_name, group, suffix) in enumerate(listed, 1):
                 if not suffix:
-                    yield {"name": object_name, "skipped": "protected, or not SCL, STL or a data block"}
+                    yield {"name": object_name, "skipped": "protected, or not SCL, STL, LAD, FBD or a data block"}
                     continue
                 say(f"{number}/{len(listed)} {object_name}")
                 relative = place(kind, object_name, group, suffix)
@@ -351,7 +364,7 @@ def push(tia, root, files, project, say, backup, overwrite=False):
         raise ValueError("pull the project into this folder first")
     changed, deleted = set(folder.changed()), set(folder.deleted())
     wanted = sorted({folder.relative(f) for f in files} if files else changed | deleted,
-                    key=lambda r: (ORDER.get(Path(r).suffix.lower(), 9), r))
+                    key=lambda r: (order(r), r))
     removed = [r for r in wanted if r in deleted]
     wanted = [r for r in wanted if r in changed]
     if not wanted and not removed:
@@ -370,8 +383,9 @@ def push(tia, root, files, project, say, backup, overwrite=False):
                     if theirs is not None:
                         write(folder.state / "theirs" / relative, theirs)
                     outcome["conflicts"].append(relative)
-            elif relative.lower().endswith(".xml"):
-                if ("tag", Path(relative).stem.lower()) in existing:
+            elif relative.lower().endswith(".xml"):  # a new tag table, or a new LAD/FBD block
+                kind = "block" if "/blocks/" in f"/{relative}" else "tag"
+                if (kind, Path(relative).stem.lower()) in existing:
                     outcome["conflicts"].append(relative)
             else:  # a new file must not silently replace a block that was not pulled from it
                 declared = [name for _, name, _ in split(read(folder.inside(relative)) or "")]
@@ -419,7 +433,9 @@ def _send(tia, plc, folder, wanted, removed, existing, work, say, outcome, guard
     for relative, copy in zip(wanted, copies):
         say(f"Generating from {relative}…")
         try:
-            if relative.lower().endswith(".xml"):
+            if relative.lower().endswith(".xml") and "/blocks/" in f"/{relative}":
+                plc.blocks.import_files(copy)
+            elif relative.lower().endswith(".xml"):
                 plc.tags.import_files(copy)
             else:
                 plc.import_sources(copy)
@@ -445,7 +461,7 @@ def _send(tia, plc, folder, wanted, removed, existing, work, say, outcome, guard
     for relative in wanted:
         known = folder.manifest["objects"].get(relative)
         if not known and relative.lower().endswith(".xml"):
-            known = {"name": Path(relative).stem, "kind": "tag"}
+            known = {"name": Path(relative).stem, "kind": "block" if "/blocks/" in f"/{relative}" else "tag"}
         if not known:
             word, object_name, _ = split(read(folder.inside(relative)))[0]
             known = {"name": object_name, "kind": "type" if word == "TYPE" else "block"}
