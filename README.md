@@ -1,13 +1,14 @@
-# plc-coding: AI assistance for PLC programming (survey and business plan)
+# plc-coding: a safety-first AI assistant for PLC programming
 
-This is research for a proposed safety-first AI assistant for Siemens TIA Portal. In it, a human programmer authors every change. The AI drafts and checks, and never downloads to a PLC.
+One repository for the research (survey, competitor analysis, business plan) and the working prototype (`workbench/`). In the plan, a human programmer authors every change. The AI drafts and checks, and never downloads to a PLC.
 
-All material is from public vendor documentation and public forums, read in December 2026. No product was installed or tested, and no vendor was contacted. Vendor claims are marked as claims.
+The research material is from public vendor documentation and public forums, read in December 2026. No competitor product was installed or tested, and no vendor was contacted. Vendor claims are marked as claims. The prototype in `workbench/` is our own and was run against TIA Portal V21 and PLCSIM Advanced V8.
 
 ## Contents
 
 | Folder | What is in it |
 |---|---|
+| [`workbench/`](workbench/) | **The prototype** (merged from `tia-dev`, history kept): `tia.exe`, a command line over TIA Portal V21 Openness (C#), its Python API, the offline SCL checker and language server `sclang`, the VS Code extension, and a web monitor. See [`workbench/README.md`](workbench/README.md) |
 | [`docs/`](docs/) | **The GitHub Pages site**: every report as a web page (start at [`docs/index.md`](docs/index.md)) |
 | [`slides/`](slides/) | **Slide source**: `deck.md` (Markdown) and `deck.typ` (Typst), built into [`docs/slides/`](docs/slides/) (HTML viewer and PDF) by `build.py` |
 | [`docs/reports/`](docs/reports/) | Technical due-diligence reports on TIA MCP (Beneš Automation), T-IA Connect, AnyAutomation Studio and Coilmind (each compared with TIA MCP), plus a cross-product note on workflow, roles and assurance |
@@ -23,6 +24,16 @@ All material is from public vendor documentation and public forums, read in Dece
 - [AI in TIA Portal: workflow, roles and assurance across four products](docs/reports/ai_in_tia_portal_workflow_roles_and_assurance_across_four_products.md)
 
 The reports were exported from editable documents. Diagrams are kept as text, and links between reports point to the original claude.ai documents.
+
+## Safety boundary: what only a person may do
+
+Anything that changes a real PLC is for a person: a **download**, and **writing or forcing** a value from the web monitor (its test scripts too). Three layers keep it so:
+
+1. **In the code.** `tia download` (C#), `Plc.download()` (Python) and every S7 write (`webmon/s7.py`) refuse to run when `CLAUDECODE` is set, which Claude Code sets in its shells and the programs they start. See `workbench/python/human_only.py`. This guards against mistakes, not against an attacker.
+2. **In Claude Code.** `.claude/settings.json` denies those commands and the monitor's write endpoints.
+3. **In the UI.** The VS Code extension asks before every download and names the PLC's address; TIA Portal asks its own questions.
+
+The AI may read, check, compile, export and import, and start or stop **PLCSIM Advanced** simulators: these are the evidence environment. Changing the TIA project is allowed, since the programmer reviews the result before any download. Safety (F) programs are out of scope.
 
 ## Not included
 - **Vendor screenshots and copies of vendor websites.** These are third-party material. The deck slides reference them as `/_blob/...` images, which do not resolve here; see each slide's source line for the vendor page.

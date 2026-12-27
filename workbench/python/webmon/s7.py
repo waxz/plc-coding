@@ -2,6 +2,8 @@
 import math
 import struct
 
+from human_only import require_person
+
 from .model import size_bits
 
 FORMATS = {
@@ -95,6 +97,7 @@ class S7Link:
         return values, errors
 
     def write(self, variable, data):
+        require_person("writing a PLC value")  # every write, force and test step comes through here
         area = self._areas[variable.area]
         if variable.type == "Bool":  # a bit write, so that the neighbours are not touched
             self.client.write_area(area, variable.db, variable.byte * 8 + variable.bit, bytearray(data),

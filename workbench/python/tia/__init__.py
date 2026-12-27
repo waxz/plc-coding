@@ -383,6 +383,8 @@ class Plc:
         come from the environment (TIA_PLC_PASSWORD) as it was when the session started.
         Questions left open are in ``tia.notes``.
         """
+        from human_only import require_person
+        require_person("download")
         if not confirm:
             raise TiaError("download changes a PLC: check the target, then pass confirm=True", 2)
         words = _options(mode=mode, interface=interface, number=number, target=target,

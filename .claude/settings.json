@@ -1,0 +1,18 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(tia download:*)",
+      "Bash(tia.exe download:*)",
+      "Bash(*tia* download*)",
+      "Bash(*tia.exe* download*)",
+      "Bash(*vscode_bridge.py* download*)",
+      "Bash(*/api/write*)",
+      "Bash(*/api/force*)",
+      "Bash(*/api/test/run*)",
+      "Bash(*/api/game/load*)",
+      "PowerShell(*tia* download*)",
+      "PowerShell(*/api/write*)",
+      "PowerShell(*/api/force*)"
+    ]
+  }
+}

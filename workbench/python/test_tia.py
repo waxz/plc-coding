@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tia import _BUILT, Tia, TiaError
 
@@ -53,15 +54,23 @@ class ClientTests(unittest.TestCase):
         words = self.tia.plc().types.import_files("a.xml", folder="F")["words"]
         self.assertEqual(["types", "import", os.path.abspath("a.xml"), "--folder", "F"], words)
 
+    def test_download_is_refused_in_an_agent_shell(self):
+        from human_only import HumanOnly
+        with mock.patch.dict(os.environ, {"CLAUDECODE": "1"}), self.assertRaises(HumanOnly):
+            self.tia.plc().download("PN/IE", "PLCSIM", confirm=True)
+
     def test_download_needs_confirm(self):
-        with self.assertRaises(TiaError) as raised:
+        with mock.patch.dict(os.environ), self.assertRaises(TiaError) as raised:
+            os.environ.pop("CLAUDECODE", None)  # as a person runs it
             self.tia.plc().download("PN/IE", "PLCSIM")
         self.assertEqual(2, raised.exception.code)
 
     def test_download_words(self):
-        words = self.tia.plc().download(
-            "PN/IE", "PLCSIM", confirm=True, allow_stop=True, start=False,
-            answers={"UpgradeTargetDevice": False, "DataBlockReinitialization": "NoAction"})["words"]
+        with mock.patch.dict(os.environ):
+            os.environ.pop("CLAUDECODE", None)  # as a person runs it; the fake records the words only
+            words = self.tia.plc().download(
+                "PN/IE", "PLCSIM", confirm=True, allow_stop=True, start=False,
+                answers={"UpgradeTargetDevice": False, "DataBlockReinitialization": "NoAction"})["words"]
         self.assertEqual(
             ["download", "--mode", "PN/IE", "--interface", "PLCSIM", "--allow-stop", "--no-start", "--yes",
              "--answer", "UpgradeTargetDevice=false", "--answer", "DataBlockReinitialization=NoAction"], words)

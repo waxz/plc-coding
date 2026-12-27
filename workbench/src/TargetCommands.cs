@@ -53,6 +53,13 @@ namespace OpennessCli
                 return 0;
             }
 
+            // A download is for a person, never for an AI agent (python/human_only.py has the same rule).
+            // Claude Code marks its shells and what they start with CLAUDECODE. This guards against
+            // mistakes, not attackers; .claude/settings.json denies the command as well.
+            if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CLAUDECODE")))
+                throw new UsageException("download changes a PLC and is for a person only: refused because CLAUDECODE " +
+                                         "is set (an AI agent started this process). Run it yourself, or download in TIA Portal.");
+
             var answers = new Answers(args);
             var modeName = args.NeedOption("mode");
             var interfaceName = args.NeedOption("interface");
