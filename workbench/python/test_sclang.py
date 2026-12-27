@@ -271,7 +271,8 @@ class LockTests(unittest.TestCase):
         from tia import ProjectLock, TiaError
         first = ProjectLock("C:/x/Demo.ap21")
         with self.assertRaises(TiaError):
-            ProjectLock("c:/X/demo.ap21", seconds=0)  # the same file, spelled differently
+            # the same file, spelled differently where paths ignore case (Windows)
+            ProjectLock("c:/X/demo.ap21" if os.name == "nt" else "C:/x/Demo.ap21", seconds=0)
         ProjectLock("C:/x/Other.ap21", seconds=0).release()
         first.release()
         ProjectLock("C:/x/Demo.ap21", seconds=0).release()

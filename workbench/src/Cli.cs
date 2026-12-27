@@ -16,6 +16,8 @@ Session
   info                                   installed API, user group, running TIA Portals
   shell                                  read commands from stdin; TIA and the project stay open
   serve                                  the same for programs: JSON in, JSON out (see python/)
+  serve --remote --root <dir>[;<dir>]    for a remote program over SSH: no download, paths only
+                                         inside the roots, plus 'file put|get|list|delete' (docs/remote.md)
 
 Project
   project info                           name, path, PLCs
@@ -78,7 +80,8 @@ Exit code: 0 done, 1 failed, 2 wrong usage.";
                 {
                     if (command == "shell") return Shell(session);
                     if (command != "serve") return Execute(session, args);
-                    Serve.RunOnStandardStreams(request => InSession(session, request), Report);
+                    if (args.Has("remote")) Remote.Configure(args);
+                    Serve.RunOnStandardStreams(request => Remote.Handle(request) ?? InSession(session, request), Report);
                     return 0;
                 }
             }

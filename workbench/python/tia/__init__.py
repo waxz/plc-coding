@@ -12,7 +12,6 @@ Only the standard library is used. The executable is taken from ``exe``, else th
 import contextlib
 import threading
 import hashlib
-import msvcrt
 import tempfile
 import time
 import json
@@ -54,6 +53,17 @@ def _options(**values):
     return words
 
 
+def _lock_file(file, take):
+    """Takes (without waiting: OSError when another holds it) or gives back a lock on the file's first byte."""
+    try:
+        import msvcrt
+    except ImportError:  # not Windows: the tests and a remote session's client
+        import fcntl
+        fcntl.flock(file.fileno(), (fcntl.LOCK_EX | fcntl.LOCK_NB) if take else fcntl.LOCK_UN)
+        return
+    msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK if take else msvcrt.LK_UNLCK, 1)
+
+
 class ProjectLock:
     """Held while a session has a project open, across processes: TIA opens a project only once."""
 
@@ -65,7 +75,7 @@ class ProjectLock:
         while True:
             try:
                 self._file.seek(0)
-                msvcrt.locking(self._file.fileno(), msvcrt.LK_NBLCK, 1)
+                _lock_file(self._file, True)
                 return
             except OSError:
                 if time.monotonic() > deadline:
@@ -79,13 +89,13 @@ class ProjectLock:
     def release(self):
         if not self._file.closed:
             self._file.seek(0)
-            msvcrt.locking(self._file.fileno(), msvcrt.LK_UNLCK, 1)
+            _lock_file(self._file, False)
             self._file.close()
 
 
 def _reads_only(words):
     words = [str(word) for word in words]
-    if words[0] in ("info", "devices", "catalog", "interfaces", "compare-online") or words[1:2] in (["list"], ["export"], ["info"], ["archive"]):
+    if words[0] in ("info", "devices", "catalog", "interfaces", "compare-online", "file") or words[1:2] in (["list"], ["export"], ["info"], ["archive"]):
         return True
     return words[:2] == ["device", "attribute"] and not (len(words) > 2 and not words[2].startswith("--"))
 
@@ -243,6 +253,24 @@ class Tia:
             sys.stderr.write(line)  # anything TIA itself wrote
         raise TiaError(f"tia ended without a reply (exit code {process.wait()})")
 
+    # Paths. A local session passes them on, made absolute; tia.remote.RemoteTia sends files to the
+    # Windows machine and fetches what a command wrote.
+    def _send(self, path):
+        """A file or folder the command reads."""
+        return _path(path)
+
+    def _receive(self, path):
+        """A folder or file the command writes, to be had here afterwards."""
+        return _path(path)
+
+    def _there(self, path):
+        """A path on the machine that runs TIA Portal, such as a project folder."""
+        return _path(path)
+
+    def _received(self, data):
+        """The command's result, with what it wrote fetched and its paths made local."""
+        return data
+
     def run(self, *words, check=True):
         """Runs any command of ``tia help`` and returns its structured result, if it has one.
 
@@ -268,13 +296,13 @@ class Tia:
 
     def create_project(self, directory, name):
         """Returns the path of the new project file."""
-        return self.run("project", "new", _path(directory), name)
+        return self.run("project", "new", self._there(directory), name)
 
     def retrieve_project(self, archive, directory):
-        return self.run("project", "retrieve", _path(archive), _path(directory))
+        return self.run("project", "retrieve", self._send(archive), self._there(directory))
 
     def archive_project(self, directory, name):
-        return self.run("project", "archive", _path(directory), name)
+        return self.run("project", "archive", self._there(directory), name)
 
     def project_info(self):
         return self.run("project", "info")
@@ -320,8 +348,9 @@ class _Objects:
 
     def export(self, directory, name=None, format="xml", check=True, with_offsets=False):
         """Returns the files written. ``format`` is "xml" or "sd" (blocks and types)."""
-        return self._plc._run(self._kind, "export", _path(directory),
-                              *_options(name=name, format=format, with_offsets=with_offsets), check=check)
+        tia = self._plc.tia
+        return tia._received(self._plc._run(self._kind, "export", tia._receive(directory),
+                                            *_options(name=name, format=format, with_offsets=with_offsets), check=check))
 
     def renumber(self, name, number):
         self._plc._run(self._kind, "number", name, str(number))
@@ -331,7 +360,7 @@ class _Objects:
 
     def import_files(self, *paths, folder=None, check=True):
         """Returns {"imported": [...], "failed": [{"file", "error"}]}."""
-        return self._plc._run(self._kind, "import", *map(_path, paths),
+        return self._plc._run(self._kind, "import", *map(self._plc.tia._send, paths),
                               *_options(folder=folder), check=check)
 
 
@@ -362,10 +391,11 @@ class Plc:
 
     def import_sources(self, *paths, keep=False):
         """Generates blocks from text sources, in the order given."""
-        self._run("source", "import", *map(_path, paths), *_options(keep=keep))
+        self._run("source", "import", *map(self.tia._send, paths), *_options(keep=keep))
 
     def export_source(self, file, *names, with_dependencies=False):
-        self._run("source", "export", _path(file), *names, *_options(with_deps=with_dependencies))
+        self.tia._received(self._run("source", "export", self.tia._receive(file), *names,
+                                     *_options(with_deps=with_dependencies)))
         return _path(file)
 
     def compile(self, hardware=False):

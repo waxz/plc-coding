@@ -17,7 +17,7 @@ namespace OpennessCli
         private static readonly HashSet<string> Flags = new HashSet<string>
         { "with-offsets",
             "ui", "save", "no-save", "yes", "allow-stop", "no-start", "hardware", "software", "changes",
-            "keep", "with-deps", "upgrade", "trust-plc", "list-answers", "help"
+            "keep", "with-deps", "upgrade", "trust-plc", "list-answers", "help", "remote"
         };
 
         private readonly List<string> words = new List<string>();

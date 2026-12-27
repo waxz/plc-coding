@@ -38,6 +38,18 @@ internal static class Tests
             }),
             ("args: an option without its value is refused", () =>
                 Throws<UsageException>(() => new Args(new[] { "download", "--mode" }))),
+            ("remote: paths must stay inside the roots", () =>
+            {
+                var roots = new[] { @"C:\tia-remote\", @"C:\Projects\" };
+                Equal(null, Remote.Refused(@"C:\tia-remote\job1\Motor.scl", roots));
+                Equal(null, Remote.Refused(@"c:\projects\Line1\Line1.ap21", roots));
+                Equal(null, Remote.Refused("job1/Motor.scl", roots));  // relative: inside the first root
+                Equal(null, Remote.Refused("PN/IE", roots));  // not a path at all
+                True(Remote.Refused(@"C:\Windows\win.ini", roots) != null);
+                True(Remote.Refused(@"C:\tia-remote-other\x", roots) != null);  // a prefix is not inside
+                True(Remote.Refused(@"job1\..\..\x", roots) != null);
+                True(Remote.Refused(@"\\server\share\x", roots) != null);
+            }),
             ("tokenize: quotes group and backslashes stay", () =>
                 Equal(@"source|import|C:\a b\x.scl|",
                     string.Join("|", Args.Tokenize("source  import \"C:\\a b\\x.scl\" \"\"")))),
