@@ -14,6 +14,14 @@ A single .NET Framework 4.8 executable over the installed TIA Portal V21 Opennes
 dotnet build -c Release
 ```
 
+Or all in one: check the prerequisites, build, run the C# and Python tests, install to `C:\Tools\tia`,
+and prepare the HTTP bridge's folders and token (see [docs/remote.md](docs/remote.md)):
+
+```powershell
+.\build-windows.ps1                      # options: -Destination, -Root, -TiaVersion, -SkipTests
+.\remote\start-bridge.ps1               # then: the bridge on 127.0.0.1:8765, in this desktop session
+```
+
 The result is `bin\Release\net48\tia.exe` and, with the code, `tia.core.dll`. Siemens assemblies are not copied; they are
 loaded from the TIA installation (`TIA_OPENNESS_API` overrides the folder).
 
