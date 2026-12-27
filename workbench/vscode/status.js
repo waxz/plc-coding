@@ -18,6 +18,7 @@ class Status {
     this.state = undefined;  // {address, kind, state, instance?, error?}
     this.approvals = "unknown";  // "off" when the bridge takes no answers from the editor, else its mode
     this.waiting = 0;  // requests shown and not answered yet
+    this.open = new Map();  // id -> the request, while it may still be answered
     this.changed = new vscode.EventEmitter();
     this.onDidChangeTreeData = this.changed.event;
   }
@@ -75,9 +76,22 @@ class Status {
       try { message = JSON.parse(line); } catch { return; }
       if (message.state) { this.state = message.state; this.refresh(); }
       if (message.approvals === "off") { this.approvals = "off"; this.refresh(); }
-      if (message.approval) this.ask(message.approval);
-      if (message.error) this.deps.output.appendLine(`confirmation: ${message.error}`);
-      if (message.answered) this.deps.output.appendLine(`confirmation ${message.answered.id}: ${message.answered.decided}`);
+      if (message.approval) { this.open.set(message.approval.id, message.approval); this.ask(message.approval); }
+      if (message.error) {
+        this.deps.output.appendLine(`confirmation: ${message.error}`);
+        const approval = this.open.get(message.id);
+        // a wrong code: the request still waits, so it can be answered again (5 wrong codes lock for 5 minutes)
+        if (approval && !/no such request|locked/.test(message.error)) {
+          vscode.window.showErrorMessage(`Not allowed: ${message.error}`, "Try again", "Deny").then(choice => {
+            if (choice === "Try again") this.ask(approval);
+            else if (choice === "Deny") this.send({ id: approval.id, allow: false });
+          });
+        } else vscode.window.showErrorMessage(`Confirmation: ${message.error}`);
+      }
+      if (message.answered) {
+        this.open.delete(message.answered.id);
+        this.deps.output.appendLine(`confirmation ${message.answered.id}: ${message.answered.decided}`);
+      }
     });
     child.stderr.on("data", data => this.deps.output.append(String(data)));
     child.on("exit", () => { if (this.child === child) this.child = undefined; });
