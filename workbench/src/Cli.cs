@@ -179,6 +179,27 @@ Exit code: 0 done, 1 failed, 2 wrong usage.";
             return 0;
         }
 
+        /// <summary>
+        /// Openness keeps the reason of a failed online or download call in DetailMessageData (and MessageData)
+        /// of its exceptions, not in Message. Read by reflection, so that a TIA version without them still builds.
+        /// </summary>
+        private static IEnumerable<string> Details(Exception e)
+        {
+            for (var current = e; current != null; current = current.InnerException)
+                foreach (var name in new[] { "DetailMessageData", "MessageData" })
+                {
+                    var items = current.GetType().GetProperty(name)?.GetValue(current, null) as System.Collections.IEnumerable;
+                    if (items == null) continue;
+                    foreach (var item in items)
+                    {
+                        var text = item?.GetType().GetProperty("Text")?.GetValue(item, null) as string
+                                   ?? item?.GetType().GetProperty("Message")?.GetValue(item, null) as string
+                                   ?? item?.ToString();
+                        if (!string.IsNullOrWhiteSpace(text) && !e.Message.Contains(text.Trim())) yield return text.Trim();
+                    }
+                }
+        }
+
         private static int Report(Exception e)
         {
             if (e is UsageException)
@@ -190,6 +211,8 @@ Exit code: 0 done, 1 failed, 2 wrong usage.";
             Console.Error.WriteLine("error: " + e.Message.Trim());
             for (var inner = e.InnerException; inner != null; inner = inner.InnerException)
                 Console.Error.WriteLine("  " + inner.Message.Trim());
+            foreach (var detail in Details(e))
+                Console.Error.WriteLine("  " + detail);
             if (e.GetType().Name == "EngineeringSecurityException")
                 Console.Error.WriteLine(
                     "Allow this program in the TIA Portal Openness dialog, and check the 'Siemens TIA Openness' user group.");
