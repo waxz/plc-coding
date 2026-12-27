@@ -1,6 +1,15 @@
 # An offline checker and language server for PLC code (SCL, LAD, FBD): survey and design
 
-Status: survey and design, 2026-12-27. Nothing below has been built or run yet. Lines marked **(our view)** are our judgement, not documented facts.
+Status: survey and design, 2026-12-27. Lines marked **(our view)** are our judgement, not documented facts.
+
+> **Update (2026-12-27): build on `tia-dev`'s `sclang`.** [waxz/tia-dev](https://github.com/waxz/tia-dev) already has an offline SCL checker and stdio language server (`python/sclang`, about 2,000 lines of Python using only the standard library), with a Claude Code plugin. Its type rules come from TIA V21 itself: every pair of 25 types was compiled, and the results match the 576 cells of the TIA help tables. It reads `.scl`, `.udt` and `.db` sources and the XML of tag tables, and it checks name clashes and overlapping addresses across files.
+>
+> We seeded 30 single faults into a small project.
+> - **It caught 22**, with no false errors on the clean copy.
+> - **Missed:** a missing `;` before `END_FOR`, a DInt tag at a word address, the invalid bit `%M0.8`, and absolute access to an optimized DB, plus three checks no compiler makes (two writes to one output, writing an input tag, `PT := 5`).
+> - **Not covered:** LAD and FBD, and blocks compiled with TIA's IEC check on.
+>
+> The design below therefore becomes a plan for extending `sclang`: IEC core, adapters, LAD/FBD, and the measured comparison. Its sections on truST and s7-lsp still serve as references.
 
 ## Goal
 
