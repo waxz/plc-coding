@@ -222,6 +222,26 @@ class Scan(unittest.TestCase):
         self.assertEqual({102: "S7comm (Siemens)", 80: "HTTP"}, found[0]["ports"])
         self.assertEqual("Modbus TCP device", found[2]["kind"])
 
+    def test_the_pcs_own_addresses_are_not_plcs(self):
+        def fake_ping(address, timeout):
+            return {"192.168.10.1": 1.0, "192.168.10.2": 1.0, "192.168.10.11": 1.0, "192.168.10.20": 6.0}.get(address)
+
+        def fake_connect(address, port, timeout):
+            return address in ("192.168.10.1", "192.168.10.2", "192.168.10.11", "192.168.10.20") and port in (102, 4840)
+        import netdiag.scan as netscan
+        original = netscan.neighbours
+        netscan.neighbours = lambda: {"192.168.10.20": "02:c0:a8:0a:0b:00"}
+        try:
+            found = scan("192.168.10.0/27", ports=[102, 4840], rate=10000, probe=(fake_ping, fake_connect),
+                         own={"192.168.10.2", "192.168.10.11"}, services={102: "s7oiehsx64", 4840: "opcualds"})
+        finally:
+            netscan.neighbours = original
+        kinds = {d["ip"]: d["kind"] for d in found}
+        self.assertEqual("this PC: 102 s7oiehsx64, 4840 opcualds", kinds["192.168.10.2"])
+        self.assertTrue(kinds["192.168.10.1"].startswith("probably this PC"))
+        self.assertEqual("Siemens PLC or HMI (S7)", kinds["192.168.10.20"])
+        self.assertEqual("virtual (locally administered)", found[-1]["vendor"])
+
     def test_a_real_connect_on_this_machine(self):
         listener = socket.socket()
         listener.bind(("127.0.0.1", 0))
@@ -265,8 +285,11 @@ class ThroughTheBridgeService(unittest.TestCase):
         probed = []
         original = netscan.scan
         netscan.scan = lambda subnet, ports, rate, **k: probed.append(subnet) or []
+        local, listening = netscan.local_addresses, netscan.listeners
+        netscan.local_addresses, netscan.listeners = (lambda: set()), (lambda ports: {})
         try:
             service, asked = self.service([False, True])
+            service.adapters = lambda: []
             with self.assertRaises(Denied):
                 service.net_scan("192.168.0.0/24")
             self.assertEqual([], probed)  # nothing was sent
@@ -278,6 +301,17 @@ class ThroughTheBridgeService(unittest.TestCase):
             self.assertIn("at most 100 probes per second", asked[1]["command"])  # the rate is capped
         finally:
             netscan.scan = original
+            netscan.local_addresses, netscan.listeners = local, listening
+
+    def test_a_subnet_only_on_plcsim_and_an_isolated_loopback_is_plcsim(self):
+        service, _ = self.service([])
+        service.adapters = lambda: [
+            {"id": "{A}", "name": "Ethernet 2", "description": "Siemens PLCSIM Virtual Ethernet Adapter", "addresses": ["192.168.10.11"]},
+            {"id": "{B}", "name": "Loopback", "description": "Microsoft KM-TEST Loopback Adapter", "addresses": ["192.168.10.2"]},
+            {"id": "{C}", "name": "WiFi", "description": "MediaTek Wi-Fi", "addresses": ["192.168.0.103"]}]
+        self.assertEqual("plcsim", service._network_kind("192.168.10.0/24"))
+        self.assertEqual("real", service._network_kind("192.168.0.0/24"))
+        self.assertEqual("real", service._network_kind("10.9.9.0/24"))  # no adapter of ours there: unknown, real
 
     def test_too_big_a_subnet_is_refused_before_anyone_is_asked(self):
         service, asked = self.service([True])

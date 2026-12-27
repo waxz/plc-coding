@@ -3,6 +3,12 @@
 Status (2026-12-28):
 - **Tested:** the analysis, file reading and scan (20 tests). A real scan ran on w1.
 - **Live capture works on the TIA PC** through the bridge and Npcap, on the PLCSIM adapter: 6,983 frames in 30 s while the TcpFrame demo ran. One connection, 0 retransmissions, 0 zero windows. It also showed about 156 data segments per second, which was the test server cutting replies into 1–3 byte pieces on purpose.
+- **The scan ran on the PC** through the bridge, on 192.168.10.0/24, after a person confirmed. Four addresses answered, all with S7 (102) and OPC UA (4840) open:
+  - .20 was the PLCSIM instance;
+  - .2 and .11 were the PC itself (Siemens' S7 online service `s7oiehsx64`, and the OPC UA discovery server `opcualds`);
+  - .1 was most likely the PC too.
+
+  The scan now marks the PC's own addresses, names the local service on each open port, and flags an address without a hardware address that answers like the PC.
 - **On Linux,** capture needs root or CAP_NET_RAW.
 - **Not yet run on a plant network.**
 

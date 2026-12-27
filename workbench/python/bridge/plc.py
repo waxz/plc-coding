@@ -516,18 +516,25 @@ class PlcService:
     captures = None  # where captures are kept on the PC (the bridge sets it: <first root>/captures)
 
     def _network_kind(self, subnet):
-        """"plcsim" when the subnet is reached through the PLCSIM adapter or an isolated loopback adapter."""
+        """"plcsim" when every adapter of this PC on the subnet is the PLCSIM adapter or an isolated loopback
+        adapter; "real" otherwise, and when unknown."""
         import ipaddress
-        first = str(next(ipaddress.ip_network(subnet, strict=False).hosts(), ""))
+        network = ipaddress.ip_network(subnet, strict=False)
         try:
-            adapter = (self.targets._route(first) or "").upper()
-            if "PLCSIM" in adapter:
-                return "plcsim"
-            if "LOOPBACK" in adapter and self.targets._loopback_isolated(adapter):
-                return "plcsim"
+            on = [a for a in self.adapters() for address in a.get("addresses") or []
+                  if ipaddress.ip_address(address.split("/")[0]) in network]
+            if not on:
+                return "real"
+            for adapter in on:
+                described = (adapter.get("description") or "").upper()
+                if "PLCSIM" in described:
+                    continue
+                if "LOOPBACK" in described and self.targets._loopback_isolated(described):
+                    continue
+                return "real"
+            return "plcsim"
         except Exception:  # noqa: BLE001 - unknown counts as real
-            pass
-        return "real"
+            return "real"
 
     def net_scan(self, subnet, ports=None, rate=20.0):
         """Devices on a subnet (netdiag/scan.py: ping, a TCP connect to industrial ports, slowly). Active: on
@@ -548,7 +555,12 @@ class PlcService:
             self.approver.ask({"action": "scan", "address": subnet, "protocol": "ping+tcp",
                                "target": "PLCSIM network" if kind == "plcsim" else "real network",
                                "values": f"{len(targets)} addresses, ports {chosen}", "command": command})
-        devices = netscan.scan(subnet, chosen, rate)
+        try:
+            own = {address.split("/")[0] for a in self.adapters() for address in a.get("addresses") or []}
+        except Exception:  # noqa: BLE001 - the scan still works, without marking this PC's addresses
+            own = set()
+        own |= netscan.local_addresses()  # hidden adapters too
+        devices = netscan.scan(subnet, chosen, rate, own=own, services=netscan.listeners(chosen))
         return {"subnet": subnet, "kind": kind, "devices": devices, "findings": netscan.findings(devices)}
 
     def net_capture(self, adapter, seconds=30, snap=128):

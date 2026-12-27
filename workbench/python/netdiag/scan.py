@@ -38,7 +38,29 @@ VENDORS = {
 
 
 def vendor(mac):
-    return VENDORS.get((mac or "").lower().replace("-", ":")[:8], "")
+    mac = (mac or "").lower().replace("-", ":")
+    known = VENDORS.get(mac[:8], "")
+    if not known and len(mac) >= 2 and int(mac[:2], 16) & 0x02:
+        return "virtual (locally administered)"
+    return known
+
+
+def local_addresses():
+    """This PC's IPv4 addresses, hidden adapters included."""
+    try:
+        if platform.system() == "Windows":
+            text = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                                   "Get-NetIPAddress -AddressFamily IPv4 | ForEach-Object IPAddress"],
+                                  capture_output=True, text=True, timeout=30).stdout
+        else:
+            text = subprocess.run(["ip", "-4", "-o", "addr"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return set()
+    if platform.system() == "Windows":
+        found = {line.strip() for line in text.splitlines() if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", line.strip())}
+    else:
+        found = set(re.findall(r"\binet (\d+\.\d+\.\d+\.\d+)", text))
+    return found - {"0.0.0.0"}
 
 
 def addresses(subnet):
@@ -91,6 +113,26 @@ def neighbours():
     return found
 
 
+def listeners(ports):
+    """{port: process name} of what listens on this PC on those ports (Windows; {} elsewhere)."""
+    if platform.system() != "Windows":
+        return {}
+    wanted = ",".join(str(int(p)) for p in ports)
+    script = (f"Get-NetTCPConnection -State Listen -LocalPort {wanted} -ErrorAction SilentlyContinue | "
+              "ForEach-Object { \"$($_.LocalPort) $((Get-Process -Id $_.OwningProcess).ProcessName)\" }")
+    try:
+        text = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                              capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    found = {}
+    for line in text.splitlines():
+        port, _, name = line.strip().partition(" ")
+        if port.isdigit():
+            found[int(port)] = name
+    return found
+
+
 class Pacer:
     """At most `rate` probes per second, across threads."""
 
@@ -106,9 +148,10 @@ class Pacer:
 
 
 def scan(subnet, ports=None, rate=20.0, workers=8, timeout=1.0, ping_first=True, say=lambda text: None,
-         probe=None):
-    """[{ip, mac, vendor, ping_ms, ports, kind}] of the devices that answered, by address.
-    probe: (ping, connect) to use instead of the real ones (tests)."""
+         probe=None, own=None, services=None):
+    """[{ip, mac, vendor, ping_ms, ports, kind, local}] of the devices that answered, by address.
+    own: this PC's addresses (found when not given); services: {port: process} listening on this PC, to
+    name what answers on its own addresses. probe: (ping, connect) instead of the real ones (tests)."""
     do_ping, do_connect = probe or (ping, connect)
     ports = sorted(ports or PORTS)
     pacer = Pacer(rate)
@@ -130,16 +173,26 @@ def scan(subnet, ports=None, rate=20.0, workers=8, timeout=1.0, ping_first=True,
     with ThreadPoolExecutor(max_workers=max(1, min(workers, 16))) as pool:
         found = [r for r in pool.map(one, targets) if r]
     table = neighbours()
+    own = set(local_addresses() if own is None else own)
+    own_ports = {tuple(sorted(d["ports"])) for d in found if d["ip"] in own}
     for device in found:
         device["mac"] = table.get(device["ip"], "")
         device["vendor"] = vendor(device["mac"])
-        device["kind"] = kind_of(device)
+        if device["ip"] in own:
+            device["local"] = "this PC"
+        elif not device["mac"] and own_ports and tuple(sorted(device["ports"])) in own_ports \
+                and (device["ping_ms"] or 0) < 2:
+            device["local"] = "probably this PC (no hardware address; the same services answer)"
+        device["kind"] = kind_of(device, services)
     say(f"{len(found)} devices answered")
     return sorted(found, key=lambda d: ipaddress.ip_address(d["ip"]))
 
 
-def kind_of(device):
+def kind_of(device, services=None):
     ports = device.get("ports", {})
+    if device.get("local"):
+        named = [f"{p} {services[p]}" for p in sorted(ports) if services and p in services]
+        return device["local"] + (f": {', '.join(named)}" if named else "")
     if 102 in ports:
         return "Siemens PLC or HMI (S7)"
     if 44818 in ports:
