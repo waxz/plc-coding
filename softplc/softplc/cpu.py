@@ -290,8 +290,10 @@ class Cpu:
                         continue
                     walk(f'{prefix}."{name}"', member, value, name, value.types[name.upper()])
             elif isinstance(value, Array):
+                # as an S7-1500's OPC UA server names them: by position from 0, whatever the declared bounds
+                # (seen on PLCSIM 2026-12-28: ADDR of Array[1..4] is "ADDR"[0] to "ADDR"[3] there)
                 for n, item in enumerate(value.items):
-                    walk(f"{prefix}[{value.low + n}]", item, value, value.low + n, value.element)
+                    walk(f"{prefix}[{n}]", item, value, value.low + n, value.element)
             elif holder is not None and isinstance(type_, str):
                 if isinstance(holder, Array):
                     found.append((prefix, lambda h=holder, k=key: h.get(k), lambda v, h=holder, k=key: h.set(k, v), type_))

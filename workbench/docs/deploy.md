@@ -180,6 +180,7 @@ python -m bridge test  $B --address 192.168.0.130 tests/start_stop.txt          
 **First run, 2026-12-27:** [examples/bridge-test](../examples/bridge-test/README.md) was deployed to PLCSIM Advanced V8, and its OPC UA test passed, 13 of 13 steps. What it took:
 - **Interface:** PLCSIM in "TCP/IP Single Adapter" mode on **Loopback** is reached through **"Microsoft KM-TEST Loopback Adapter"**, not the PLCSIM virtual adapter. `python -m bridge reach` tries every interface.
 - **CPU:** the project's CPU must match the instance's, type and firmware. A 1513 project was refused by a 1511 instance. A 1511 at **V2.9** needs a password for confidential configuration data before OPC UA or certificates compile, so **V2.6** was used.
+- **OPC UA array elements** are numbered from 0 by the CPU's server, whatever the declared bounds: `"DB".a[0]` is the first element of an `Array[1..4]`.
 - **OPC UA licence:** enabling the OPC UA server also needs a runtime licence choice (`OpcUaPurchasedLicense`), or the hardware compile fails. `plcc compile --hardware` shows that.
 - **First download to an instance that ran something else:** `--answer ResetModule=DeleteAll --answer OverwriteSystemData=Overwrite --trust-plc`.
 - **Ladder as SimaticML:** V21 refuses a block without `<Namespace />` in its attributes.
@@ -223,6 +224,7 @@ The web monitor shows trends while tests run.
 | HTTP 409 on lease | another client holds the lease | wait for it to close, or for the idle time (10 min) |
 | `denied: ...` on a write or download | the target is real, and nobody confirmed at the PC (or the bridge has no desktop) | confirm in the window on the PC; check that `instances` lists the simulator's address |
 | `downloads are off on this bridge` | the bridge was not started with `-Downloads` | restart it with `.\remote\start-bridge.ps1 -Downloads` |
+| A PLC's TCP client (TCON) gets 16#80C6, 16#80C4 or 16#80C5 | 80C6: no path to that address. 80C4: wrong IP or a firewall. 80C5: nothing listens there. On PLCSIM Advanced: the server address must be the PC's PLCSIM Virtual Ethernet Adapter address, not the loopback adapter's | `python -m bridge diagnose <url> --plc IP --server IP --port N [--status-tag TAG]`: reads only, and names the likely cause |
 | OPC UA: connection refused, or `BadNodeIdUnknown` | OPC UA server not enabled, PLCSIM not in TCP/IP mode, or a wrong symbol | enable the server and download; symbols are written `"DB".member` |
 | S7: `function refused` or wrong values | PUT/GET off, or an optimized DB | enable PUT/GET; turn optimized access off for that DB, or use OPC UA |
 | A login page or 403 from Cloudflare | Access service token missing or not in the policy | `CF_ACCESS_CLIENT_ID/SECRET`; policy action must be Service Auth |

@@ -73,6 +73,14 @@ def main(argv=None):
         step.add_argument("--slot", type=int)
         step.add_argument("--port", type=int)
         step.add_argument("items", nargs="+", help={"read": "tags", "write": "TAG=VALUE", "test": "script file"}[name])
+    diagnose = actions.add_parser("diagnose", help="why a PLC's TCP client cannot reach a server on the PC (reads only)")
+    diagnose.add_argument("url")
+    diagnose.add_argument("--plc", required=True, help="the PLC's IP address")
+    diagnose.add_argument("--server", default="", help="the address the PLC connects to")
+    diagnose.add_argument("--port", type=int, default=0, help="the server's TCP port")
+    diagnose.add_argument("--status", help="a STATUS the PLC reported (16#80C6, 32966)")
+    diagnose.add_argument("--status-tag", help="or read it from the PLC over OPC UA, e.g. '\"TcpDemo_DB\".client.lastError'")
+    diagnose.add_argument("--json", action="store_true")
     download = actions.add_parser("download", help="download (PLCSIM directly; a real PLC after a person confirms at the PC)")
     download.add_argument("url")
     download.add_argument("--project", required=True, help="the project, as a path on the PC")
@@ -132,6 +140,15 @@ def plc_action(arguments):
                     mark = "reached" if item["reached"] else "no     "
                     print(f"{mark} {item['interface']}  {item['state']} {item.get('reason', '')}".rstrip())
                 return 0
+            if arguments.action == "diagnose":
+                from .diagnose import report
+                status = arguments.status
+                if arguments.status_tag:
+                    with tia.connect_plc("opcua", arguments.plc) as plc:
+                        status = plc.read(arguments.status_tag)[arguments.status_tag]
+                result = tia.diagnose_tcp(arguments.plc, arguments.server, arguments.port, status)
+                print(json.dumps(result, indent=1) if arguments.json else report(result))
+                return 1 if any(f["level"] == "error" for f in result["findings"]) else 0
             if arguments.action == "download":
                 tia.run("project", "use", arguments.project)
                 result = tia.download(arguments.device, arguments.interface, changes=arguments.changes,

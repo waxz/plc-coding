@@ -8,7 +8,8 @@ TCP delivers a stream of bytes, not messages. One TRCV may bring half a telegram
 Status (2026-12-28):
 - **Compiles in TIA Portal V21** for a CPU 1511-1 PN (V2.6), with **no errors and no warnings in the library**.
 - **Runs in softplc** against the Python server `python/tcpframe.py` in five modes: normal, fragmented, coalesced, rubbish between frames, all together. Every reply arrived, in order (`python/test_tcpframe.py`, 17 tests).
-- **Not yet run on PLCSIM or a CPU.** See the example's README.
+- **Runs on PLCSIM Advanced V8** (CPU 1511, 2026-12-28) against the same server on the PC, in `junk` mode (a false header before every reply). 240 replies arrived in order: 0 out of order, 0 unpack errors, every false header caught, 5,454 junk bytes skipped.
+- **The CPU's Serialize and Deserialize match the standard layout** used by softplc and by the server's hand-written layout: every PLC telegram decoded on the PC, every reply deserialized right (setpoint doubled, values reversed, `enable` inverted).
 
 ## The frame
 
@@ -62,7 +63,7 @@ END_IF;
 - every 16-bit or longer type, String, struct and array on an even byte, with structs and arrays padded to an even length;
 - `String[n]` as max length, actual length, then n characters.
 
-The demo's 32-byte telegram is written out in `TcpDemo_typeTelegram.udt`, and `python/tcpframe.py` packs it by hand. softplc's Serialize and the server's hand layout agree. A CPU's Serialize hasn't been compared yet.
+The demo's 32-byte telegram is written out in `TcpDemo_typeTelegram.udt`, and `python/tcpframe.py` packs it by hand. A CPU 1511 on PLCSIM, softplc and the hand layout all agree (2026-12-28).
 
 ## Notes
 

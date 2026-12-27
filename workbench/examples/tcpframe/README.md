@@ -27,9 +27,16 @@ The automated version is `python -m unittest test_tcpframe`. It starts the serve
 - the server read every telegram;
 - the deserialized reply matches.
 
-## On PLCSIM Advanced (not run yet)
+## On PLCSIM Advanced (run 2026-12-28)
 
-1. Add `library/tcpframe` and `src/` to a project, as `TcpFrame` was built on 2026-12-28. TIA reported no errors.
-2. Set `"TcpDemo_DB".ip1..ip4` to the PC's address on the network the instance uses. With the KM-TEST loopback adapter, that's the adapter's address.
+1. Add `library/tcpframe` and `src/` to a project. TIA V21 compiles them without errors or warnings.
+2. Set `"TcpDemo_DB".ip1..ip4` to the **PC's address on the PLCSIM Virtual Ethernet Adapter** (192.168.10.11 here). Not the KM-TEST loopback address: the PC reaches the instance through the loopback adapter, but the instance reaches the PC only on the PLCSIM adapter. Aimed at the loopback address, TCON reports 16#80C6, "partner cannot be reached".
 3. Start the server on the PC: `python -m tcpframe serve --host 0.0.0.0 --port 2000 --mode all`.
-4. Download (a person confirms), then watch `"TcpDemo_DB".inOrder` grow while `outOfOrder` stays 0.
+4. Download (a person confirms), then watch `"TcpDemo_DB".inOrder` grow while `outOfOrder` and `unpackErrors` stay 0. On the first run: 240 replies in order, a false header caught before each one.
+
+**When it doesn't connect,** ask the bridge. It reads the PLC's STATUS, and from the PC: the addresses, routes, the listener on the port, and the firewall profile and rules for it.
+
+```
+python -m bridge diagnose https://tia-pc --plc 192.168.10.20 --server 192.168.10.2 --port 2000 \
+       --status-tag '"TcpDemo_DB".client.lastError'
+```

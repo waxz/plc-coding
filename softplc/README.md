@@ -82,6 +82,8 @@ Extensions are loaded in three ways:
 
 ## What differs from an S7-1500 (known)
 
+- **Array names over OPC UA** follow the CPU: elements are numbered from 0 whatever the declared bounds, so `"DB".a[0]` is the first element of an `Array[1..4]`. Test scripts run inside softplc (`softplc test`) use the declared bounds instead, as SCL does. For a script that runs on both, prefer arrays that start at 0.
+
 - **Cycle time:** fixed, where PLCSIM's varies. Logic that counts cycles, like the ramp in `Motor`, moves at a different speed per second. Tests should give such checks a time margin (`within`).
 - **IEC timers** update when called. On an S7-1500 they also update when `Q` or `ET` is read.
 - **ENO** is not modelled: an overflow doesn't clear it.

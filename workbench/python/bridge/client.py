@@ -179,6 +179,11 @@ class HttpTia(RemoteTia):
         trust_plc, answers."""
         return self._job("/v1/plc/download", {"device": device, "interface": interface, **options})
 
+    def diagnose_tcp(self, plc, server="", port=0, status=None):
+        """Why the PLC's TCP client cannot reach a server on the bridge's PC: {findings, status, facts}."""
+        return self._job("/v1/plc/diagnose", {"plc": plc, "server": server, "port": port,
+                                              **({"status": status} if status is not None else {})})
+
     def close(self):
         if self.lease is None:
             return
