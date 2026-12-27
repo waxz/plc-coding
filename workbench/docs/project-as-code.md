@@ -1,6 +1,6 @@
 # The PLC project as code: design
 
-Status: step 1 done in code, 2026-12-28 (live round trip on the PC still to run). Agreed so far:
+Status: step 1 done, 2026-12-28. Live round trip on BridgeTest1511v26 through the bridge: **no differences** (TIA watch tables skipped until tia-cli is rebuilt on the PC). Agreed so far:
 - **the VS Code folder, under git, is the source;**
 - **the TIA project is built from it;**
 - **TIA backups are only a fallback** to the last good version: two per project, kept by the bridge (done).
@@ -48,7 +48,7 @@ There were also **two folder layouts**: the extension's (`tia-project.json` + `t
 | Interfaces, target PLC and PC interface | `commissioning/<PLC>.json` | ✓ (keeps `target`) | ✓ (IP) | the editor writes `target` when it is set |
 | TIA watch tables | `tia-source/<PLC>/watch/*.xml` | ✓ (needs the rebuilt tia-cli) | ✓ (last) | ✓ |
 | Web monitor watch lists | `tia-source/<PLC>/watch/*.json` | — (made in the monitor) | — | saved by the monitor into the folder |
-| Round trip | `tia_project.round_trip` | | | passes against the stand-in; live run pending |
+| Round trip | `tia_project.round_trip` | | | no differences: stand-in and BridgeTest1511v26 (live, 2026-12-28) |
 
 ## Proposed layout (one for the extension and `plcc`)
 
