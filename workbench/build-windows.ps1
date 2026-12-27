@@ -141,6 +141,8 @@ $settingsFile = Join-Path $settingsDir 'bridge.json'
 foreach ($name in 'bridge.token', 'bridge.json') {  # from an earlier version, inside the work folder
     $old = Join-Path $roots[0] $name
     if (Test-Path $old) {
+        # the earlier version gave its owner read and write only; moving or removing needs delete too
+        if ($name -eq 'bridge.token') { & icacls $old /grant "$($identity.Name):(D)" | Out-Null }
         if ($name -eq 'bridge.token' -and -not (Test-Path $tokenFile)) { Move-Item $old $tokenFile; Warn "moved $old to $tokenFile" }
         else { Remove-Item $old; Warn "removed $old (inside a root, where the remote side could change it)" }
     }
