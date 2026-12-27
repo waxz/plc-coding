@@ -81,6 +81,8 @@ def main(argv=None):
     download.add_argument("--changes", action="store_true")
     download.add_argument("--hardware", action="store_true")
     download.add_argument("--allow-stop", action="store_true")
+    download.add_argument("--answer", action="append", default=[], metavar="QUESTION=CHOICE")
+    download.add_argument("--trust-plc", action="store_true")
     arguments = parser.parse_args(argv)
     try:
         if arguments.action == "forget":
@@ -132,7 +134,9 @@ def plc_action(arguments):
             if arguments.action == "download":
                 tia.run("project", "use", arguments.project)
                 result = tia.download(arguments.device, arguments.interface, changes=arguments.changes,
-                                      hardware=arguments.hardware, allow_stop=arguments.allow_stop)
+                                      hardware=arguments.hardware, allow_stop=arguments.allow_stop,
+                                      trust_plc=arguments.trust_plc,
+                                      answers=dict(a.split("=", 1) for a in arguments.answer))
                 print(tia.notes.strip())
                 print(json.dumps(result, indent=1) if result is not None else "done")
                 return 0

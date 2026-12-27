@@ -32,6 +32,11 @@ def main(argv=None):
     deploy.add_argument("--hardware", action="store_true", help="hardware and software")
     deploy.add_argument("--allow-stop", action="store_true", help="the CPU may be stopped for the download")
     deploy.add_argument("--force", action="store_true")
+    deploy.add_argument("--trust-plc", action="store_true",
+                        help="accept a PLC certificate TIA does not know (a real PLC: shown to the person who confirms)")
+    deploy.add_argument("--answer", action="append", default=[], metavar="QUESTION=CHOICE",
+                        help="reply to a question TIA asks during the download, e.g. ResetModule=DeleteAll "
+                             "(shown to the person who confirms a real PLC)")
     deploy.add_argument("--via")
     for name, text in (("verify", "check the folder offline"), ("status", "what changed since the pull"),
                        ("push", "changes -> project, after a backup"), ("compile", "compile in the vendor tool")):
@@ -68,7 +73,9 @@ def main(argv=None):
         if arguments.step == "deploy":
             return show(adapter.deploy(folder, arguments.device, arguments.interface, force=arguments.force,
                                        changes=arguments.changes, hardware=arguments.hardware,
-                                       allow_stop=arguments.allow_stop), folder)
+                                       allow_stop=arguments.allow_stop,
+                                       trust_plc=arguments.trust_plc,
+                                       answers=dict(a.split("=", 1) for a in arguments.answer)), folder)
         if arguments.step == "push":
             return show(adapter.push(folder, backup=not arguments.no_backup, force=arguments.force), folder)
         return show(adapter.compile(folder, hardware=arguments.hardware), folder)

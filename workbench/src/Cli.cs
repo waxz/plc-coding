@@ -188,6 +188,21 @@ Exit code: 0 done, 1 failed, 2 wrong usage.";
         internal static IEnumerable<string> Details(Exception e)
         {
             for (var current = e; current != null; current = current.InnerException)
+            {
+                // every other text the exception carries (some Openness calls, such as GoOnline, keep their reason there)
+                foreach (var property in current.GetType().GetProperties())
+                {
+                    if (property.PropertyType != typeof(string) || property.GetIndexParameters().Length > 0) continue;
+                    if (new[] { "Message", "StackTrace", "Source", "HelpLink" }.Contains(property.Name)) continue;
+                    string value;
+                    try { value = property.GetValue(current, null) as string; } catch (Exception) { continue; }
+                    if (!string.IsNullOrWhiteSpace(value) && !e.Message.Contains(value.Trim()))
+                        yield return $"{current.GetType().Name}.{property.Name}: {value.Trim()}";
+                }
+                if (current.InnerException == null && current != e)
+                    yield return $"({current.GetType().FullName})";
+            }
+            for (var current = e; current != null; current = current.InnerException)
                 foreach (var name in new[] { "DetailMessageData", "MessageData" })
                 {
                     var items = current.GetType().GetProperty(name)?.GetValue(current, null) as System.Collections.IEnumerable;

@@ -164,6 +164,7 @@ Most of these layers guard against mistakes, not against an attacker on the PC. 
 | tia-cli remote mode | **built and run on the Windows PC (2026-12-27):** path outside the roots and `..` refused |
 | `build-windows.ps1`, `start-bridge.ps1`, Cloudflare Tunnel | **deployed (2026-12-27):** bridge reachable over HTTPS, token checked, download refused (403), a session in under 2 s |
 | Cloudflare Access with a service token, checked in the tunnel | **deployed (2026-12-27):** without the service token Cloudflare answers 403 and the bridge never sees the request |
+| Deploy and test through the bridge | **run (2026-12-27) on PLCSIM Advanced V8:** an SCL function block, a LAD function written as SimaticML, DBs and an SCL OB deployed (hardware and software); the OPC UA test script passed, 13 of 13 steps. A real PLC, and its confirmation window, not yet |
 | Real TIA Portal behind the bridge | **run (2026-12-27) on ModularDemo (S7-1513, ET 200SP, HMI):** pull 76 s cold (TIA Portal starting), verify, push with backup 12 s, compile 11 s; a broken SCL source refused by verify; with `--force`, TIA's compile error stopped the save, mapped to the same source line verify gave |
 
 160 Python tests pass on Linux (2 skipped).

@@ -177,6 +177,13 @@ python -m bridge write $B --address 192.168.0.130 '"Cmd".start=true'
 python -m bridge test  $B --address 192.168.0.130 tests/start_stop.txt                     # set / expect / wait
 ```
 
+**First run, 2026-12-27:** [examples/bridge-test](../examples/bridge-test/README.md) was deployed to PLCSIM Advanced V8, and its OPC UA test passed, 13 of 13 steps. What it took:
+- **Interface:** PLCSIM in "TCP/IP Single Adapter" mode on **Loopback** is reached through **"Microsoft KM-TEST Loopback Adapter"**, not the PLCSIM virtual adapter. `python -m bridge reach` tries every interface.
+- **CPU:** the project's CPU must match the instance's, type and firmware. A 1513 project was refused by a 1511 instance. A 1511 at **V2.9** needs a password for confidential configuration data before OPC UA or certificates compile, so **V2.6** was used.
+- **OPC UA licence:** enabling the OPC UA server also needs a runtime licence choice (`OpcUaPurchasedLicense`), or the hardware compile fails. `plcc compile --hardware` shows that.
+- **First download to an instance that ran something else:** `--answer ResetModule=DeleteAll --answer OverwriteSystemData=Overwrite --trust-plc`.
+- **Ladder as SimaticML:** V21 refuses a block without `<Namespace />` in its attributes.
+
 **Check the safety:**
 - a write or download to an address that **no** PLCSIM instance owns must bring up the window on the PC;
 - **Deny** must give `denied: ...` here, with nothing changed.
