@@ -4,6 +4,9 @@
     python -I vscode_bridge.py interfaces                       (network adapters of this PC)
     python -I vscode_bridge.py projects                         (TIA projects on the bridge's PC; with PLC_BRIDGE_URL)
     python -I vscode_bridge.py monitor [--address IP]           (PLC state and confirmations, until stdin closes)
+    python -I vscode_bridge.py settings-pull --project P --root DIR   (tia-settings.json: the PLC's writable settings)
+    python -I vscode_bridge.py settings-push --project P --root DIR   (what changed in it -> project; hardware compile; save)
+    python -I vscode_bridge.py enable putget|opcua --project P        (the same, for one switch)
 
 With PLC_BRIDGE_URL set, TIA Portal, PLCSIM and the network scan are those of the bridge's Windows PC: the
 project is a path there, files go back and forth through the bridge, and a download to a real PLC waits
@@ -161,6 +164,16 @@ def run(arguments, say):
     if arguments.command == "build":
         import tia_project
         return tia_project.build(arguments.root, arguments.into, say)
+    if arguments.command == "settings-pull":
+        import tia_project
+        return tia_project.pull_settings(arguments.project, arguments.root, arguments.device, say)
+    if arguments.command == "settings-push":
+        import tia_project
+        return tia_project.push_settings(arguments.project, arguments.root, arguments.device, say)
+    if arguments.command == "enable":
+        import tia_project
+        return tia_project.apply_settings(arguments.project, list(tia_project.QUICK[arguments.what].items()),
+                                          arguments.device, say)
     if arguments.command == "download":
         return download(arguments, say)
     if arguments.command == "upload":
@@ -358,7 +371,7 @@ def monitor(address, every=3.0, stop=None, read=None, write=None):
     return 0
 
 
-JOBS = ("check", "compile", "compare", "pull", "push", "download", "upload", "plcdiff", "config", "build")
+JOBS = ("settings-pull", "settings-push", "enable", "check", "compile", "compare", "pull", "push", "download", "upload", "plcdiff", "config", "build")
 
 
 def web(project):
@@ -406,6 +419,15 @@ def parser():
     command = commands.add_parser("config")
     command.add_argument("--project", required=True)
     command.add_argument("--root", required=True)
+    for name in ("settings-pull", "settings-push"):
+        command = commands.add_parser(name)
+        command.add_argument("--project", required=True)
+        command.add_argument("--root", required=True)
+        command.add_argument("--device")
+    command = commands.add_parser("enable")
+    command.add_argument("what", choices=("putget", "opcua"))
+    command.add_argument("--project", required=True)
+    command.add_argument("--device")
     command = commands.add_parser("build")
     command.add_argument("--root", required=True)
     command.add_argument("--into", required=True)

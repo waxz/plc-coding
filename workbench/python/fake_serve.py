@@ -21,7 +21,10 @@ PROJECT = {"name": "Line1", "path": r"C:\Projects\Line1\Line1.ap21", "modified":
 DEVICES = [{"name": "S1", "type_identifier": "System:Device.S71500", "items": [
     {"name": "PLC_1", "type_identifier": "OrderNumber:6ES7 511-1AK02-0AB0/V3.0", "slot": 1,
      "addresses": [{"port": "PROFINET interface_1", "address": "192.168.0.1", "mask": "255.255.255.0"}]}]}]
-ATTRIBUTES = [{"item": "PLC_1", "name": "ProtectionEnablePutGetCommunication", "value": "False", "boolean": True, "writable": True}]
+ATTRIBUTES = [{"item": "PLC_1", "name": "ProtectionEnablePutGetCommunication", "value": "False", "boolean": True, "writable": True},
+              {"item": "PLC_1", "name": "OpcUaPurchasedLicense", "value": "0", "boolean": False, "writable": True},
+              {"item": "OPC UA_1", "name": "OpcUaServer", "value": "False", "boolean": True, "writable": True},
+              {"item": "OPC UA_1", "name": "OpcUaApplicationName", "value": "PLC_1", "boolean": False, "writable": False}]
 BLOCKS = [{"name": "Motor", "folder": "", "type": "FB", "number": 1, "language": "SCL", "consistent": True, "protected": False},
           {"name": "Conveyor", "folder": "Lines", "type": "FB", "number": 2, "language": "LAD", "consistent": True, "protected": False},
           {"name": "Motor_DB", "folder": "", "type": "InstanceDB", "number": 1, "language": "DB", "consistent": True, "protected": False}]
@@ -97,7 +100,14 @@ def handle(words):
     if words[0] == "devices":
         return DEVICES
     if words[0] == "device":
-        return ATTRIBUTES if words[1] == "attribute" and len(plain) <= 3 else None
+        if words[1] == "attribute" and len(plain) >= 4:  # set: name value
+            hit = [a for a in ATTRIBUTES if a["name"] == plain[2]]
+            if not hit:
+                raise ValueError(f"No setting matches '{plain[2]}'")
+            for a in hit:
+                a["value"] = plain[3]
+            return hit
+        return ATTRIBUTES if words[1] == "attribute" else None
     if words[0] in LISTS and words[1] == "list":
         return LISTS[words[0]]
     if words[0] in LISTS and words[1] == "export":

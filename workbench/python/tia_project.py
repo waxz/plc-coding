@@ -207,6 +207,114 @@ def build(root, into, say=lambda text: None):
     return {"project": str(project), "errors": errors, "warnings": warnings, "findings": found, "messages": messages}
 
 
+SETTINGS = "tia-settings.json"
+QUICK = {  # what the extension's buttons set: name -> value; OPC UA needs a runtime licence choice too
+    "putget": {"ProtectionEnablePutGetCommunication": "true"},
+    "opcua": {"OpcUaServer": "true", "OpcUaPurchasedLicense": "1"},
+}
+
+
+def _plc_name(tia, device):
+    names = [p["name"] for p in tia.project_info()["plcs"]]
+    if device:
+        return device
+    if len(names) != 1:
+        raise ValueError(f"the project has these PLCs: {', '.join(names) or 'none'}; choose one (tiaScl.device)")
+    return names[0]
+
+
+def _all_settings(tia, plc):
+    """{item: {name: value}} of the PLC station's writable settings."""
+    found = {}
+    for setting in tia.run("device", "attribute", "--device", plc):
+        if setting["writable"]:
+            found.setdefault(setting["item"], {})[setting["name"]] = setting["value"]
+    return found
+
+
+def pull_settings(project, root, device=None, say=lambda text: None):
+    """Writes <root>/tia-settings.json: every writable setting of the PLC's station, to edit and push."""
+    from tia import session
+    root = Path(root)
+    say("Reading the PLC's settings…")
+    with session(project) as tia:
+        plc = _plc_name(tia, device)
+        settings = _all_settings(tia, plc)
+    data = {"project": str(project), "plc": plc, "settings": settings}
+    text = json.dumps(data, indent=2, sort_keys=True) + "\n"
+    (root / SETTINGS).write_text(text, encoding="utf-8", newline="\n")
+    base = root / ".tia-sync" / "settings-base.json"
+    base.parent.mkdir(parents=True, exist_ok=True)
+    base.write_text(text, encoding="utf-8", newline="\n")
+    return {"file": str(root / SETTINGS), "plc": plc, "items": len(settings),
+            "settings": sum(len(v) for v in settings.values())}
+
+
+def changed_settings(root):
+    """[(item, name, old, new)] edited in tia-settings.json since the last pull or push."""
+    root = Path(root)
+    mine = json.loads((root / SETTINGS).read_text(encoding="utf-8"))
+    base = json.loads((root / ".tia-sync" / "settings-base.json").read_text(encoding="utf-8"))
+    changes = []
+    for item, values in mine["settings"].items():
+        for name, value in values.items():
+            old = base["settings"].get(item, {}).get(name)
+            if old is None:
+                raise ValueError(f"{item}.{name} is not a setting TIA listed: only existing settings can be changed")
+            if str(value) != str(old):
+                changes.append((item, name, old, str(value)))
+    return mine, changes
+
+
+def apply_settings(project, changes, device=None, say=lambda text: None):
+    """Sets the values in the project, compiles the hardware, and saves only without errors (after a backup).
+    changes: [(name, value)]. Nothing is downloaded: the PLC uses them after a hardware download."""
+    from tia import TiaError, session
+    from vscode_bridge import findings
+    import backups
+    with session(project) as tia:
+        plc = _plc_name(tia, device)
+        # the backup first: TIA archives a saved project only, and it must hold what was there before
+        backup = (lambda p, s: backups.on_the_pc(tia, p, s)) if hasattr(tia, "download") else backups.before
+        with backup(project, say) as guard:
+            done = []
+            for name, value in changes:
+                say(f"Setting {name} = {value}…")
+                try:
+                    done += tia.run("device", "attribute", name, str(value), "--device", plc)
+                except TiaError as error:
+                    tia.run("project", "close", check=False)  # drops what was set before
+                    raise ValueError(f"{name} = {value} was refused: {str(error).splitlines()[0]}; nothing was saved") from None
+            say("Compiling the hardware…")
+            result = tia.plc(plc).compile(hardware=True)
+            found = [f for f in findings(result["messages"], {}) if "Compiling finished (" not in f["message"]]
+            if result["errors"]:
+                tia.run("project", "close", check=False)  # drops the changes: the saved project stays as it was
+                return {"saved": False, "errors": result["errors"], "warnings": result["warnings"], "findings": found,
+                        "set": done}
+            guard.saving = True
+            tia.save_project()
+            guard.saved = True
+    return {"saved": True, "errors": 0, "warnings": result["warnings"], "findings": found, "set": done}
+
+
+def push_settings(project, root, device=None, say=lambda text: None):
+    mine, changes = changed_settings(root)
+    if not changes:
+        return {"saved": False, "errors": 0, "warnings": 0, "findings": [], "set": [], "unchanged": True}
+    names = [name for _, name, _, _ in changes]
+    duplicate = sorted({n for n in names if names.count(n) > 1})
+    if duplicate:
+        raise ValueError(f"{', '.join(duplicate)}: the same setting changed on several modules; tia-cli sets it by name, "
+                         "so change it on one module at a time")
+    result = apply_settings(project, [(name, new) for _, name, _, new in changes], device or mine.get("plc"), say)
+    if result["saved"]:  # the edited file is now what the project holds
+        base = Path(root) / ".tia-sync" / "settings-base.json"
+        base.write_text((Path(root) / SETTINGS).read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+    result["changed"] = [f"{item}.{name}: {old} -> {new}" for item, name, old, new in changes]
+    return result
+
+
 def main(argv):
     if len(argv) == 3 and argv[0] in ("capture", "build"):
         result = (capture if argv[0] == "capture" else build)(argv[1], argv[2], print)

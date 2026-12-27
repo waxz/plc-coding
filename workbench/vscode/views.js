@@ -97,6 +97,10 @@ class Project {
       row("PLC tags", "symbol-variable", "tiaScl.openTags"),
       row("Watch table", "eye", "tiaScl.openWatch"),
       row("Trends", "graph-line", "tiaScl.openTrends"),
+      row("Enable PUT/GET", "unlock", "tiaScl.enablePutGet", "S7 access to absolute addresses"),
+      row("Enable OPC UA server", "broadcast", "tiaScl.enableOpcUa", "symbolic access"),
+      row("Pull project settings", "settings-gear", "tiaScl.pullSettings", "tia-settings.json"),
+      row("Push project settings", "cloud-upload", "tiaScl.pushSettings", "what you changed"),
       row("Compile project", "tools", "tiaScl.compileProject"),
       row("Check all files", "checklist", "tiaScl.audit", "offline"),
       row("Release project", "unlock", "tiaScl.release", "close TIA Portal")];

@@ -178,6 +178,60 @@ function bridgeTerminal(args, title) {
   terminal.sendText(`"${python}" -m bridge ${args} ${url}`);
 }
 
+// ---- the PLC's settings in the project: two switches, or all of them as a file ----
+async function settingsJob(context, title, args, after) {
+  const projectFile = await chooseProject(context);
+  if (!projectFile) return;
+  const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title, cancellable: false },
+    progress => bridge([...args, "--project", projectFile], message => progress.report({ message })));
+  for (const found of result.findings || []) output.appendLine(`${found.severity}: ${found.message}`);
+  if (result.unchanged) return vscode.window.showInformationMessage("Nothing changed in tia-settings.json since the pull.");
+  if (!result.saved) {
+    output.show(true);
+    const why = (result.findings || []).filter(f => f.severity === "error").map(f => f.message).join("; ").slice(0, 400);
+    return vscode.window.showErrorMessage(`Not saved: the hardware does not compile (${result.errors} error(s)). ${why}`);
+  }
+  after?.(result);
+  const choice = await vscode.window.showInformationMessage(
+    `${title}: saved in the project${result.changed ? ` (${result.changed.length} setting(s))` : ""}. The PLC uses it after a hardware download.`,
+    "Download hardware now…");
+  if (choice) vscode.commands.executeCommand("tiaScl.download", "hardware");
+}
+
+async function enableSetting(context, what) {
+  const putget = what === "putget";
+  const detail = putget
+    ? "PUT/GET lets anyone who reaches the PLC on the network read and write its data over S7, without a login. "
+      + "Needed for S7 monitoring of absolute addresses; OPC UA does not need it."
+    : "Switches on the PLC's OPC UA server (symbolic access for the watch table and test scripts) and chooses the "
+      + "runtime licence the hardware compile asks for (SIMATIC OPC UA S7-1500 small). Guest access, unsecured.";
+  const go = putget ? "Enable PUT/GET" : "Enable OPC UA server";
+  if (await vscode.window.showWarningMessage(`${go} in the TIA project?`, { modal: true, detail: detail
+    + "\n\nThe project is changed and saved (after a backup) only if the hardware then compiles; nothing is downloaded." }, go) !== go) return;
+  return settingsJob(context, go, ["enable", what]);
+}
+
+async function pullSettings(context) {
+  const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  if (!root) return vscode.window.showWarningMessage("Open the folder for the project's files first.");
+  const projectFile = await chooseProject(context);
+  if (!projectFile) return;
+  const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "Pull project settings" },
+    progress => bridge(["settings-pull", "--project", projectFile, "--root", root], message => progress.report({ message })));
+  await vscode.window.showTextDocument(vscode.Uri.file(result.file));
+  vscode.window.showInformationMessage(`${result.settings} settings of ${result.plc} in tia-settings.json: edit values, then Push Project Settings.`);
+}
+
+async function pushSettings(context) {
+  const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  if (!root || !fs.existsSync(path.join(root, "tia-settings.json")))
+    return vscode.window.showWarningMessage("Pull the project settings first (TIA SCL: Pull Project Settings).");
+  for (const document of vscode.workspace.textDocuments)
+    if (document.uri.fsPath === path.join(root, "tia-settings.json") && document.isDirty) await document.save();
+  return settingsJob(context, "Push project settings", ["settings-push", "--root", root],
+    result => result.changed?.forEach(line => output.appendLine(`set ${line}`)));
+}
+
 // A project on the bridge's PC: those under its folders, newest first, or a path typed in.
 async function pickBridgeProject(title, remembered) {
   let listed = [];
@@ -215,7 +269,7 @@ async function chooseProject(context, ask = false) {
 
 // Runs check or compile and returns what the bridge found.
 // these start TIA Portal: the server runs them, on one session with the viewer
-const TIA_JOBS = new Set(["check", "compile", "compare", "pull", "push", "download", "upload", "plcdiff", "config", "build"]);
+const TIA_JOBS = new Set(["settings-pull", "settings-push", "enable", "check", "compile", "compare", "pull", "push", "download", "upload", "plcdiff", "config", "build"]);
 function bridge(args, report) {
   if (TIA_JOBS.has(args[0])) return viewer.job(start, output, args, report);
   return new Promise((resolve, reject) => {
@@ -825,6 +879,10 @@ function activate(context) {
     vscode.commands.registerCommand("tiaScl.resolve", resolve),
     vscode.commands.registerCommand("tiaScl.selectProject", () => chooseProject(context, true)),
     vscode.commands.registerCommand("tiaScl.setBridge", setBridge),
+    vscode.commands.registerCommand("tiaScl.enablePutGet", () => enableSetting(context, "putget")),
+    vscode.commands.registerCommand("tiaScl.enableOpcUa", () => enableSetting(context, "opcua")),
+    vscode.commands.registerCommand("tiaScl.pullSettings", () => pullSettings(context)),
+    vscode.commands.registerCommand("tiaScl.pushSettings", () => pushSettings(context)),
     vscode.commands.registerCommand("tiaScl.bridgeLogin", () => bridgeTerminal("login", "plc-coding bridge login")),
     vscode.commands.registerCommand("tiaScl.bridgeCheck", () => bridgeTerminal("check", "plc-coding bridge check")),
     vscode.workspace.onDidChangeConfiguration(async event => {

@@ -71,7 +71,8 @@ class EditorBridgeTests(unittest.TestCase):
 
     def requests(self):
         import json
-        return [json.loads(line) for line in (self.here / "windows" / "requests.log").read_text().splitlines()]
+        log = self.here / "windows" / "requests.log"
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
 
     def test_the_editors_processes_share_one_lease(self):
         first = HttpTia(self.url, keep_lease=True)
@@ -144,6 +145,51 @@ class EditorBridgeTests(unittest.TestCase):
         self.assertEqual(([], None), (differences, why))
         self.assertIn(["compare-online", "--interface", "Microsoft KM-TEST Loopback Adapter"],
                       [r[:3] for r in self.requests()])
+
+    def test_project_settings_pull_edit_push(self):
+        import json
+        import tia_project
+        root = self.here / "folder"
+        root.mkdir()
+        project = r"C:\Projects\Line1\Line1.ap21"
+        pulled = tia_project.pull_settings(project, root)
+        self.assertEqual(("PLC_1", 3), (pulled["plc"], pulled["settings"]))  # the writable ones only
+        settings = json.loads((root / "tia-settings.json").read_text())
+        self.assertEqual("False", settings["settings"]["OPC UA_1"]["OpcUaServer"])
+        self.assertTrue(tia_project.push_settings(project, root)["unchanged"])
+        settings["settings"]["OPC UA_1"]["OpcUaServer"] = "True"
+        (root / "tia-settings.json").write_text(json.dumps(settings))
+        start = len(self.requests())
+        result = tia_project.push_settings(project, root)
+        self.assertTrue(result["saved"])
+        self.assertEqual(["OPC UA_1.OpcUaServer: False -> True"], result["changed"])
+        steps = [" ".join(r[:3]) for r in self.requests()[start:] if r[0] != "file"]
+        self.assertIn("device attribute OpcUaServer", steps)
+        compiled = next(i for i, step in enumerate(steps) if step.startswith("compile --hardware"))
+        self.assertLess(steps.index("project archive backups"), compiled)  # back up the saved project first, then change
+        self.assertIn("project save", " ".join(steps))
+        self.assertTrue(tia_project.push_settings(project, root)["unchanged"])  # the base follows the push
+
+    def test_a_setting_that_breaks_the_hardware_compile_is_not_saved(self):
+        import tia_project
+        os.environ["FAKE_COMPILE_ERRORS"] = "1"
+        try:
+            start = len(self.requests())
+            result = tia_project.apply_settings(r"C:\Projects\Line1\Line1.ap21", list(tia_project.QUICK["opcua"].items()))
+        finally:
+            os.environ.pop("FAKE_COMPILE_ERRORS", None)
+        self.assertFalse(result["saved"])
+        steps = [" ".join(r[:2]) for r in self.requests()[start:] if r[0] != "file"]
+        self.assertNotIn("project save", steps)
+        self.assertEqual("project close", steps[-1])
+
+    def test_enable_opc_ua_sets_the_server_and_the_licence(self):
+        import tia_project
+        start = len(self.requests())
+        result = tia_project.apply_settings(r"C:\Projects\Line1\Line1.ap21", list(tia_project.QUICK["opcua"].items()))
+        self.assertTrue(result["saved"])
+        names = [r[2] for r in self.requests()[start:] if r[:2] == ["device", "attribute"]]
+        self.assertEqual(["OpcUaServer", "OpcUaPurchasedLicense"], names)
 
     def test_the_watch_table_uses_s7_and_opc_ua_through_the_bridge(self):
         from webmon.hybrid import HybridLink

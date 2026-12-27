@@ -2,7 +2,7 @@
   "name": "tia-scl",
   "displayName": "TIA SCL",
   "description": "SCL colouring, go to definition, offline checks, and check and compile with TIA Portal",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "publisher": "local",
   "private": true,
   "engines": {
@@ -256,6 +256,30 @@
         "title": "Refresh PLC Status",
         "category": "TIA SCL",
         "icon": "$(refresh)"
+      },
+      {
+        "command": "tiaScl.enablePutGet",
+        "title": "Enable PUT/GET in the TIA Project…",
+        "category": "TIA SCL",
+        "icon": "$(unlock)"
+      },
+      {
+        "command": "tiaScl.enableOpcUa",
+        "title": "Enable OPC UA Server in the TIA Project…",
+        "category": "TIA SCL",
+        "icon": "$(broadcast)"
+      },
+      {
+        "command": "tiaScl.pullSettings",
+        "title": "Pull Project Settings",
+        "category": "TIA SCL",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "tiaScl.pushSettings",
+        "title": "Push Project Settings",
+        "category": "TIA SCL",
+        "icon": "$(cloud-upload)"
       }
     ],
     "menus": {

@@ -243,6 +243,19 @@ Through the bridge, every button works on the PC:
 - **Projects on TIA PC:** the projects under the bridge's folders. A click opens one, and the current one is marked.
 - **Confirmations:** when a download or write to a real PLC waits for a person, and the bridge allows answers from the editor (`-RemoteApproval totp` or `open`), the extension shows the same details as the PC's window, in a modal dialog. In `totp` mode, Allow then asks for the 6-digit code from your authenticator app.
 
+**PLC settings in the project** (TIA Project section):
+- **Enable PUT/GET** and **Enable OPC UA server:** one click each, after a dialog that says what it means. PUT/GET lets anyone on the network read and write the PLC over S7 without a login. OPC UA also chooses the runtime licence the hardware compile asks for.
+- **Pull project settings:** writes every writable setting of the PLC's station to `tia-settings.json`.
+- **Push project settings:** applies only what you changed there.
+
+All of these change the **project**:
+1. a backup of the saved project;
+2. the settings;
+3. a hardware compile;
+4. a save, only without errors (otherwise the changes are dropped).
+
+The PLC uses the new settings after a hardware download, which the extension offers next, with the usual confirmation.
+
 The editor's processes share one bridge lease, so they don't block each other. The lease is stored beside the credentials and taken again when it expires.
 
 **First seen working,** on 2026-12-27: Antigravity IDE 2.0.3 over SSH on Linux. The language server (findings, definition, hover, outline) works there. The TIA commands still need TIA Portal on the same machine, until the extension can use the HTTP bridge.
