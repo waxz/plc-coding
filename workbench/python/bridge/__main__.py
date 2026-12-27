@@ -83,6 +83,18 @@ def main(argv=None):
     diagnose.add_argument("--client", help="a TcpFrame_Client instance, e.g. '\"TcpDemo_DB\".client': its server address and port, "
                                            "lastError, connected and attempts are read over OPC UA")
     diagnose.add_argument("--json", action="store_true")
+    netscan = actions.add_parser("netscan", help="devices on a subnet of the PC (ping + TCP connect, slowly; "
+                                                 "a real network needs a person to confirm)")
+    netscan.add_argument("url")
+    netscan.add_argument("subnet", help="e.g. 192.168.0.0/24, at most 256 addresses")
+    netscan.add_argument("--ports", help="comma-separated, instead of the industrial default")
+    netscan.add_argument("--rate", type=float, default=20)
+    capture = actions.add_parser("capture", help="listen on a PC adapter (passive), keep headers, analyze")
+    capture.add_argument("url")
+    capture.add_argument("--adapter", required=True, help="the adapter's name or id (python -m bridge adapters)")
+    capture.add_argument("--seconds", type=float, default=30)
+    capture.add_argument("--json", action="store_true")
+    actions.add_parser("adapters", help="the PC's network adapters").add_argument("url")
     download = actions.add_parser("download", help="download (PLCSIM directly; a real PLC after a person confirms at the PC)")
     download.add_argument("url")
     download.add_argument("--project", required=True, help="the project, as a path on the PC")
@@ -142,6 +154,29 @@ def plc_action(arguments):
                     mark = "reached" if item["reached"] else "no     "
                     print(f"{mark} {item['interface']}  {item['state']} {item.get('reason', '')}".rstrip())
                 return 0
+            if arguments.action == "adapters":
+                for a in tia.plc_adapters():
+                    print(f"{a['name']:28} {', '.join(a.get('addresses') or []):18} {a['description']}  {a['id']}")
+                return 0
+            if arguments.action == "netscan":
+                ports = [int(p) for p in arguments.ports.split(",")] if arguments.ports else None
+                result = tia.net_scan(arguments.subnet, ports, arguments.rate)
+                for d in result["devices"]:
+                    ports = ", ".join(f"{p} {n}" for p, n in d["ports"].items())
+                    ping = f"{d['ping_ms']} ms" if d["ping_ms"] is not None else ""
+                    print(f"{d['ip']:15} {d['mac'] or '-':17} {d['vendor'] or '':20} {d['kind']:28} {ping:8} {ports}")
+                for f in result["findings"]:
+                    print(f"! {f['text']}  → {f['remedy']}")
+                print(f"{len(result['devices'])} devices on {arguments.subnet} ({result['kind']} network)", file=sys.stderr)
+                return 0
+            if arguments.action == "capture":
+                from netdiag import report as net_report
+                result = tia.net_capture(arguments.adapter, arguments.seconds)
+                print(json.dumps(result, indent=1) if arguments.json else net_report(result))
+                if result.get("file"):
+                    print(f"capture kept on the PC: {result['file']} (headers only, {result['snap']} bytes per frame)",
+                          file=sys.stderr)
+                return 1 if any(f["level"] == "error" for f in result["findings"]) else 0
             if arguments.action == "diagnose":
                 from .diagnose import report
                 status, connected, attempts = arguments.status, None, None

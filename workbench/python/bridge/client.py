@@ -179,6 +179,14 @@ class HttpTia(RemoteTia):
         trust_plc, answers."""
         return self._job("/v1/plc/download", {"device": device, "interface": interface, **options})
 
+    def net_scan(self, subnet, ports=None, rate=20):
+        """The devices on a subnet of the PC's networks; on a real network a person confirms first."""
+        return self._job("/v1/plc/netscan", {"subnet": subnet, "rate": rate, **({"ports": ports} if ports else {})})
+
+    def net_capture(self, adapter, seconds=30, snap=128):
+        """Listen on a PC adapter (name or id) and analyze: {findings, summary, tcp, s7, modbus, profinet, file}."""
+        return self._job("/v1/plc/netcapture", {"adapter": adapter, "seconds": seconds, "snap": snap})
+
     def diagnose_tcp(self, plc, server="", port=0, status=None, connected=None, attempts=None):
         """Why the PLC's TCP client cannot reach a server on the bridge's PC: {findings, status, facts}."""
         more = {k: v for k, v in (("status", status), ("connected", connected), ("attempts", attempts)) if v is not None}

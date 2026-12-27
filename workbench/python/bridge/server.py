@@ -64,6 +64,8 @@ class Bridge:
         self.plc = plc  # bridge.plc.PlcService, or None: no tag access
         self.downloads = downloads  # whether /v1/plc/download exists (tia.exe then runs with --allow-download)
         self.roots = [Path(r) for r in roots]  # where projects may be: listed for clients that pick one
+        if plc is not None and self.roots:  # captures stay on the PC, outside the file channel (plc-coding/)
+            plc.captures = self.roots[0] / "captures"
         self._token = token.encode()
         self.idle = idle
         self._tia = None
@@ -432,6 +434,10 @@ class Handler(BaseHTTPRequestHandler):
             "write": lambda: (service.write, (body["id"], dict(body["values"])), {}),
             "run": lambda: (service.run, (body["id"], str(body["script"])), {}),
             "disconnect": lambda: (service.disconnect, (body["id"],), {}),
+            "netscan": lambda: (service.net_scan, (body["subnet"],),
+                                {"ports": body.get("ports"), "rate": body.get("rate", 20)}),
+            "netcapture": lambda: (service.net_capture, (body["adapter"],),
+                                   {"seconds": body.get("seconds", 30), "snap": body.get("snap", 128)}),
             "diagnose": lambda: (service.diagnose_tcp, (body["plc"],),
                                  {"server": body.get("server", ""), "port": int(body.get("port") or 0),
                                   "status": body.get("status"), "connected": body.get("connected"),

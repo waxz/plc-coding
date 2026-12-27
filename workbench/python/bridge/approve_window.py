@@ -12,9 +12,9 @@ def show(request, timeout):
     import tkinter as tk
     decision = {"allow": False, "scope": "once", "minutes": 0}
     root = tk.Tk()
-    root.title("plc-coding: confirm a change to a real PLC")
+    root.title("plc-coding: confirm an action on a real PLC or network")
     root.attributes("-topmost", True)
-    verb = "Download to" if request.get("action") == "download" else "Write to"
+    verb = {"download": "Download to", "write": "Write to", "scan": "Scan"}.get(request.get("action"), "Act on")
     tk.Label(root, text=f"{verb} the {request.get('target', 'real PLC')} at {request['address']}?",
              font=("Segoe UI", 12, "bold")).pack(padx=16, pady=(16, 8), anchor="w")
     lines = request.get("command") or "\n".join(f"{k}: {v}" for k, v in request.items())

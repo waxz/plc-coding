@@ -512,6 +512,73 @@ class PlcService:
     def instances(self):
         return self.targets._instances() if hasattr(self.targets, "_instances") else []
 
+    # ---- the network (netdiag) ----
+    captures = None  # where captures are kept on the PC (the bridge sets it: <first root>/captures)
+
+    def _network_kind(self, subnet):
+        """"plcsim" when the subnet is reached through the PLCSIM adapter or an isolated loopback adapter."""
+        import ipaddress
+        first = str(next(ipaddress.ip_network(subnet, strict=False).hosts(), ""))
+        try:
+            adapter = (self.targets._route(first) or "").upper()
+            if "PLCSIM" in adapter:
+                return "plcsim"
+            if "LOOPBACK" in adapter and self.targets._loopback_isolated(adapter):
+                return "plcsim"
+        except Exception:  # noqa: BLE001 - unknown counts as real
+            pass
+        return "real"
+
+    def net_scan(self, subnet, ports=None, rate=20.0):
+        """Devices on a subnet (netdiag/scan.py: ping, a TCP connect to industrial ports, slowly). Active: on
+        a real network a person confirms first, as for a write."""
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from netdiag import scan as netscan
+        targets = netscan.addresses(subnet)  # refuses more than a /24 before anyone is asked
+        rate = max(1.0, min(float(rate or 20), 100.0))
+        chosen = sorted(int(p) for p in (ports or netscan.PORTS))
+        kind = self._network_kind(subnet)
+        if self.needs_person(kind):
+            command = "\n".join([f"network scan of {subnet}: {len(targets)} addresses",
+                                  f"  ping, then a TCP connect (opened and closed at once) to ports {', '.join(map(str, chosen))}",
+                                  f"  at most {rate:g} probes per second, 8 at a time; nothing else is sent",
+                                  "", "Some older devices misbehave when scanned: allow it only where that is acceptable."])
+            self.approver.ask({"action": "scan", "address": subnet, "protocol": "ping+tcp",
+                               "target": "PLCSIM network" if kind == "plcsim" else "real network",
+                               "values": f"{len(targets)} addresses, ports {chosen}", "command": command})
+        devices = netscan.scan(subnet, chosen, rate)
+        return {"subnet": subnet, "kind": kind, "devices": devices, "findings": netscan.findings(devices)}
+
+    def net_capture(self, adapter, seconds=30, snap=128):
+        """Listen on one of the PC's adapters (passive: sends nothing), keep the frames' headers in a pcap file
+        on the PC (for Wireshark), and analyze them (netdiag/analyze.py)."""
+        import sys
+        import time as _time
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from netdiag import analyze, decode, write
+        from netdiag.capture import capture, link_of
+        listed = {a["id"]: a for a in self.adapters()}
+        by_name = {a["name"].lower(): a for a in listed.values()}
+        chosen = listed.get(adapter) or by_name.get(str(adapter).lower())
+        if chosen is None:
+            raise ValueError(f"no adapter {adapter!r} that is up: " + ", ".join(a["name"] for a in listed.values()))
+        snap = max(64, min(int(snap or 128), 1600))
+        frames = capture(chosen["id"], float(seconds), snap)
+        saved = None
+        if self.captures:
+            folder = Path(self.captures)
+            folder.mkdir(parents=True, exist_ok=True)
+            saved = folder / f"{_time.strftime('%Y%m%d-%H%M%S')}-{chosen['name'].replace(' ', '_')}.pcap"
+            write(saved, frames, snap)
+            kept = sorted(folder.glob("*.pcap"))
+            for old in kept[:-10]:  # the ten newest stay
+                old.unlink(missing_ok=True)
+        result = analyze([decode(*f) for f in frames], seconds=float(seconds), link=link_of(chosen["id"]))
+        return {**result, "adapter": chosen["name"], "file": str(saved) if saved else None, "snap": snap}
+
     def diagnose_tcp(self, plc, server="", port=0, status=None, connected=None, attempts=None):
         """Why the PLC's TCP client cannot reach a server on this PC (bridge/diagnose.py). Reads only."""
         from . import diagnose
