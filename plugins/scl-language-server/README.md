@@ -13,6 +13,17 @@ Claude's `LSP` tool gets:
 - **call hierarchy:** who calls an FB or FC (through instances and instance DBs too) and what it calls;
 - symbols in a file. TIA Portal's compile is still the last word; these checks only make its errors rarer.
 
+## The skill `tia-change-check`
+
+It tells Claude how to check a change before it reaches TIA Portal or a PLC, and what only a person may do:
+1. the diagnostics after each edit;
+2. the whole folder (`skills/tia-change-check/scripts/check.py`, offline, with the plugin's own `sclang`);
+3. behaviour tests in softplc;
+4. the TIA compile on a scratch copy through the bridge;
+5. a hand-over that says what was and wasn't checked.
+
+Claude loads it when PLC code is edited or reviewed, and you can call it with `/scl-language-server:tia-change-check`. It costs about 230 tokens per session for its description, and about 1,500 when it's used.
+
 ## Install
 
 In Claude Code:

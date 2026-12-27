@@ -332,7 +332,7 @@ class Server:
                                  "definitionProvider": True, "hoverProvider": True, "documentSymbolProvider": True,
                                  "referencesProvider": True, "workspaceSymbolProvider": True,
                                  "callHierarchyProvider": True},
-                "serverInfo": {"name": "sclang", "version": "0.5.0"}}
+                "serverInfo": {"name": "sclang", "version": "0.6.0"}}
 
     def handle(self, message):
         """False when the server should stop."""

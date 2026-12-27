@@ -120,7 +120,7 @@ The real sources (library, demo, TIA's own `Lamp.xml` and `Main.xml`) give no er
 1. **Install path and dependent-file diagnostics.** Without these Claude never sees the findings, or sees only some. **Done 2026-12-28** (`test_lsp_dependents`, `test_plugin_copy`).
 2. **The 11 misses,** with the probe turned into a test that must catch all 35. The system-instruction catalog is the largest piece. **Done 2026-12-28:** 9 real misses fixed, 2 turned out to be accepted by TIA.
 3. **References, workspace symbols, call hierarchy.** **Done 2026-12-28** (`sclang/references.py`, `test_lsp_navigation`).
-4. **The verification skill** (the table above), written as a Claude Code skill in the plugin.
+4. **The verification skill** (the table above), written as a Claude Code skill in the plugin. **Done 2026-12-28:** `plugins/scl-language-server/skills/tia-change-check` (SKILL.md, reference.md of findings and fixes, scripts/check.py for the whole folder); plugin 0.6.0.
 
 ## Reuse or build: can another library serve as the language server? (2026-12-28)
 
