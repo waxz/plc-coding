@@ -121,6 +121,18 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual([], link.writes)
         self.assertEqual("192.168.0.50", person.asked[0]["address"])
 
+    def test_the_person_sees_the_change_and_the_command(self):
+        person, link = Person(allow=False), FakeLink({'"Cmd".setpoint': 600})
+        service = self.service(person, link)
+        key = service.connect("opcua", "192.168.0.50")["id"]
+        with self.assertRaises(Denied):
+            service.write(key, {'"Cmd".setpoint': 601})
+        self.assertIn('"Cmd".setpoint: 600 -> 601', person.asked[0]["command"])
+        with self.assertRaises(Denied):
+            service.run(key, 'set "Cmd".start = true\nexpect "Rig".running == true within 2')
+        self.assertIn('line 1: "Cmd".start = true', person.asked[1]["command"])
+        self.assertIn('expect "Rig".running == true within 2', person.asked[1]["command"])
+
     def test_a_session_grant_covers_later_writes(self):
         person, link = Person(scope="session"), FakeLink()
         service = self.service(person, link)
@@ -309,6 +321,9 @@ class OverTheBridgeTests(unittest.TestCase):
                 tia.download("PLC_1", "Intel(R) Ethernet Connection")
             self.assertEqual(3, raised.exception.code)
             self.assertEqual("download", self.person.asked[0]["action"])
+            shown = self.person.asked[0]["command"]
+            self.assertIn(r"project:    C:\Projects\Line1\Line1.ap21", shown)
+            self.assertIn('tia download --device PLC_1 --mode PN/IE --interface "Intel(R) Ethernet Connection" --yes', shown)
             self.person.allow = True
             result = tia.download("PLC_1", "Intel(R) Ethernet Connection")
             self.assertTrue(result["downloaded"])

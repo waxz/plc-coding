@@ -17,6 +17,7 @@ Scripts (one step per line, # comment):
     expect "Rig".speed ~ 600 +- 5 within 3
     wait 0.5
 """
+import json
 import operator
 import re
 import secrets
@@ -51,8 +52,8 @@ class NoPerson:
 
 
 class DesktopApprover:
-    """A window on the PC's screen. The person types the PLC's address to allow, so a reflex click is
-    not enough; closing the window, or no answer within the time, denies."""
+    """A window on the PC's screen: what will be done, exactly, and Allow or Deny. Deny has the focus;
+    Esc, closing the window, or no answer within the time deny."""
 
     def ask(self, request, timeout=APPROVAL_SECONDS):
         import tkinter as tk
@@ -60,31 +61,33 @@ class DesktopApprover:
         root = tk.Tk()
         root.title("plc-coding: confirm a change to a real PLC")
         root.attributes("-topmost", True)
-        text = "\n".join(f"{k}: {v}" for k, v in request.items() if k != "address")
-        tk.Label(root, text=f"A remote client asks to change the PLC at {request['address']}",
-                 font=("Segoe UI", 12, "bold")).pack(padx=16, pady=(16, 4), anchor="w")
-        tk.Label(root, text=text, justify="left", font=("Consolas", 10)).pack(padx=16, pady=4, anchor="w")
-        tk.Label(root, text=f"Type the PLC's address ({request['address']}) to allow:").pack(padx=16, anchor="w")
-        typed = tk.Entry(root, width=30)
-        typed.pack(padx=16, pady=4, anchor="w")
-        scope = tk.StringVar(value="once")
+        verb = "Download to" if request.get("action") == "download" else "Write to"
+        tk.Label(root, text=f"{verb} the real PLC at {request['address']}?",
+                 font=("Segoe UI", 12, "bold")).pack(padx=16, pady=(16, 8), anchor="w")
+        lines = request.get("command") or "\n".join(f"{k}: {v}" for k, v in request.items())
+        height = min(max(lines.count("\n") + 1, 3), 20)
+        text = tk.Text(root, width=96, height=height, font=("Consolas", 10), wrap="word", relief="solid", borderwidth=1)
+        text.insert("1.0", lines)
+        text.configure(state="disabled")
+        text.pack(padx=16, pady=4, fill="both", expand=True)
+        session = tk.BooleanVar(value=False)
         if request.get("action") == "write":
-            tk.Radiobutton(root, text="these values only", variable=scope, value="once").pack(padx=16, anchor="w")
-            tk.Radiobutton(root, text="all writes on this connection for 10 minutes", variable=scope,
-                           value="session").pack(padx=16, anchor="w")
+            tk.Checkbutton(root, text="also allow further writes on this connection for 10 minutes",
+                           variable=session).pack(padx=16, pady=(4, 0), anchor="w")
+        tk.Label(root, text=f"No answer within {timeout // 60} minutes denies.", fg="#666").pack(padx=16, anchor="w")
 
         def allow():
-            if typed.get().strip() == request["address"]:
-                decision.update(allow=True, scope=scope.get(), minutes=10 if scope.get() == "session" else 0)
-                root.destroy()
-            else:
-                typed.delete(0, "end")
+            decision.update(allow=True, scope="session" if session.get() else "once", minutes=10 if session.get() else 0)
+            root.destroy()
 
         buttons = tk.Frame(root)
         buttons.pack(padx=16, pady=12, anchor="e")
-        tk.Button(buttons, text="Deny", width=10, command=root.destroy).pack(side="right", padx=4)
-        tk.Button(buttons, text="Allow", width=10, command=allow).pack(side="right", padx=4)
+        deny_button = tk.Button(buttons, text="Deny", width=12, command=root.destroy)
+        deny_button.pack(side="right", padx=4)
+        tk.Button(buttons, text="Allow", width=12, command=allow).pack(side="right", padx=4)
+        root.bind("<Escape>", lambda event: root.destroy())
         root.after(int(timeout * 1000), root.destroy)
+        root.after(100, lambda: (root.lift(), root.focus_force(), deny_button.focus_set()))
         root.mainloop()
         if not decision["allow"]:
             raise Denied(f"not confirmed at the PC (denied, closed, or no answer within {timeout} s)")
@@ -442,8 +445,14 @@ class PlcService:
     def _may_write(self, connection, what):
         if connection.kind == "plcsim" or connection.granted_until > time.monotonic():
             return
+        try:  # what the PLC holds now, so the person sees the change, not only the new value
+            now = connection.link.read(list(what))
+        except Exception:
+            now = {}
+        lines = [f"{connection.protocol} write to {connection.address}:"]
+        lines += [f"  {tag}: {json.dumps(now.get(tag, '?'))} -> {json.dumps(value)}" for tag, value in what.items()]
         decision = self.approver.ask({"action": "write", "address": connection.address, "protocol": connection.protocol,
-                                      "values": what})
+                                      "values": what, "command": "\n".join(lines)})
         if decision.get("scope") == "session":
             connection.granted_until = time.monotonic() + 60 * decision.get("minutes", 10)
 
@@ -458,8 +467,11 @@ class PlcService:
         steps = parse_script(script)
         sets = [f"{s['name']} = {s['value']}" for s in steps if s["kind"] == "set"]  # every write, in order
         if sets and connection.kind == "real" and connection.granted_until <= time.monotonic():
-            decision = self.approver.ask({"action": "write", "address": connection.address,
-                                          "protocol": connection.protocol, "values": "a test script writing " + ", ".join(sets)})
+            command = "\n".join([f"{connection.protocol} test script on {connection.address}; it writes:"] +
+                                [f"  line {s['line']}: {s['name']} = {json.dumps(s['value'])}" for s in steps if s["kind"] == "set"] +
+                                ["", "the whole script:"] + [f"  {s['line']:>3}  {s['text']}" for s in steps])
+            decision = self.approver.ask({"action": "write", "address": connection.address, "protocol": connection.protocol,
+                                          "values": "a test script writing " + ", ".join(sets), "command": command})
             if decision.get("scope") == "session":  # "these values only" covers this script and nothing after it
                 connection.granted_until = time.monotonic() + 60 * decision.get("minutes", 10)
         results = []

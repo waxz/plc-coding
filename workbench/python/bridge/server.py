@@ -238,9 +238,20 @@ class Bridge:
             words += ["--target", target]
         for question, choice in (answers or {}).items():
             words += ["--answer", f"{question}={choice}"]
-        details = {"address": address, "device": device, "interface": interface,
+        project = request(["project", "info"])
+        project = (project.get("data") or {}).get("path", "?") if not project.get("code") else "?"
+        details = {"address": address, "device": device, "interface": interface, "project": project,
                    "what": "hardware and software" if hardware else "software changes" if changes else "all software",
                    "may stop the CPU": bool(allow_stop), "answers": answers or {}, "trust unknown certificate": trust_plc}
+        shown = " ".join(f'"{w}"' if " " in w else w for w in ["tia"] + words)
+        details["command"] = "\n".join([
+            f"project:    {project}",
+            f"PLC:        {device} at {address}",
+            f"interface:  {interface}",
+            f"download:   {details['what']}" + (", the CPU may be stopped" if allow_stop else ""),
+            *([f"answers:    " + ", ".join(f"{q}={c}" for q, c in (answers or {}).items())] if answers else []),
+            *(["certificate: an unknown PLC certificate will be trusted"] if trust_plc else []),
+            "", "command:", f"  {shown}"])
         if self.plc is None:
             raise Denied("tag access and approvals are not set up on this bridge")
         verdict = self.plc.confirm_download(details)

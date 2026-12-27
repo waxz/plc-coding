@@ -196,7 +196,7 @@ For a real PLC, a script that writes asks once, and the grant then covers the sc
 
 `tia reach` therefore shows TIA's view: whether going online works. It does not show which adapter carries the traffic.
 
-**The confirmation** (`DesktopApprover`): a window on the PC's screen with the details:
+**The confirmation** (`DesktopApprover`): a simple Allow/Deny window on the PC's screen. It shows **exactly what will run**: for a write, each tag `current -> new`; for a script, every write and the whole script; for a download, the project, PLC, address, interface, what is downloaded, the answers to TIA's questions, and the complete tia-cli command. Deny has the focus; Esc, closing the window, or no answer within 5 minutes deny. Earlier details listed for the window:
 - the action, address, values, or what will be downloaded;
 - whether the CPU may stop;
 - the answers to TIA's download questions.
