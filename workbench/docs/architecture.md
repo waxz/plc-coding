@@ -12,7 +12,11 @@ plc-coding lets a programmer, with an AI assistant, work on a PLC project from a
 
 It is generic. Each vendor is an **adapter**. Siemens TIA Portal is the first, with `tia.exe` (tia-cli) as its backend on the Windows PC.
 
-**Rule zero:** a human programmer authors every change. The AI drafts and checks, and never downloads to a PLC. Nothing in plc-coding downloads. A person does that in the vendor's tool, after reviewing.
+**Rule zero:** a human programmer authors every change; the AI drafts and checks.
+
+**Changing a PLC:**
+- **PLCSIM Advanced** simulators may be downloaded to and written by the tools, through the bridge. They are where changes are tested.
+- **A real PLC** is changed only after **a person confirms at the TIA PC's screen**, by typing the PLC's address, for every download and for writes. A confirmation cannot be given over the bridge.
 
 ## Components
 
@@ -57,6 +61,9 @@ The Windows side is described in [siemens-adapter.md](siemens-adapter.md), and s
 | `status` | lists files changed, new or removed since the last pull or push | no |
 | `push` | verify → plan → backup (project archive) → only what changed, in order → compile → save. Refused when verify finds errors (`--force` overrides); an import failure or a compile error stops it and nothing is saved | yes |
 | `compile` | compiles in the vendor tool; its messages become log entries | yes |
+| `deploy` | `push`, then a download through the bridge: to PLCSIM directly, to a real PLC after a person confirms at the PC | yes, and the bridge with `--downloads` |
+
+Testing against the PLC goes through the bridge's tag endpoints (OPC UA by symbol, S7 by address) and test scripts (`python -m bridge test`); see [siemens-adapter.md](siemens-adapter.md#7-plc-access-through-the-bridge).
 
 ```bash
 python -m plcc pull    line1 --project 'C:\Projects\Line1\Line1.ap21' --via https://tia-pc.example.com
@@ -132,13 +139,13 @@ The workflow, folder, manifest, logs, bridge pattern and safety rules stay the s
 
 | Layer | Where | What it stops |
 |---|---|---|
-| No download step | `plcc` | the workflow cannot change a PLC |
+| Target classification and confirmation at the PC | `python/bridge/plc.py` | a download or write to a real PLC that no person confirmed on the PC's screen; PLCSIM goes ahead |
 | `human_only.py` | `tia.Plc.download`, every S7 write of the web monitor | a download or write from a process an AI agent started (`CLAUDECODE` set) |
 | `tia download` guard | `src/TargetCommands.cs` | the same, in tia-cli |
-| Remote mode | `src/Remote.cs` | download, paths outside the roots, `..`, attaching to a person's TIA Portal |
-| Bridge | `python/bridge/server.py` | download (again); requests without the token; two clients in one project |
+| Remote mode | `src/Remote.cs` | download unless started with `--allow-download` (only by the bridge with `--downloads`); paths outside the roots; `..`; attaching to a person's TIA Portal |
+| Bridge | `python/bridge/server.py` | raw download commands; downloads unless started with `--downloads`; requests without the token; two clients in one project; file access outside `plc-coding/` |
 | Cloudflare Access | `cloudflared` checks the Access login before passing a request on | anyone without an Access identity or service token |
-| Claude Code deny rules | `.claude/settings.json` | download commands and the web monitor's write endpoints |
+| Claude Code deny rules | `.claude/settings.json` | direct download commands and the web monitor's write endpoints (the bridge's download is not denied: the person at the PC is its gate) |
 | Push | `plcc/siemens.py` | lost work: backup first, nothing saved on failure, nothing deleted |
 | Out of scope | everywhere | safety (F) programs: human only |
 

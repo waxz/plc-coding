@@ -3,6 +3,11 @@
     python -m bridge login  https://tia-pc.example.com     asks for the secrets (not echoed), saves them, checks
     python -m bridge check  https://tia-pc.example.com     health through Cloudflare Access and the bridge
     python -m bridge forget https://tia-pc.example.com     removes the stored secrets
+    python -m bridge instances https://...                 PLCSIM Advanced instances on the PC
+    python -m bridge read  https://... --address 192.168.0.1 '"Data".speed' ...          (--protocol s7: %MW10 ...)
+    python -m bridge write https://... --address 192.168.0.1 '"Cmd".start=true'
+    python -m bridge test  https://... --address 192.168.0.1 test.txt                    (set / expect / wait)
+    python -m bridge download https://... --project 'C:\\Projects\\X\\X.ap21' --device PLC1 --interface PLCSIM
 """
 import argparse
 import getpass
@@ -51,8 +56,26 @@ def check(url):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m bridge", description=__doc__.split("\n\n")[0])
-    parser.add_argument("action", choices=("login", "check", "forget"))
-    parser.add_argument("url")
+    actions = parser.add_subparsers(dest="action", required=True)
+    for name in ("login", "check", "forget", "instances"):
+        actions.add_parser(name).add_argument("url")
+    for name, text in (("read", "read tags"), ("write", "write tags: TAG=VALUE ..."), ("test", "run a test script")):
+        step = actions.add_parser(name, help=text)
+        step.add_argument("url")
+        step.add_argument("--protocol", choices=("opcua", "s7"), default="opcua")
+        step.add_argument("--address", required=True, help="the PLC's IP address")
+        step.add_argument("--rack", type=int)
+        step.add_argument("--slot", type=int)
+        step.add_argument("--port", type=int)
+        step.add_argument("items", nargs="+", help={"read": "tags", "write": "TAG=VALUE", "test": "script file"}[name])
+    download = actions.add_parser("download", help="download (PLCSIM directly; a real PLC after a person confirms at the PC)")
+    download.add_argument("url")
+    download.add_argument("--project", required=True, help="the project, as a path on the PC")
+    download.add_argument("--device", required=True)
+    download.add_argument("--interface", required=True, help="PC interface, e.g. PLCSIM or an adapter name")
+    download.add_argument("--changes", action="store_true")
+    download.add_argument("--hardware", action="store_true")
+    download.add_argument("--allow-stop", action="store_true")
     arguments = parser.parse_args(argv)
     try:
         if arguments.action == "forget":
@@ -69,10 +92,53 @@ def main(argv=None):
                 "cf_access_client_secret": getpass.getpass("  CF Access client secret: ").strip(),
             }
             print(f"saved to {credentials.save(arguments.url, values)} (readable by you only)")
-        return check(arguments.url)
+            return check(arguments.url)
+        if arguments.action == "check":
+            return check(arguments.url)
+        return plc_action(arguments)
     except credentials.CredentialsError as error:
         print(error, file=sys.stderr)
         return 2
+
+
+def plc_action(arguments):
+    from tia import TiaError
+    from .client import HttpTia
+    try:
+        with HttpTia(arguments.url) as tia:
+            if arguments.action == "instances":
+                print(json.dumps(tia.plc_instances(), indent=1))
+                return 0
+            if arguments.action == "download":
+                tia.run("project", "use", arguments.project)
+                result = tia.download(arguments.device, arguments.interface, changes=arguments.changes,
+                                      hardware=arguments.hardware, allow_stop=arguments.allow_stop)
+                print(tia.notes.strip())
+                print(json.dumps(result, indent=1) if result is not None else "done")
+                return 0
+            options = {k: getattr(arguments, k) for k in ("rack", "slot", "port") if getattr(arguments, k) is not None}
+            with tia.connect_plc(arguments.protocol, arguments.address, **options) as plc:
+                print(f"{plc.protocol} {plc.address}: {plc.kind}", file=sys.stderr)
+                if arguments.action == "read":
+                    for tag, value in plc.read(*arguments.items).items():
+                        print(f"{tag} = {json.dumps(value)}")
+                    return 0
+                if arguments.action == "write":
+                    values = dict(item.split("=", 1) for item in arguments.items)
+                    plc.write(values)
+                    print(f"written: {', '.join(values)}")
+                    return 0
+                result = plc.run(open(arguments.items[0], encoding="utf-8").read())
+                for step in result["results"]:
+                    mark = "ok  " if step.get("ok") else "FAIL"
+                    extra = f" (read {json.dumps(step['read'])})" if "read" in step else ""
+                    extra += f" ({step['error']})" if "error" in step else ""
+                    print(f"{mark} line {step['line']}: {step['text']}{extra}  {step.get('ms', '')} ms")
+                print("passed" if result["passed"] else "FAILED")
+                return 0 if result["passed"] else 1
+    except TiaError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return error.code or 1
 
 
 if __name__ == "__main__":

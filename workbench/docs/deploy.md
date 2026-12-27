@@ -15,6 +15,7 @@ This guide sets up the Windows PC with TIA Portal as plc-coding's Siemens backen
 | C. Cloudflare Tunnel and Access | PC and Cloudflare dashboard | once | 30 min |
 | D. Client machine | Linux, macOS or Windows | once per machine | 5 min |
 | E. Acceptance | both | once, and after changes | 20 min |
+| F. PLC tests: deploy, tags, scripts | both | per test | — |
 
 ## A. Windows PC: build and install
 
@@ -156,6 +157,32 @@ Things to watch and record:
 - whether TIA Portal starts without a desktop;
 - any SimaticML element in a real LAD/FBD export that `sclang` does not know. Add those exports to `examples/` as tests.
 
+## F. PLC tests: deploy code, then interact with the PLC
+
+**On the PC:**
+1. **Start the bridge with downloads on:** `.\remote\start-bridge.ps1 -Downloads`.
+   - Downloads to PLCSIM go ahead.
+   - **For a real PLC, a window appears on this screen.** Type the PLC's address and press Allow, or Deny. Nothing real changes without that.
+2. **Start a PLCSIM Advanced instance** for the test PLC, in **TCP/IP** mode for OPC UA.
+3. **Enable the server you'll use** in the PLC's properties in TIA Portal: OPC UA server, or "Permit access with PUT/GET communication" for S7. Then download once.
+
+**On your machine:**
+```bash
+B=https://tia-pc.example.com
+python -m bridge instances $B                                            # PLCSIM instances and their addresses
+python -m plcc deploy ~/plc/copy --device PLC1 --interface PLCSIM --changes --allow-stop   # push, compile, download
+python -m bridge read  $B --address 192.168.0.130 '"Data".speed' '"Data".run'              # OPC UA, by symbol
+python -m bridge read  $B --protocol s7 --address 192.168.0.130 %MW10 %M0.0                # S7, by address
+python -m bridge write $B --address 192.168.0.130 '"Cmd".start=true'
+python -m bridge test  $B --address 192.168.0.130 tests/start_stop.txt                     # set / expect / wait
+```
+
+**Check the safety:**
+- a write or download to an address that **no** PLCSIM instance owns must bring up the window on the PC;
+- **Deny** must give `denied: ...` here, with nothing changed.
+
+The web monitor shows trends while tests run.
+
 ## Operations
 
 | Task | How |
@@ -178,6 +205,10 @@ Things to watch and record:
 | `the TIA session failed` | TIA Portal ended or could not start (licence, no desktop session) | run the bridge at the desktop; check licences in the Automation License Manager |
 | HTTP 401 | wrong or missing bridge token | `PLC_BRIDGE_TOKEN` must match `bridge.token` |
 | HTTP 409 on lease | another client holds the lease | wait for it to close, or for the idle time (10 min) |
+| `denied: ...` on a write or download | the target is real, and nobody confirmed at the PC (or the bridge has no desktop) | confirm in the window on the PC; check that `instances` lists the simulator's address |
+| `downloads are off on this bridge` | the bridge was not started with `-Downloads` | restart it with `.\remote\start-bridge.ps1 -Downloads` |
+| OPC UA: connection refused, or `BadNodeIdUnknown` | OPC UA server not enabled, PLCSIM not in TCP/IP mode, or a wrong symbol | enable the server and download; symbols are written `"DB".member` |
+| S7: `function refused` or wrong values | PUT/GET off, or an optimized DB | enable PUT/GET; turn optimized access off for that DB, or use OPC UA |
 | A login page or 403 from Cloudflare | Access service token missing or not in the policy | `CF_ACCESS_CLIENT_ID/SECRET`; policy action must be Service Auth |
 | HTTP 502 or 530 | bridge not running, or tunnel down | start the bridge; check the tunnel's health in the dashboard |
 | "outside the folders this remote session may use" | the project or path is not under a root | move the project under `C:\Projects`, or add a root with `-Root` |

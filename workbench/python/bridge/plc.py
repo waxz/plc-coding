@@ -1,0 +1,449 @@
+"""PLC access through the bridge: tags over OPC UA (symbols) or S7 (absolute addresses), test scripts,
+and the decision whether a person must confirm.
+
+Targets:
+- **PLCSIM**: an address that a running PLCSIM Advanced instance on this PC owns. Writes, scripts and
+  downloads go ahead: the simulator is where changes are tested.
+- **real**: any other address. Reading goes ahead. Every download, and writes, wait until a person
+  confirms at this PC's screen (Approver). A confirmation cannot be given over the bridge.
+
+Tags:
+    OPC UA   "Data".speed   "Data".arr[3]   ns=3;s="Data"."speed"         (S7-1200/1500 server, port 4840)
+    S7       %MW10  %MD4:Real  %I0.0  %Q0.1  %DB1.DBW2:Int  %DB1.DBX0.0  (PUT/GET on, DBs not optimized)
+
+Scripts (one step per line, # comment):
+    set "Cmd".start = true
+    expect "Rig".running == true within 2
+    expect "Rig".speed ~ 600 +- 5 within 3
+    wait 0.5
+"""
+import operator
+import re
+import secrets
+import struct
+import threading
+import time
+from dataclasses import dataclass, field
+
+S7_DEFAULT = {"X": "Bool", "": "Bool", "B": "Byte", "W": "Int", "D": "DInt", "L": "LInt"}
+S7_FORMAT = {"Byte": ">B", "USInt": ">B", "SInt": ">b", "Char": ">c", "Word": ">H", "UInt": ">H", "Int": ">h",
+             "DWord": ">I", "UDInt": ">I", "DInt": ">i", "Real": ">f", "Time": ">i", "LWord": ">Q",
+             "ULInt": ">Q", "LInt": ">q", "LReal": ">d"}
+OPERATORS = {"==": operator.eq, "!=": operator.ne, ">=": operator.ge, "<=": operator.le, ">": operator.gt, "<": operator.lt}
+NAME = r'("[^"]*"(?:\.[^\s=<>!~]+)?|[^\s=<>!~]+)'
+SIEMENS_URI = "http://www.siemens.com/simatic-s7-opcua"
+MAX_SECONDS = 600
+APPROVAL_SECONDS = 300
+
+
+class Denied(Exception):
+    """A person did not confirm, or no person can confirm here."""
+
+
+# ---- who may decide ----
+
+class NoPerson:
+    """Where nobody can confirm (no desktop): anything that needs a person is refused."""
+
+    def ask(self, request, timeout=APPROVAL_SECONDS):
+        raise Denied("this needs a person to confirm at the PC, and the bridge has no desktop to ask on")
+
+
+class DesktopApprover:
+    """A window on the PC's screen. The person types the PLC's address to allow, so a reflex click is
+    not enough; closing the window, or no answer within the time, denies."""
+
+    def ask(self, request, timeout=APPROVAL_SECONDS):
+        import tkinter as tk
+        decision = {"allow": False, "scope": "once", "minutes": 0}
+        root = tk.Tk()
+        root.title("plc-coding: confirm a change to a real PLC")
+        root.attributes("-topmost", True)
+        text = "\n".join(f"{k}: {v}" for k, v in request.items() if k != "address")
+        tk.Label(root, text=f"A remote client asks to change the PLC at {request['address']}",
+                 font=("Segoe UI", 12, "bold")).pack(padx=16, pady=(16, 4), anchor="w")
+        tk.Label(root, text=text, justify="left", font=("Consolas", 10)).pack(padx=16, pady=4, anchor="w")
+        tk.Label(root, text=f"Type the PLC's address ({request['address']}) to allow:").pack(padx=16, anchor="w")
+        typed = tk.Entry(root, width=30)
+        typed.pack(padx=16, pady=4, anchor="w")
+        scope = tk.StringVar(value="once")
+        if request.get("action") == "write":
+            tk.Radiobutton(root, text="these values only", variable=scope, value="once").pack(padx=16, anchor="w")
+            tk.Radiobutton(root, text="all writes on this connection for 10 minutes", variable=scope,
+                           value="session").pack(padx=16, anchor="w")
+
+        def allow():
+            if typed.get().strip() == request["address"]:
+                decision.update(allow=True, scope=scope.get(), minutes=10 if scope.get() == "session" else 0)
+                root.destroy()
+            else:
+                typed.delete(0, "end")
+
+        buttons = tk.Frame(root)
+        buttons.pack(padx=16, pady=12, anchor="e")
+        tk.Button(buttons, text="Deny", width=10, command=root.destroy).pack(side="right", padx=4)
+        tk.Button(buttons, text="Allow", width=10, command=allow).pack(side="right", padx=4)
+        root.after(int(timeout * 1000), root.destroy)
+        root.mainloop()
+        if not decision["allow"]:
+            raise Denied(f"not confirmed at the PC (denied, closed, or no answer within {timeout} s)")
+        return decision
+
+
+def default_approver():
+    try:
+        import tkinter
+        tkinter.Tk().destroy()  # a desktop is there
+        return DesktopApprover()
+    except Exception:
+        return NoPerson()
+
+
+# ---- which PLC is which ----
+
+class Targets:
+    """PLCSIM or real, from the running PLCSIM Advanced instances on this PC."""
+
+    def __init__(self, instances=None):
+        self._instances = instances or plcsim_instances
+
+    def addresses(self):
+        try:
+            return {a for i in self._instances() for a in i.get("addresses", [])}
+        except Exception:
+            return set()
+
+    def kind(self, address, interface=None):
+        if interface is not None:
+            name = interface.strip().upper()
+            if name == "PLCSIM":
+                return "plcsim"  # the softbus reaches simulators only
+            if "PLCSIM" not in name:
+                return "real"  # a physical adapter can reach a real PLC with any address
+        return "plcsim" if address in self.addresses() else "real"
+
+
+def plcsim_instances():
+    """[{name, state, addresses}] of PLCSIM Advanced on this PC; [] where it is not installed."""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    try:
+        from vscode_bridge import plcsim
+        return plcsim("list", None)
+    except Exception:
+        return []
+
+
+# ---- links ----
+
+def s7_tag(text):
+    """(area, db, start byte, bit, type) of %MW10, %MD4:Real, %DB1.DBX0.0 ..."""
+    from sclang.addresses import read
+    address, _, wanted = text.partition(":")
+    where, problem = read(address)
+    if problem or where is None:
+        raise ValueError(problem or f"{text}: an S7 tag is an absolute address such as %MW10 or %DB1.DBX0.0")
+    letter = re.match(r"%\s*(?:DB\d+\.DB([XBWDL])|[IQMEA]([XBWDL]?))", address.strip().upper())
+    size = (letter.group(1) or letter.group(2) or "") if letter else ""
+    type_name = wanted.strip() or S7_DEFAULT[size]
+    if where.bits == 1 and type_name != "Bool":
+        raise ValueError(f"{text}: a bit address is a Bool")
+    if type_name != "Bool" and struct.calcsize(S7_FORMAT[type_name]) * 8 != where.bits:
+        raise ValueError(f"{text}: {type_name} does not fit a {where.bits}-bit address")
+    return where.area, where.db, where.first // 8, where.first % 8, type_name
+
+
+def convert(value, type_name):
+    """A JSON value (or text) as the given type."""
+    if type_name in ("Bool", "Boolean"):
+        if isinstance(value, str):
+            if value.strip().lower() in ("true", "1"):
+                return True
+            if value.strip().lower() in ("false", "0"):
+                return False
+            raise ValueError(f"{value!r} is not a Bool")
+        return bool(value)
+    if type_name in ("Real", "LReal", "Float", "Double"):
+        return float(value)
+    if type_name in ("String", "WString"):
+        return str(value)
+    return int(value) if not isinstance(value, str) else int(value.strip(), 0)
+
+
+class S7Link:
+    AREAS = {"I": "PE", "Q": "PA", "M": "MK", "DB": "DB"}
+
+    def __init__(self, address, rack=0, slot=1, port=102, client=None):
+        if client is None:
+            from snap7.client import Client
+            client = Client()
+            client.connect(address, int(rack), int(slot), int(port))
+        self.client = client
+
+    def _area(self, area):
+        from snap7.type import Area
+        return getattr(Area, self.AREAS[area])
+
+    def read(self, tags):
+        values = {}
+        for tag in tags:
+            area, db, byte, bit, type_name = s7_tag(tag)
+            if type_name == "Bool":
+                values[tag] = bool(self.client.read_area(self._area(area), db, byte, 1)[0] >> bit & 1)
+            else:
+                data = self.client.read_area(self._area(area), db, byte, struct.calcsize(S7_FORMAT[type_name]))
+                value = struct.unpack(S7_FORMAT[type_name], bytes(data))[0]
+                values[tag] = value.decode("latin-1") if isinstance(value, bytes) else value
+        return values
+
+    def write(self, values):
+        from snap7.type import WordLen
+        for tag, value in values.items():
+            area, db, byte, bit, type_name = s7_tag(tag)
+            if type_name == "Bool":  # a bit write, so that the neighbours are not touched
+                self.client.write_area(self._area(area), db, byte * 8 + bit,
+                                       bytearray([1 if convert(value, "Bool") else 0]), WordLen.Bit)
+            else:
+                packed = struct.pack(S7_FORMAT[type_name], convert(value, type_name) if type_name != "Char"
+                                     else str(value).encode("latin-1")[:1])
+                self.client.write_area(self._area(area), db, byte, bytearray(packed))
+
+    def close(self):
+        try:
+            self.client.disconnect()
+        except Exception:
+            pass
+
+
+class OpcUaLink:
+    def __init__(self, address, port=4840, url=None, user=None, password=None, client=None):
+        if client is None:
+            from asyncua.sync import Client
+            client = Client(url or f"opc.tcp://{address}:{int(port)}")
+            if user:
+                client.set_user(user)
+                client.set_password(password or "")
+            client.connect()
+        self.client = client
+        try:
+            self.namespace = client.get_namespace_index(SIEMENS_URI)
+        except Exception:
+            self.namespace = 3  # where S7-1200/1500 keep the PLC's tags
+
+    def node(self, tag):
+        from asyncua import ua  # asyncua 3 takes NodeIds only, not text
+        if tag.startswith("ns="):
+            return self.client.get_node(ua.NodeId.from_string(tag))
+        parts = re.findall(r'"[^"]*"|[^."]+', tag)  # "Data".speed -> "Data"."speed"
+        quoted = ".".join(p if p.startswith('"') else f'"{p}"' if not re.fullmatch(r"\w+\[\d+\]", p)
+                          else '"{}"[{}]'.format(*re.fullmatch(r"(\w+)\[(\d+)\]", p).groups()) for p in parts)
+        return self.client.get_node(ua.NodeId(quoted, self.namespace))
+
+    def read(self, tags):
+        return {tag: _plain(self.node(tag).read_value()) for tag in tags}
+
+    def write(self, values):
+        from asyncua import ua
+        for tag, value in values.items():
+            node = self.node(tag)
+            variant = node.read_data_type_as_variant_type()
+            kind = {ua.VariantType.Boolean: "Bool", ua.VariantType.Float: "Real", ua.VariantType.Double: "LReal",
+                    ua.VariantType.String: "String"}.get(variant, "Int")
+            # without timestamps: S7-1200/1500 servers refuse a write that carries a SourceTimestamp
+            node.write_data_value(ua.DataValue(ua.Variant(convert(value, kind), variant)))
+
+    def close(self):
+        try:
+            self.client.disconnect()
+        except Exception:
+            pass
+
+
+def _plain(value):
+    if isinstance(value, (bool, int, float, str)) or value is None:
+        return value
+    if isinstance(value, (list, tuple)):
+        return [_plain(v) for v in value]
+    return str(value)
+
+
+def open_link(protocol, address, options):
+    if protocol == "s7":
+        return S7Link(address, **{k: options[k] for k in ("rack", "slot", "port") if k in options})
+    if protocol == "opcua":
+        return OpcUaLink(address, **{k: options[k] for k in ("port", "url", "user", "password") if k in options})
+    raise ValueError("protocol: opcua or s7")
+
+
+# ---- scripts ----
+
+def parse_script(script):
+    steps = []
+    for number, line in enumerate(script.splitlines(), 1):
+        text = re.sub(r"(^|\s)#.*$", "", line).strip()  # "#" after a space starts a comment
+        if not text:
+            continue
+        step = {"line": number, "text": text}
+        if found := re.fullmatch(rf"set\s+{NAME}\s*=\s*(.+)", text):
+            step.update(kind="set", name=found[1], value=_literal(found[2]))
+        elif found := re.fullmatch(r"wait\s+(\S+)", text):
+            step.update(kind="wait", seconds=_seconds(found[1]))
+        elif found := re.fullmatch(rf"expect\s+{NAME}\s*~\s*(\S+)\s*\+-\s*(\S+)(?:\s+within\s+(\S+))?", text):
+            step.update(kind="near", name=found[1], value=float(found[2]), tolerance=float(found[3]),
+                        seconds=_seconds(found[4] or "1"))
+        elif found := re.fullmatch(rf"expect\s+{NAME}\s*(==|!=|>=|<=|>|<)\s*(.+?)(?:\s+within\s+(\S+))?", text):
+            step.update(kind="compare", name=found[1], operator=found[2], value=_literal(found[3]),
+                        seconds=_seconds(found[4] or "1"))
+        else:
+            raise ValueError(f"line {number}: expected set NAME = VALUE | expect NAME OP VALUE [within S] | "
+                             "expect NAME ~ V +- T [within S] | wait S")
+        steps.append(step)
+    if not steps:
+        raise ValueError("the script has no steps")
+    return steps
+
+
+def _literal(text):
+    text = text.strip()
+    if text.lower() in ("true", "false"):
+        return text.lower() == "true"
+    try:
+        return int(text, 0)
+    except ValueError:
+        pass
+    try:
+        return float(text)
+    except ValueError:
+        return text.strip('"\'')
+
+
+def _seconds(text):
+    value = float(text)
+    if not 0 <= value <= MAX_SECONDS:
+        raise ValueError(f"a time is between 0 and {MAX_SECONDS} seconds")
+    return value
+
+
+def _same(actual, expected):
+    if isinstance(actual, bool) or isinstance(expected, bool):
+        return actual, convert(expected, "Bool") if not isinstance(expected, bool) else expected
+    if isinstance(actual, (int, float)) and isinstance(expected, (int, float)):
+        return actual, expected
+    return str(actual), str(expected)
+
+
+# ---- the service the bridge calls ----
+
+@dataclass
+class Connection:
+    protocol: str
+    address: str
+    kind: str
+    link: object
+    granted_until: float = 0.0
+    log: list = field(default_factory=list)
+
+
+class PlcService:
+    def __init__(self, targets=None, approver=None, opener=open_link, poll=0.02):
+        self.targets = targets or Targets()
+        self.approver = approver or NoPerson()
+        self.opener = opener
+        self.poll = poll
+        self.connections = {}
+        self._lock = threading.Lock()
+
+    def instances(self):
+        return self.targets._instances() if hasattr(self.targets, "_instances") else []
+
+    def connect(self, protocol, address, **options):
+        if not re.fullmatch(r"[A-Za-z0-9.\-:]+", address or ""):
+            raise ValueError("address: an IP address or host name")
+        link = self.opener(protocol, address, options)
+        key = secrets.token_hex(8)
+        kind = self.targets.kind(address)
+        with self._lock:
+            self.connections[key] = Connection(protocol, address, kind, link)
+        return {"id": key, "kind": kind, "protocol": protocol, "address": address}
+
+    def _get(self, key):
+        found = self.connections.get(key)
+        if found is None:
+            raise ValueError("no such connection (connect first)")
+        return found
+
+    def read(self, key, tags):
+        return self._get(key).link.read(list(tags))
+
+    def _may_write(self, connection, what):
+        if connection.kind == "plcsim" or connection.granted_until > time.monotonic():
+            return
+        decision = self.approver.ask({"action": "write", "address": connection.address, "protocol": connection.protocol,
+                                      "values": what})
+        if decision.get("scope") == "session":
+            connection.granted_until = time.monotonic() + 60 * decision.get("minutes", 10)
+
+    def write(self, key, values):
+        connection = self._get(key)
+        self._may_write(connection, values)
+        connection.link.write(dict(values))
+        return {"written": list(values)}
+
+    def run(self, key, script):
+        connection = self._get(key)
+        steps = parse_script(script)
+        sets = {s["name"]: s["value"] for s in steps if s["kind"] == "set"}
+        if sets and connection.kind == "real" and connection.granted_until <= time.monotonic():
+            decision = self.approver.ask({"action": "write", "address": connection.address,
+                                          "protocol": connection.protocol, "values": f"a test script writing {sets}"})
+            connection.granted_until = time.monotonic() + 60 * max(decision.get("minutes", 0), 10)
+        results = []
+        for step in steps:
+            started = time.monotonic()
+            result = {"line": step["line"], "text": step["text"]}
+            try:
+                if step["kind"] == "set":
+                    connection.link.write({step["name"]: step["value"]})
+                    result.update(ok=True)
+                elif step["kind"] == "wait":
+                    time.sleep(step["seconds"])
+                    result.update(ok=True)
+                else:
+                    end = started + step["seconds"]
+                    while True:
+                        actual = connection.link.read([step["name"]])[step["name"]]
+                        if step["kind"] == "near":
+                            ok = isinstance(actual, (int, float)) and abs(actual - step["value"]) <= step["tolerance"]
+                        else:
+                            a, e = _same(actual, step["value"])
+                            ok = OPERATORS[step["operator"]](a, e)
+                        if ok or time.monotonic() >= end:
+                            break
+                        time.sleep(self.poll)
+                    result.update(ok=ok, read=actual)
+            except Exception as error:
+                result.update(ok=False, error=str(error))
+                results.append(result)
+                break
+            result["ms"] = round((time.monotonic() - started) * 1000)
+            results.append(result)
+        passed = all(r.get("ok") for r in results) and len(results) == len(steps)
+        return {"passed": passed, "results": results}
+
+    def disconnect(self, key):
+        connection = self.connections.pop(key, None)
+        if connection:
+            connection.link.close()
+        return {}
+
+    def close_all(self):
+        for key in list(self.connections):
+            self.disconnect(key)
+
+    def confirm_download(self, details):
+        """Raises Denied unless the target is PLCSIM or a person confirms."""
+        if self.targets.kind(details["address"], details.get("interface")) == "plcsim":
+            return "plcsim"
+        self.approver.ask({"action": "download", **details})
+        return "real, confirmed"

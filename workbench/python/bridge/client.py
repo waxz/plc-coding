@@ -79,6 +79,35 @@ class HttpTia(RemoteTia):
                 return found["reply"]
         raise TiaError(f"no answer from TIA within {self.timeout} s ({' '.join(map(str, words[:2]))})")
 
+    # ---- PLC access (bridge/plc.py): tags, scripts, download ----
+    def _job(self, path, body=None, method="POST"):
+        job = self._call(method, path, body)["id"]
+        deadline = time.monotonic() + self.timeout
+        while time.monotonic() < deadline:
+            found = self._call("GET", f"/v1/commands/{job}?wait={self.poll}")
+            if found.get("state") == "done":
+                reply = found["reply"]
+                if reply.get("code"):
+                    raise TiaError(reply.get("err") or "failed", reply["code"], reply.get("out", ""), reply.get("data"))
+                self.notes = reply.get("err") or ""
+                return reply.get("data")
+        raise TiaError(f"no answer within {self.timeout} s ({path})")
+
+    def plc_instances(self):
+        """The PLCSIM Advanced instances on the PC: [{name, state, addresses}]."""
+        return self._job("/v1/plc/instances", method="GET")
+
+    def connect_plc(self, protocol, address, **options):
+        """A tag connection: protocol "opcua" (symbols) or "s7" (absolute addresses)."""
+        found = self._job("/v1/plc/connect", {"protocol": protocol, "address": address, **options})
+        return PlcConnection(self, found)
+
+    def download(self, device, interface, **options):
+        """Download through the bridge (started with --downloads): PLCSIM goes ahead, a real PLC waits
+        for a person to confirm at the PC. options: mode, changes, hardware, allow_stop, start, target,
+        trust_plc, answers."""
+        return self._job("/v1/plc/download", {"device": device, "interface": interface, **options})
+
     def close(self):
         if self.lease is None:
             return
@@ -97,3 +126,34 @@ class HttpTia(RemoteTia):
 
 
 LONG_ENOUGH = 60  # one HTTP exchange; the server answers a wait after at most 25 s
+
+
+class PlcConnection:
+    """Tags of one PLC through the bridge. kind is "plcsim" or "real" (writes to a real PLC wait for a
+    person to confirm at the PC)."""
+
+    def __init__(self, tia, found):
+        self.tia, self.id = tia, found["id"]
+        self.kind, self.protocol, self.address = found["kind"], found["protocol"], found["address"]
+
+    def read(self, *tags):
+        return self.tia._job("/v1/plc/read", {"id": self.id, "tags": list(tags)})
+
+    def write(self, values=None, **more):
+        return self.tia._job("/v1/plc/write", {"id": self.id, "values": {**(values or {}), **more}})
+
+    def run(self, script):
+        """A test script (set / expect / wait), run on the PC: {"passed", "results"}."""
+        return self.tia._job("/v1/plc/run", {"id": self.id, "script": script})
+
+    def close(self):
+        try:
+            self.tia._job("/v1/plc/disconnect", {"id": self.id})
+        except TiaError:
+            pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exception):
+        self.close()

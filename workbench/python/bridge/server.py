@@ -59,8 +59,10 @@ SESSIONS = "plc-coding"
 class Bridge:
     """The state behind the HTTP handler: one TIA session, one lease, a queue of jobs."""
 
-    def __init__(self, start, token, idle=600):
+    def __init__(self, start, token, idle=600, plc=None, downloads=False):
         self._start = start  # () -> object with _request(words) -> reply dict, and close()
+        self.plc = plc  # bridge.plc.PlcService, or None: no tag access
+        self.downloads = downloads  # whether /v1/plc/download exists (tia.exe then runs with --allow-download)
         self._token = token.encode()
         self.idle = idle
         self._tia = None
@@ -70,7 +72,9 @@ class Bridge:
         self.jobs = {}
         self._queue = queue.Queue()
         self._done = threading.Condition()
+        self._plc_queue = queue.Queue()  # tag access must not wait behind TIA Portal
         threading.Thread(target=self._work, daemon=True).start()
+        threading.Thread(target=self._work_plc, daemon=True).start()
         threading.Thread(target=self._watch, daemon=True).start()
 
     # -- who may ask --
@@ -104,6 +108,8 @@ class Bridge:
     def _end_lease(self):
         self.lease = None
         self.submit(["project", "close"], internal=True)  # the next client starts on no project
+        if self.plc is not None:
+            self.call(self.plc.close_all)  # and with no PLC connection, and no write permission, left over
 
     def _watch(self):
         while True:
@@ -133,28 +139,67 @@ class Bridge:
             return {"state": "done", "reply": found["reply"]}
         return found and {"state": found["state"]}
 
+    def call(self, function, *args, tia=False, **kwargs):
+        """A job that runs a function: on the TIA worker (tia=True, it gets the request function first)
+        or on the PLC worker. Its reply has the shape of a tia reply."""
+        job = uuid.uuid4().hex
+        self.jobs[job] = {"state": "queued", "words": [getattr(function, "__name__", "call")], "created": time.time()}
+        (self._queue if tia else self._plc_queue).put((job, (function, args, kwargs)))
+        return job
+
+    def _finish(self, job, reply):
+        with self._done:
+            if job in self.jobs:
+                self.jobs[job].update(state="done", reply=reply, finished=time.time())
+            self._done.notify_all()
+        self._forget_old()
+
+    def _work_plc(self):
+        from .plc import Denied
+        while True:
+            job, (function, args, kwargs) = self._plc_queue.get()
+            if job in self.jobs:
+                self.jobs[job]["state"] = "running"
+            try:
+                reply = {"code": 0, "out": "", "err": "", "data": function(*args, **kwargs)}
+            except Denied as error:
+                reply = {"code": 3, "out": "", "err": f"denied: {error}", "data": None}
+            except (ValueError, KeyError, TypeError) as error:
+                reply = {"code": 2, "out": "", "err": str(error), "data": None}
+            except Exception as error:  # the PLC is unreachable, refused, or the library failed
+                reply = {"code": 1, "out": "", "err": f"{type(error).__name__}: {error}", "data": None}
+            self._finish(job, reply)
+
+    def _request(self, words):
+        if self._tia is None:
+            self._tia = self._start()
+        return self._tia._request(words)
+
     def _work(self):
         while True:
             job, words = self._queue.get()
             if job in self.jobs:
                 self.jobs[job]["state"] = "running"
             try:
-                if self._tia is None:
-                    self._tia = self._start()
-                reply = self._tia._request(words)
+                if isinstance(words, tuple):  # a function job on the TIA worker (download)
+                    function, args, kwargs = words
+                    reply = function(self._request, *args, **kwargs)
+                else:
+                    reply = self._request(words)
             except Exception as error:  # the session ended or could not start: next job starts afresh
-                reply = {"code": 1, "out": "", "err": f"the TIA session failed: {error}", "data": None}
+                denied = type(error).__name__ == "Denied"
+                reply = {"code": 3 if denied else 1, "out": "", "data": None,
+                         "err": f"denied: {error}" if denied else f"the TIA session failed: {error}"}
+                if denied:
+                    self._finish(job, reply)
+                    continue
                 tia, self._tia = self._tia, None
                 if tia is not None:
                     try:
                         tia.close()
                     except Exception:
                         pass
-            with self._done:
-                if job in self.jobs:
-                    self.jobs[job].update(state="done", reply=reply, finished=time.time())
-                self._done.notify_all()
-            self._forget_old()
+            self._finish(job, reply)
 
     def _forget_old(self):
         old = time.time() - 3600
@@ -165,8 +210,41 @@ class Bridge:
         return {"ok": True, "tia": "running" if self._tia is not None else "stopped", "lease": self.lease is not None}
 
     def close(self):
+        if self.plc is not None:
+            self.plc.close_all()
         if self._tia is not None:
             self._tia.close()
+
+    # -- download: PLCSIM goes ahead, a real PLC only after a person confirms at this PC --
+    def download(self, request, device, interface, mode="PN/IE", changes=False, hardware=False,
+                 allow_stop=False, start=True, target=None, trust_plc=False, answers=None):
+        from .plc import Denied
+        found = request(["devices"])
+        if found.get("code"):
+            return found
+        address = next((a["address"] for d in found["data"] or [] for item in d.get("items", [])
+                        if item.get("name") == device for a in item.get("addresses", []) if a.get("address")), None)
+        if address is None:
+            return {"code": 2, "out": "", "err": f"no PLC named {device} with an IP address in the project", "data": None}
+        words = ["download", "--device", device, "--mode", mode, "--interface", interface, "--yes"]
+        for flag, wanted in (("--changes", changes), ("--hardware", hardware), ("--allow-stop", allow_stop),
+                             ("--no-start", not start), ("--trust-plc", trust_plc)):
+            if wanted:
+                words.append(flag)
+        if target:
+            words += ["--target", target]
+        for question, choice in (answers or {}).items():
+            words += ["--answer", f"{question}={choice}"]
+        details = {"address": address, "device": device, "interface": interface,
+                   "what": "hardware and software" if hardware else "software changes" if changes else "all software",
+                   "may stop the CPU": bool(allow_stop), "answers": answers or {}, "trust unknown certificate": trust_plc}
+        if self.plc is None:
+            raise Denied("tag access and approvals are not set up on this bridge")
+        verdict = self.plc.confirm_download(details)
+        reply = request(words)
+        reply.setdefault("data", None)
+        reply["err"] = f"target: {address} ({verdict})\n" + (reply.get("err") or "")
+        return reply
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -217,11 +295,43 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(202, {"id": self.bridge.submit(words)})
             except PermissionError as error:
                 return self.reply(403, {"error": str(error)})
+        if parts[:1] == ["plc"] and self.command in ("GET", "POST"):
+            return self.plc_route(parts[1:])
         if len(parts) == 2 and parts[0] == "commands" and self.command == "GET":
             wait = float(parse_qs(url.query).get("wait", ["0"])[0])
             found = self.bridge.wait(parts[1], wait)
             return self.reply(200, found) if found else self.reply(404, {"error": "no such job"})
         return self.reply(404, {"error": "not found"})
+
+    def plc_route(self, parts):
+        bridge = self.bridge
+        if bridge.plc is None:
+            return self.reply(404, {"error": "tag access is not set up on this bridge"})
+        body = self.body() if self.command == "POST" else {}
+        action = parts[0] if parts else ""
+        service = bridge.plc
+        calls = {
+            "instances": lambda: (service.instances, (), {}),
+            "connect": lambda: (service.connect, (body["protocol"], body["address"]),
+                                {k: v for k, v in body.items() if k in ("rack", "slot", "port", "url", "user", "password")}),
+            "read": lambda: (service.read, (body["id"], list(body["tags"])), {}),
+            "write": lambda: (service.write, (body["id"], dict(body["values"])), {}),
+            "run": lambda: (service.run, (body["id"], str(body["script"])), {}),
+            "disconnect": lambda: (service.disconnect, (body["id"],), {}),
+        }
+        if action == "download":
+            if not bridge.downloads:
+                return self.reply(403, {"error": "downloads are off on this bridge (start it with --downloads)"})
+            keys = ("mode", "changes", "hardware", "allow_stop", "start", "target", "trust_plc", "answers")
+            return self.reply(202, {"id": bridge.call(bridge.download, body["device"], body["interface"], tia=True,
+                                                      **{k: body[k] for k in keys if k in body})})
+        if action not in calls:
+            return self.reply(404, {"error": "plc: instances, connect, read, write, run, disconnect, download"})
+        try:
+            function, args, kwargs = calls[action]()
+        except KeyError as error:
+            return self.reply(400, {"error": f"missing {error.args[0]}"})
+        return self.reply(202, {"id": bridge.call(function, *args, **kwargs)})
 
     def handle_one(self):
         try:
@@ -237,11 +347,12 @@ def make_server(bridge, port=8765, host="127.0.0.1"):
     return ThreadingHTTPServer((host, port), handler)
 
 
-def tia_starter(exe, root, command=None):
+def tia_starter(exe, root, command=None, downloads=False):
     def start():
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
         from tia import Tia
-        return Tia(no_save=True, command=[*(command or [exe]), "--remote", "--root", root])
+        allow = ["--allow-download"] if downloads else []
+        return Tia(no_save=True, command=[*(command or [exe]), "--remote", "--root", root, *allow])
     return start
 
 
@@ -253,6 +364,9 @@ def main(argv=None):
     parser.add_argument("--new-token", metavar="FILE", help="write a new random token to FILE and stop")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--idle", type=int, default=600, help="seconds before an unused lease ends")
+    parser.add_argument("--downloads", action="store_true",
+                        help="allow downloads: to PLCSIM directly, to a real PLC only after a person confirms here")
+    parser.add_argument("--no-plc", action="store_true", help="no tag access (OPC UA, S7) through the bridge")
     arguments = parser.parse_args(argv)
     if arguments.new_token:
         token = secrets.token_urlsafe(32)
@@ -264,7 +378,13 @@ def main(argv=None):
     token = Path(arguments.token_file).read_text(encoding="utf-8").strip()
     if len(token) < 32:
         parser.error("the token is too short: create one with --new-token")
-    bridge = Bridge(tia_starter(arguments.exe, arguments.root), token, arguments.idle)
+    plc = None
+    if not arguments.no_plc:
+        from .plc import PlcService, default_approver
+        plc = PlcService(approver=default_approver())
+        print(f"tag access on; a person confirms here with: {type(plc.approver).__name__}", file=sys.stderr)
+    bridge = Bridge(tia_starter(arguments.exe, arguments.root, downloads=arguments.downloads), token,
+                    arguments.idle, plc=plc, downloads=arguments.downloads)
     server = make_server(bridge, arguments.port)
     print(f"bridge on http://127.0.0.1:{arguments.port}, tia: {arguments.exe}, roots: {arguments.root}", file=sys.stderr)
     try:

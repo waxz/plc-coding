@@ -8,6 +8,7 @@
   2. Builds tia.exe and tia.core.dll (Release), and runs the C# tests (tests\, no TIA Portal needed).
   3. Runs the Python tests (python\test_*.py), with a stand-in for tia.exe: no TIA Portal, no network.
   4. Installs tia.exe to -Destination with install.ps1, so TIA's approval stays across updates.
+  4b. Installs asyncua and python-snap7 (tag access over OPC UA and S7), unless -SkipPlcLibraries.
   5. Creates the bridge's folders and, once, its token (readable by you only), in
      %LOCALAPPDATA%\plc-coding, outside the folders the remote side may use.
 
@@ -28,7 +29,8 @@ param(
     [string] $Python = '',
     [switch] $SkipTests,
     [switch] $SkipPythonTests,
-    [switch] $RotateToken
+    [switch] $RotateToken,
+    [switch] $SkipPlcLibraries
 )
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -77,6 +79,14 @@ if (-not $Python) { throw 'Python 3.9 or newer is missing: install it from https
 $version = & $Python @pythonArgs -c "import sys; print('%d.%d' % sys.version_info[:2])"
 if ([version]$version -lt [version]'3.9') { throw "Python $version is too old: 3.9 or newer is needed." }
 Ok "Python $version ($Python)"
+
+# ---------------------------------------------------------------- PLC libraries for the bridge
+if (-not $SkipPlcLibraries) {
+    Step 'Python libraries for tag access (OPC UA: asyncua, S7: python-snap7)'
+    & $Python @pythonArgs -m pip install --user --upgrade --quiet asyncua python-snap7
+    if ($LASTEXITCODE -eq 0) { Ok 'asyncua and python-snap7 installed' }
+    else { Fail 'pip could not install asyncua and python-snap7: tag access through the bridge will not work' }
+}
 
 # ---------------------------------------------------------------- 2. build and C# tests
 Step 'Build tia.exe (Release)'

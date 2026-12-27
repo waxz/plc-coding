@@ -24,6 +24,15 @@ def main(argv=None):
     pull.add_argument("--vendor", default="siemens")
     pull.add_argument("--project", required=True, help="the project, as a path where the vendor tool runs")
     pull.add_argument("--via", default="local", help="local | https://bridge | ssh:user@host")
+    deploy = steps.add_parser("deploy", help="push, then download through the bridge (a real PLC: a person confirms at the PC)")
+    deploy.add_argument("folder")
+    deploy.add_argument("--device", required=True, help="the PLC, as named in the project")
+    deploy.add_argument("--interface", required=True, help="PC interface on the PC: PLCSIM, or an adapter's name")
+    deploy.add_argument("--changes", action="store_true", help="only the changed software")
+    deploy.add_argument("--hardware", action="store_true", help="hardware and software")
+    deploy.add_argument("--allow-stop", action="store_true", help="the CPU may be stopped for the download")
+    deploy.add_argument("--force", action="store_true")
+    deploy.add_argument("--via")
     for name, text in (("verify", "check the folder offline"), ("status", "what changed since the pull"),
                        ("push", "changes -> project, after a backup"), ("compile", "compile in the vendor tool")):
         step = steps.add_parser(name, help=text)
@@ -54,6 +63,10 @@ def main(argv=None):
         adapter = adapter_class(manifest["vendor"])(None, via=via)  # a plan needs no session
         return show(adapter.push(folder, dry_run=True), folder)
     with connect(manifest["vendor"], via) as adapter:
+        if arguments.step == "deploy":
+            return show(adapter.deploy(folder, arguments.device, arguments.interface, force=arguments.force,
+                                       changes=arguments.changes, hardware=arguments.hardware,
+                                       allow_stop=arguments.allow_stop), folder)
         if arguments.step == "push":
             return show(adapter.push(folder, backup=not arguments.no_backup, force=arguments.force), folder)
         return show(adapter.compile(folder), folder)

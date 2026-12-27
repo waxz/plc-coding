@@ -18,6 +18,13 @@ namespace OpennessCli
         public const long MaxFile = 64L * 1024 * 1024;
 
         public static bool Enabled { get; private set; }
+
+        /// <summary>
+        /// 'serve --remote --allow-download': download passes. Only the HTTP bridge starts serve this way, when
+        /// it was started with --downloads; it is the only client of that process, refuses download words
+        /// from its own clients, and sends a download only for PLCSIM or after a person confirmed it at the PC.
+        /// </summary>
+        public static bool AllowDownload { get; private set; }
         public static IReadOnlyList<string> Roots { get; private set; } = new string[0];
 
         public static void Configure(Args args)
@@ -31,6 +38,7 @@ namespace OpennessCli
             Directory.CreateDirectory(roots[0]);
             Directory.SetCurrentDirectory(roots[0]);
             Roots = roots;
+            AllowDownload = args.Has("allow-download");
             Enabled = true;
         }
 
@@ -56,7 +64,7 @@ namespace OpennessCli
         public static int? Handle(Args args)
         {
             if (!Enabled) return null;
-            if (args[0] == "download" && !args.Has("list-answers"))
+            if (args[0] == "download" && !args.Has("list-answers") && !AllowDownload)
                 throw new UsageException("download is not available in a remote session: a person downloads at this machine");
             var words = args.Rest(0).Concat(args.OptionNames.Select(o => args.Get(o))).ToList();
             foreach (var word in words)

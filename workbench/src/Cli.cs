@@ -17,7 +17,8 @@ Session
   shell                                  read commands from stdin; TIA and the project stay open
   serve                                  the same for programs: JSON in, JSON out (see python/)
   serve --remote --root <dir>[;<dir>]    for a remote program over SSH: no download, paths only
-                                         inside the roots, plus 'file put|get|list|delete' (docs/remote.md)
+                                         inside the roots, plus 'file put|get|list|delete' (docs/siemens-adapter.md)
+  serve --remote --allow-download ...    the same, with download passing: for the HTTP bridge with --downloads
 
 Project
   project info                           name, path, PLCs

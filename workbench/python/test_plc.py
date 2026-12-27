@@ -1,0 +1,314 @@
+"""PLC access through the bridge: who decides, real OPC UA and S7 servers on this machine, scripts,
+and download through the bridge. The protocol tests need asyncua and python-snap7 (skipped without).
+
+    python -m unittest test_plc
+"""
+import ctypes
+import json
+import secrets
+import shutil
+import socket
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+from bridge.client import HttpTia
+from bridge.plc import Denied, NoPerson, PlcService, Targets, parse_script
+from bridge.server import Bridge, make_server, tia_starter
+from tia import TiaError
+
+FAKE = str(Path(__file__).with_name("fake_serve.py"))
+SIM = [{"name": "sim1", "state": "Run", "addresses": ["192.168.0.1"]}]
+
+try:
+    import asyncua  # noqa: F401
+    HAVE_OPCUA = True
+except ImportError:
+    HAVE_OPCUA = False
+try:
+    import snap7  # noqa: F401
+    HAVE_S7 = True
+except ImportError:
+    HAVE_S7 = False
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Person:
+    """Stands in for the window at the PC: records what was asked, answers as told."""
+
+    def __init__(self, allow=True, scope="once"):
+        self.allow, self.scope, self.asked = allow, scope, []
+
+    def ask(self, request, timeout=300):
+        self.asked.append(request)
+        if not self.allow:
+            raise Denied("denied at the PC")
+        return {"allow": True, "scope": self.scope, "minutes": 10 if self.scope == "session" else 0}
+
+
+class FakeLink:
+    def __init__(self, values=None):
+        self.values = dict(values or {})
+        self.writes = []
+
+    def read(self, tags):
+        return {t: self.values.get(t) for t in tags}
+
+    def write(self, values):
+        self.writes.append(dict(values))
+        self.values.update(values)
+
+    def close(self):
+        pass
+
+
+class TargetTests(unittest.TestCase):
+    def test_which_plc_is_a_simulator(self):
+        targets = Targets(lambda: SIM)
+        self.assertEqual("plcsim", targets.kind("192.168.0.1"))
+        self.assertEqual("real", targets.kind("192.168.0.2"))
+        self.assertEqual("plcsim", targets.kind("10.0.0.9", "PLCSIM"))  # the softbus reaches simulators only
+        self.assertEqual("plcsim", targets.kind("192.168.0.1", "Siemens PLCSIM Virtual Ethernet Adapter"))
+        self.assertEqual("real", targets.kind("192.168.0.2", "Siemens PLCSIM Virtual Ethernet Adapter"))
+        # a physical adapter can reach a real PLC that has a simulator's address
+        self.assertEqual("real", targets.kind("192.168.0.1", "Intel(R) Ethernet Connection"))
+        self.assertEqual("real", Targets(lambda: 1 / 0).kind("192.168.0.1"))  # PLCSIM not readable: real
+
+
+class ServiceTests(unittest.TestCase):
+    def service(self, person, link):
+        return PlcService(Targets(lambda: SIM), person, opener=lambda protocol, address, options: link, poll=0.001)
+
+    def test_a_simulator_is_written_without_asking(self):
+        person, link = Person(), FakeLink()
+        service = self.service(person, link)
+        key = service.connect("opcua", "192.168.0.1")["id"]
+        service.write(key, {'"Cmd".start': True})
+        self.assertEqual([], person.asked)
+        self.assertEqual([{'"Cmd".start': True}], link.writes)
+
+    def test_a_real_plc_is_read_freely_and_written_only_after_a_person_confirms(self):
+        person, link = Person(allow=False), FakeLink({'"Rig".speed': 600})
+        service = self.service(person, link)
+        found = service.connect("opcua", "192.168.0.50")
+        self.assertEqual("real", found["kind"])
+        self.assertEqual({'"Rig".speed': 600}, service.read(found["id"], ['"Rig".speed']))
+        with self.assertRaises(Denied):
+            service.write(found["id"], {'"Cmd".start': True})
+        self.assertEqual([], link.writes)
+        self.assertEqual("192.168.0.50", person.asked[0]["address"])
+
+    def test_a_session_grant_covers_later_writes(self):
+        person, link = Person(scope="session"), FakeLink()
+        service = self.service(person, link)
+        key = service.connect("s7", "192.168.0.50")["id"]
+        service.write(key, {"%M0.0": True})
+        service.write(key, {"%M0.1": True})
+        self.assertEqual(1, len(person.asked))
+
+    def test_without_a_person_nothing_real_is_changed(self):
+        service = self.service(NoPerson(), FakeLink())
+        key = service.connect("s7", "192.168.0.50")["id"]
+        with self.assertRaises(Denied):
+            service.write(key, {"%M0.0": True})
+
+    def test_scripts(self):
+        link = FakeLink({'"Rig".speed': 598, '"Rig".running': False})
+        service = self.service(Person(), link)
+        key = service.connect("opcua", "192.168.0.1")["id"]
+        original = link.write
+
+        def write(values):  # the "PLC" starts running when told to
+            original(values)
+            if values.get('"Cmd".start'):
+                link.values['"Rig".running'] = True
+        link.write = write
+        result = service.run(key, 'set "Cmd".start = true\nexpect "Rig".running == true within 1\n'
+                                  'expect "Rig".speed ~ 600 +- 5\nwait 0.01')
+        self.assertTrue(result["passed"], result)
+        failed = service.run(key, 'expect "Rig".speed > 700 within 0.05')
+        self.assertFalse(failed["passed"])
+        self.assertEqual(598, failed["results"][0]["read"])
+
+    def test_a_script_for_a_real_plc_asks_once(self):
+        person = Person()
+        service = self.service(person, FakeLink())
+        key = service.connect("opcua", "192.168.0.50")["id"]
+        service.run(key, "set %M0.0 = true\nset %M0.1 = true\nset %M0.2 = true")
+        self.assertEqual(1, len(person.asked))
+
+    def test_script_syntax_errors_say_the_line(self):
+        with self.assertRaises(ValueError) as raised:
+            parse_script("set a = 1\nexpekt b == 2")
+        self.assertIn("line 2", str(raised.exception))
+
+
+@unittest.skipUnless(HAVE_OPCUA, "asyncua is not installed")
+class OpcUaTests(unittest.TestCase):
+    """A real OPC UA server on this machine, with tags named the way an S7-1500 names them."""
+
+    @classmethod
+    def setUpClass(cls):
+        from asyncua import ua
+        from asyncua.sync import Server
+        from bridge.plc import SIEMENS_URI
+        cls.port = free_port()
+        cls.server = Server()
+        cls.server.set_endpoint(f"opc.tcp://127.0.0.1:{cls.port}/")
+        index = cls.server.register_namespace(SIEMENS_URI)
+        objects = cls.server.nodes.objects
+        for name, value, kind in (('"Data"."speed"', 0, ua.VariantType.Int16), ('"Data"."run"', False, ua.VariantType.Boolean),
+                                  ('"Data"."level"', 1.5, ua.VariantType.Float)):
+            objects.add_variable_with_id(ua.NodeId(name, index), ua.QualifiedName(name, index),
+                                         ua.Variant(value, kind)).set_writable()
+        cls.server.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.stop()
+
+    def test_read_and_write_by_symbol(self):
+        from bridge.plc import OpcUaLink
+        link = OpcUaLink("127.0.0.1", port=self.port)
+        try:
+            self.assertEqual({'"Data".speed': 0, '"Data".run': False}, link.read(['"Data".speed', '"Data".run']))
+            link.write({'"Data".speed': "42", '"Data".run': "true", '"Data".level': 2})
+            values = link.read(['"Data".speed', '"Data".run', '"Data".level'])
+            self.assertEqual((42, True, 2.0), (values['"Data".speed'], values['"Data".run'], values['"Data".level']))
+        finally:
+            link.close()
+
+
+@unittest.skipUnless(HAVE_S7, "python-snap7 is not installed")
+class S7Tests(unittest.TestCase):
+    """A real S7 server (snap7) on this machine, with a marker area and DB1."""
+
+    @classmethod
+    def setUpClass(cls):
+        from snap7.server import Server
+        from snap7.type import SrvArea
+        cls.port = free_port()
+        cls.server = Server()
+        cls.markers = (ctypes.c_char * 64)()
+        cls.db1 = (ctypes.c_char * 64)()
+        cls.server.register_area(SrvArea.MK, 0, cls.markers)
+        cls.server.register_area(SrvArea.DB, 1, cls.db1)
+        cls.server.start(tcp_port=cls.port)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.stop()
+        cls.server.destroy()
+
+    def test_read_and_write_absolute_addresses(self):
+        from bridge.plc import S7Link
+        link = S7Link("127.0.0.1", port=self.port)
+        try:
+            link.write({"%MW10": 1234, "%M0.1": True, "%DB1.DBD4:Real": 2.5, "%DB1.DBX0.3": "true"})
+            values = link.read(["%MW10", "%M0.1", "%M0.0", "%DB1.DBD4:Real", "%DB1.DBX0.3"])
+            self.assertEqual({"%MW10": 1234, "%M0.1": True, "%M0.0": False, "%DB1.DBD4:Real": 2.5, "%DB1.DBX0.3": True},
+                             values)
+            self.assertEqual({"%MB0": 2}, link.read(["%MB0"]))  # a bit write leaves the other bits of MB0 alone
+        finally:
+            link.close()
+
+
+class OverTheBridgeTests(unittest.TestCase):
+    def setUp(self):
+        self.here = Path(tempfile.mkdtemp())
+        self.token = secrets.token_urlsafe(32)
+        self.person = Person()
+        self.link = FakeLink({'"Rig".speed': 600})
+        self.service = PlcService(Targets(lambda: SIM), self.person, opener=lambda p, a, o: self.link, poll=0.001)
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.bridge.close()
+        shutil.rmtree(self.here)
+
+    def start(self, downloads=True):
+        self.bridge = Bridge(tia_starter(None, str(self.here / "windows"), command=[sys.executable, FAKE],
+                                         downloads=downloads), self.token, plc=self.service, downloads=downloads)
+        self.server = make_server(self.bridge, port=0)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        return f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def test_tags_and_scripts(self):
+        with HttpTia(self.start(), token=self.token, poll=1) as tia:
+            self.assertEqual(SIM, tia.plc_instances())
+            with tia.connect_plc("opcua", "192.168.0.1") as plc:
+                self.assertEqual("plcsim", plc.kind)
+                self.assertEqual({'"Rig".speed': 600}, plc.read('"Rig".speed'))
+                plc.write({'"Cmd".start': True})
+                self.assertTrue(plc.run('expect "Rig".speed ~ 600 +- 1')["passed"])
+            self.person.allow = False
+            with tia.connect_plc("opcua", "192.168.0.50") as plc:
+                with self.assertRaises(TiaError) as raised:
+                    plc.write({'"Cmd".start': True})
+                self.assertEqual(3, raised.exception.code)
+                self.assertIn("denied", str(raised.exception))
+
+    def test_download_to_plcsim_goes_ahead(self):
+        with HttpTia(self.start(), token=self.token, poll=1) as tia:
+            tia.run("project", "use", r"C:\Projects\Line1\Line1.ap21")
+            result = tia.download("PLC_1", "PLCSIM", changes=True, allow_stop=True)
+            self.assertEqual(["download", "--device", "PLC_1"], result["words"][:3])
+            self.assertIn("192.168.0.1 (plcsim)", tia.notes)
+            self.assertEqual([], self.person.asked)
+
+    def test_download_to_a_real_plc_waits_for_a_person(self):
+        with HttpTia(self.start(), token=self.token, poll=1) as tia:
+            self.person.allow = False
+            with self.assertRaises(TiaError) as raised:
+                tia.download("PLC_1", "Intel(R) Ethernet Connection")
+            self.assertEqual(3, raised.exception.code)
+            self.assertEqual("download", self.person.asked[0]["action"])
+            self.person.allow = True
+            result = tia.download("PLC_1", "Intel(R) Ethernet Connection")
+            self.assertTrue(result["downloaded"])
+            self.assertIn("(real, confirmed)", tia.notes)
+
+    def test_downloads_are_off_unless_the_bridge_was_started_with_them(self):
+        with HttpTia(self.start(downloads=False), token=self.token, poll=1) as tia:
+            with self.assertRaises(TiaError) as raised:
+                tia.download("PLC_1", "PLCSIM")
+            self.assertIn("downloads are off", str(raised.exception))
+
+    def test_plcc_deploy_pushes_then_downloads(self):
+        import os
+        from plcc.__main__ import main
+        url = self.start()
+        os.environ["PLC_BRIDGE_TOKEN"] = self.token
+        try:
+            folder = self.here / "line1"
+            self.assertEqual(0, main(["pull", str(folder), "--project", r"C:\Projects\Line1\Line1.ap21", "--via", url]))
+            source = folder / "software" / "PLC_1" / "src" / "Motor.scl"
+            source.write_text(source.read_text().replace("start : Bool;", "start : Bool;\n      stop : Bool;"))
+            self.assertEqual(0, main(["deploy", str(folder), "--device", "PLC_1", "--interface", "PLCSIM", "--changes"]))
+            log = (self.here / "windows" / "requests.log").read_text()
+            self.assertIn('["source", "import"', log)
+            self.assertLess(log.index('["project", "save"'), log.index('["download", "--device", "PLC_1"]'))
+            self.person.allow = False  # a real PLC, and the person says no: the push is saved, nothing downloaded
+            source.write_text(source.read_text().replace("stop : Bool;", "stop : Bool;\n      reset : Bool;"))
+            self.assertEqual(1, main(["deploy", str(folder), "--device", "PLC_1", "--interface", "Intel(R) Ethernet"]))
+        finally:
+            os.environ.pop("PLC_BRIDGE_TOKEN", None)
+
+    def test_a_raw_download_command_is_still_refused(self):
+        with HttpTia(self.start(), token=self.token, poll=1) as tia:
+            with self.assertRaises(TiaError) as raised:
+                tia.run("download", "--mode", "PN/IE", "--interface", "PLCSIM", "--yes")
+            self.assertIn("403", str(raised.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

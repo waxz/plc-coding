@@ -11,10 +11,13 @@
   .\remote\start-bridge.ps1
 .EXAMPLE
   .\remote\start-bridge.ps1 -Settings D:\other\bridge.json -Idle 900
+.EXAMPLE
+  .\remote\start-bridge.ps1 -Downloads     # also downloads: PLCSIM directly, a real PLC after you confirm here
 #>
 param(
     [string] $Settings = (Join-Path $env:LOCALAPPDATA 'plc-coding\bridge.json'),
-    [int] $Idle = 600
+    [int] $Idle = 600,
+    [switch] $Downloads
 )
 $ErrorActionPreference = 'Stop'
 if (-not (Test-Path $Settings)) { throw "$Settings not found: run build-windows.ps1 first." }
@@ -32,8 +35,13 @@ if ($config.python -eq 'py') { $pythonArgs = @('-3') }
 Push-Location (Join-Path (Split-Path $PSScriptRoot -Parent) 'python')
 try {
     Write-Host "bridge: http://127.0.0.1:$($config.port)  tia: $($config.exe)  roots: $($config.root)"
-    Write-Host "Ctrl+C stops it. Download is refused through the bridge; a person downloads at this PC."
+    Write-Host "Ctrl+C stops it. Writes to a real PLC wait for you to confirm in a window on this screen."
+    $extra = @()
+    if ($Downloads) {
+        $extra += '--downloads'
+        Write-Host "Downloads ON: PLCSIM directly; a real PLC only after you type its address in the window that appears here." -ForegroundColor Yellow
+    }
     & $config.python @pythonArgs -m bridge.server --exe $config.exe --root $config.root `
-        --token-file $config.token_file --port $config.port --idle $Idle
+        --token-file $config.token_file --port $config.port --idle $Idle @extra
 }
 finally { Pop-Location }

@@ -25,17 +25,34 @@ The research material is from public vendor documentation and public forums, rea
 
 The reports were exported from editable documents. Diagrams are kept as text, and links between reports point to the original claude.ai documents.
 
-## Safety boundary: what only a person may do
+## Safety boundary: who may change a PLC
 
-Anything that changes a real PLC is for a person: a **download**, and **writing or forcing** a value from the web monitor (its test scripts too). Three layers keep it so:
+| Target | Read | Write tags | Download |
+|---|---|---|---|
+| **PLCSIM Advanced** instance on the TIA PC | yes | yes | yes, through the HTTP bridge started with `--downloads` |
+| **Real PLC** | yes | only after **a person confirms at the TIA PC** | only after **a person confirms at the TIA PC** |
 
-1. **In the code.** `tia download` (C#), `Plc.download()` (Python) and every S7 write (`webmon/s7.py`) refuse to run when `CLAUDECODE` is set, which Claude Code sets in its shells and the programs they start. See `workbench/python/human_only.py`. This guards against mistakes, not against an attacker.
-2. **In Claude Code.** `.claude/settings.json` denies those commands and the monitor's write endpoints.
-3. **In the UI.** The VS Code extension asks before every download and names the PLC's address; TIA Portal asks its own questions.
+A person confirms in a window on the Windows PC's own screen by **typing the PLC's address**. Closing the window, or giving no answer within 5 minutes, refuses. The confirmation cannot be given over the bridge, so neither a remote client nor an AI assistant can approve its own request. For writes, the person may allow a single write or all writes on that connection for 10 minutes.
 
-**Remote sessions** (the HTTP bridge on the Windows PC, reached over HTTPS through a Cloudflare Tunnel, so the tools run on Linux or macOS; see [`workbench/docs/deploy.md`](workbench/docs/deploy.md)) refuse download outright, and only use paths inside their configured folders. The workflow (`python -m plcc pull | verify | status | push | compile`) and its vendor adapters are described in [`workbench/docs/architecture.md`](workbench/docs/architecture.md) (system design) and [`workbench/docs/siemens-adapter.md`](workbench/docs/siemens-adapter.md) (the Windows side).
+Which PLC counts as which:
+- **PLCSIM:** an address owned by a running PLCSIM Advanced instance on the PC.
+- **Download through the softbus:** the `PLCSIM` interface reaches only simulators.
+- **Real:** everything else, including any download through a physical network adapter.
 
-The AI may read, check, compile, export and import, and start or stop **PLCSIM Advanced** simulators: these are the evidence environment. Changing the TIA project is allowed, since the programmer reviews the result before any download. Safety (F) programs are out of scope.
+**The layers:**
+1. **The bridge** (`workbench/python/bridge/plc.py`, `server.py`):
+   - classifies the target and asks the person;
+   - refuses raw `download` commands;
+   - offers downloads only when started with `--downloads`.
+2. **tia-cli remote mode** (`src/Remote.cs`): refuses download unless the bridge started it with `--allow-download`.
+3. **Outside the bridge**, as before:
+   - `tia download`, `Plc.download()` and the web monitor's S7 writes refuse to run when an AI agent started the process (`CLAUDECODE`, `human_only.py`);
+   - `.claude/settings.json` denies those commands to Claude Code.
+
+   The bridge's own `download` is deliberately not denied, because the person at the PC is its gate.
+4. **In the UI:** the VS Code extension asks before every download; TIA Portal asks its own questions.
+
+Only the bridge is reachable over HTTPS, through a Cloudflare Tunnel guarded by Cloudflare Access and the bridge's token; see [`workbench/docs/deploy.md`](workbench/docs/deploy.md). The workflow (`python -m plcc pull | verify | status | push | compile | deploy`) and its vendor adapters are described in [`workbench/docs/architecture.md`](workbench/docs/architecture.md) (system design) and [`workbench/docs/siemens-adapter.md`](workbench/docs/siemens-adapter.md) (the Windows side). Safety (F) programs are out of scope.
 
 ## Not included
 - **Vendor screenshots and copies of vendor websites.** These are third-party material. The deck slides reference them as `/_blob/...` images, which do not resolve here; see each slide's source line for the vendor page.

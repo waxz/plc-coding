@@ -152,6 +152,63 @@ Closing a remote session deletes its `plc-coding/<session>/` folder on the PC.
 - **Exported** for blocks whose language is SCL, for every DB and for every data type, unless the block is know-how protected.
 - **LAD and FBD** have no text source; their XML is what is edited, through tools, and what `sclang` checks.
 
+## 4b. deploy
+`plcc deploy <folder> --device PLC1 --interface PLCSIM [--changes] [--allow-stop]`:
+1. runs `push` (verify, import, compile, save), and stops if it fails;
+2. calls the bridge's download. The bridge:
+   - reads the PLC's address from the project (`devices`);
+   - classifies the target, and asks a person if it is real;
+   - sends `download --device ... --mode PN/IE --interface ... --yes`.
+
+This works over the HTTP bridge only. Locally, download stays with a person.
+
+## 7. PLC access through the bridge
+
+`python/bridge/plc.py`, enabled by default; `--no-plc` turns it off. These calls run on their own worker, so they never wait behind TIA Portal.
+
+| Request (POST unless noted; all jobs, polled like commands) | Does |
+|---|---|
+| `GET /v1/plc/instances` | the PLCSIM Advanced instances on the PC, with their addresses |
+| `/v1/plc/connect` `{protocol: "opcua"\|"s7", address, port?, rack?, slot?, user?, password?}` | a connection id, and whether the target is `plcsim` or `real` |
+| `/v1/plc/read` `{id, tags}` | values |
+| `/v1/plc/write` `{id, values}` | written. On a real PLC, a person must confirm first |
+| `/v1/plc/run` `{id, script}` | a test script, run on the PC: `{passed, results}` |
+| `/v1/plc/disconnect` `{id}` | — |
+| `/v1/plc/download` `{device, interface, changes?, hardware?, allow_stop?, ...}` | only with `--downloads`; a real PLC needs a person to confirm |
+
+**Tags:**
+- **OPC UA:** `"Data".speed`, `"Data".arr[3]`, or a raw node id `ns=3;s="Data"."speed"`. The client finds the namespace index of `http://www.siemens.com/simatic-s7-opcua` itself. It writes without timestamps, because S7-1200/1500 servers refuse timestamped writes.
+- **S7:** `%MW10`, `%MD4:Real`, `%I0.0`, `%Q0.1`, `%DB1.DBW2:Int`, `%DB1.DBX0.0`. The type follows the width unless given after `:`. Bits are written alone, so neighbouring bits are untouched.
+
+**Scripts:**
+```text
+set "Cmd".start = true
+expect "Rig".running == true within 2
+expect "Rig".speed ~ 600 +- 5 within 3
+wait 0.5
+```
+For a real PLC, a script that writes asks once, and the grant then covers the script's writes for 10 minutes.
+
+**Which target is which** (`Targets.kind`):
+- **PLCSIM:** an address owned by a running PLCSIM Advanced instance, from `plcsim.ps1 list`.
+- **Downloads:** through the softbus interface `PLCSIM`, always PLCSIM. Through the "PLCSIM Virtual Ethernet Adapter", PLCSIM only for an instance's address.
+- **Real:** everything else, including **any download through a physical adapter**, even to an address a simulator also has.
+- **If PLCSIM cannot be read,** every target counts as real.
+
+**The confirmation** (`DesktopApprover`): a window on the PC's screen with the details:
+- the action, address, values, or what will be downloaded;
+- whether the CPU may stop;
+- the answers to TIA's download questions.
+
+The person types the PLC's address and presses Allow. Deny, closing the window, or 5 minutes without an answer refuses. If the bridge has no desktop, nothing real can be changed (`NoPerson`).
+
+**Requirements on the PC:**
+- `asyncua` and `python-snap7` (`build-windows.ps1` installs them);
+- **OPC UA:** the PLC's OPC UA server enabled in its properties. A real S7-1500 also needs its OPC UA runtime licence. PLCSIM Advanced offers OPC UA in TCP/IP mode only;
+- **S7:** "Permit access with PUT/GET communication" on, and DBs without optimized access.
+
+**Tested** on this machine against a real OPC UA server (asyncua) and a real S7 server (snap7) on 127.0.0.1, and end to end through the bridge with the stand-in for `tia.exe`. **Not yet run** against PLCSIM Advanced or a real PLC.
+
 ## 5. Constraints that come from TIA Portal
 
 | Constraint | Effect here |

@@ -55,8 +55,10 @@ def positional(words):
 
 
 def handle(words):
-    if words[0] == "download":
+    if words[0] == "download" and "--allow-download" not in argv:
         raise ValueError("download is not available in a remote session: a person downloads at this machine")
+    if words[0] == "download":
+        return {"downloaded": True, "words": words}
     for w in words:
         if w.startswith("/") or ".." in w.replace("\\", "/").split("/"):
             inside(w)

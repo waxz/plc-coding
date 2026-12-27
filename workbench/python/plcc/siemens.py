@@ -194,6 +194,29 @@ class SiemensAdapter(Adapter):
         report.done.append("project saved")
         return report
 
+    def deploy(self, folder, device, interface, *, backup=True, force=False, **options):
+        """push (verify, import, compile, save), then download through the bridge. PLCSIM goes ahead; a real
+        PLC waits until a person confirms at the PC. Only over the HTTP bridge: locally, download stays
+        with a person (human_only)."""
+        report = self.push(folder, backup=backup, force=force)
+        report.step = "deploy"
+        if report.errors:
+            report.add("error", "deploy stopped before the download: the push did not succeed")
+            return report
+        if not hasattr(self.tia, "download"):
+            report.add("error", "deploy needs the HTTP bridge (--via https://...); locally a person downloads in TIA Portal")
+            return report
+        manifest = read_manifest(folder)
+        self._open(manifest["project"])
+        try:
+            result = self.tia.download(device, interface, **options)
+        except TiaError as error:
+            report.add("error", f"download: {error}")
+            return report
+        target = next(iter((self.tia.notes or "").splitlines()), "")
+        report.done.append(f"downloaded to {device} through {interface}{': ' + target if target else ''}")
+        return report
+
     def _hardware(self, path, report):
         for op in json.loads(path.read_text(encoding="utf-8")):
             kind = op["op"]
