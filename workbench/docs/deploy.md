@@ -38,8 +38,10 @@ Set-ExecutionPolicy -Scope Process Bypass        # if PowerShell refuses to run 
 3. installs to `C:\Tools\tia`, keeping an identical `tia.exe`, so TIA's approval stays;
 4. runs `tia.exe info`. **The first time, TIA Portal asks whether to allow `tia.exe`: answer "Yes to all".** It cannot be answered remotely;
 5. creates `C:\tia-remote` and `C:\Projects`;
-6. creates the bridge token once, readable by you only, in `C:\tia-remote\bridge.token`, and **prints it once.** Keep it in a password manager;
-7. writes the bridge settings to `C:\tia-remote\bridge.json`.
+6. creates the bridge token once, readable by you only, in `%LOCALAPPDATA%\plc-coding\bridge.token`, and **prints it once.** Keep it in a password manager, and never paste it into a chat, ticket or log;
+7. writes the bridge settings to `%LOCALAPPDATA%\plc-coding\bridge.json`.
+
+Both stay **outside the roots**. The remote side may write inside the roots, and `bridge.json` names the program `start-bridge.ps1` runs. A token or settings file left in `C:\tia-remote` by an earlier version is moved or removed.
 
 **Options:**
 
@@ -69,7 +71,7 @@ Set-ExecutionPolicy -Scope Process Bypass        # if PowerShell refuses to run 
 
 **Check it on the PC itself:**
 ```powershell
-$token = (Get-Content C:\tia-remote\bridge.token).Trim()
+$token = (Get-Content "$env:LOCALAPPDATA\plc-coding\bridge.token").Trim()
 Invoke-RestMethod http://127.0.0.1:8765/v1/health -Headers @{ Authorization = "Bearer $token" }   # ok, tia, lease
 Invoke-RestMethod http://127.0.0.1:8765/v1/health                                                 # must fail: 401
 ```
@@ -130,6 +132,7 @@ Use **a copy** of a project under `C:\Projects` for this. Stop at the first step
 | 1 | PC | `.\build-windows.ps1` | ends with "Done." and no problems listed |
 | 2 | PC | `C:\Tools\tia\tia.exe info` | API V21, your user in the group, no question from TIA |
 | 3 | PC | the two health checks of part B | the first answers, the second gives 401 |
+| 3a | client | `file get bridge.token` and `file put backups/x` through `HttpTia` | both 403: the file channel reaches `plc-coding/` session folders only |
 | 4 | client | `curl -s https://tia-pc.example.com/v1/health -H "Authorization: Bearer $PLC_BRIDGE_TOKEN"` (no Access headers) | refused by Access: a login page or 403, never the bridge's answer |
 | 5 | client | the same, with `-H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" -H "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET"` | `{"ok": true, ...}` |
 | 6 | client | `python -m plcc pull ~/plc/copy --project 'C:\Projects\Copy\Copy.ap21' --via https://tia-pc.example.com` | hardware and software files, a manifest; the first pull waits about 30 s for TIA Portal |
@@ -151,7 +154,7 @@ Things to watch and record:
 | Task | How |
 |---|---|
 | Update | `git pull`, then `.\build-windows.ps1`; restart the bridge. `tia.exe` stays identical, so no new approval |
-| Rotate the bridge token | delete `C:\tia-remote\bridge.token`, run `build-windows.ps1` (or `python -m bridge.server --new-token <file>`), restart the bridge, give clients the new token |
+| Rotate the bridge token | delete `%LOCALAPPDATA%\plc-coding\bridge.token`, run `build-windows.ps1` (or `python -m bridge.server --new-token <file>`), restart the bridge, give clients the new token |
 | Rotate the Access service token | dashboard: create a new one, update the policy and the clients, then revoke the old one |
 | See who connected | Cloudflare dashboard → Zero Trust → Logs → Access; the bridge's console shows each request |
 | Stop remote access now | stop the bridge (Ctrl+C), or `cloudflared service uninstall`, or delete the tunnel in the dashboard |

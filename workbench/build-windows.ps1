@@ -8,7 +8,8 @@
   2. Builds tia.exe and tia.core.dll (Release), and runs the C# tests (tests\, no TIA Portal needed).
   3. Runs the Python tests (python\test_*.py), with a stand-in for tia.exe: no TIA Portal, no network.
   4. Installs tia.exe to -Destination with install.ps1, so TIA's approval stays across updates.
-  5. Creates the bridge's folders and, once, its token (readable by you only).
+  5. Creates the bridge's folders and, once, its token (readable by you only), in
+     %LOCALAPPDATA%\plc-coding, outside the folders the remote side may use.
 
   It starts nothing and changes no firewall, service or Cloudflare setting. Start the bridge with
   remote\start-bridge.ps1; set up the tunnel as docs\deploy.md says, after the site has approved it.
@@ -131,7 +132,19 @@ foreach ($folder in $roots) {
     New-Item -ItemType Directory -Force $folder | Out-Null
     Ok "folder $folder"
 }
-$tokenFile = Join-Path $roots[0] 'bridge.token'
+# Token and settings live outside the roots: the remote side may write inside them, and bridge.json
+# names the program start-bridge.ps1 runs.
+$settingsDir = Join-Path $env:LOCALAPPDATA 'plc-coding'
+New-Item -ItemType Directory -Force $settingsDir | Out-Null
+$tokenFile = Join-Path $settingsDir 'bridge.token'
+$settingsFile = Join-Path $settingsDir 'bridge.json'
+foreach ($name in 'bridge.token', 'bridge.json') {  # from an earlier version, inside the work folder
+    $old = Join-Path $roots[0] $name
+    if (Test-Path $old) {
+        if ($name -eq 'bridge.token' -and -not (Test-Path $tokenFile)) { Move-Item $old $tokenFile; Warn "moved $old to $tokenFile" }
+        else { Remove-Item $old; Warn "removed $old (inside a root, where the remote side could change it)" }
+    }
+}
 if (Test-Path $tokenFile) {
     Ok "token kept: $tokenFile"
 }
@@ -146,8 +159,8 @@ else {
     Write-Host "   $token" -ForegroundColor White
 }
 $config = [ordered]@{ exe = $exe; root = $Root; token_file = $tokenFile; port = 8765; python = $Python }
-$config | ConvertTo-Json | Set-Content -Encoding UTF8 (Join-Path $roots[0] 'bridge.json')
-Ok "settings for start-bridge.ps1: $(Join-Path $roots[0] 'bridge.json')"
+$config | ConvertTo-Json | Set-Content -Encoding UTF8 $settingsFile
+Ok "settings for start-bridge.ps1: $settingsFile"
 
 # ---------------------------------------------------------------- summary
 Step 'Next'

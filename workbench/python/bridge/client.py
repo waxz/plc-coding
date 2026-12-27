@@ -36,7 +36,9 @@ class HttpTia(RemoteTia):
         self.lease = self._call("POST", "/v1/lease")["lease"]
 
     def _headers(self):
-        headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
+        # Cloudflare's browser integrity check refuses Python's default "Python-urllib" (error 1010)
+        headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json",
+                   "User-Agent": "plc-coding-bridge-client/1"}
         if self.lease:
             headers["X-Lease"] = self.lease
         if os.environ.get("CF_ACCESS_CLIENT_ID"):

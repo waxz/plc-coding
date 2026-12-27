@@ -10,10 +10,10 @@
 .EXAMPLE
   .\remote\start-bridge.ps1
 .EXAMPLE
-  .\remote\start-bridge.ps1 -Settings D:\tia-remote\bridge.json -Idle 900
+  .\remote\start-bridge.ps1 -Settings D:\other\bridge.json -Idle 900
 #>
 param(
-    [string] $Settings = 'C:\tia-remote\bridge.json',
+    [string] $Settings = (Join-Path $env:LOCALAPPDATA 'plc-coding\bridge.json'),
     [int] $Idle = 600
 )
 $ErrorActionPreference = 'Stop'
@@ -21,6 +21,10 @@ if (-not (Test-Path $Settings)) { throw "$Settings not found: run build-windows.
 $config = Get-Content $Settings -Raw | ConvertFrom-Json
 foreach ($file in $config.exe, $config.token_file) {
     if (-not (Test-Path $file)) { throw "$file not found: run build-windows.ps1 again." }
+}
+foreach ($root in ($config.root -split ';' | Where-Object { $_.Trim() -and (Test-Path $_.Trim()) })) {
+    $inside = (Resolve-Path $config.token_file).Path.StartsWith((Resolve-Path $root.Trim()).Path.TrimEnd('\') + '\', 'OrdinalIgnoreCase')
+    if ($inside) { throw "the token file lies inside the root $root, where the remote side can change it: run build-windows.ps1 again." }
 }
 $pythonArgs = @()
 if ($config.python -eq 'py') { $pythonArgs = @('-3') }

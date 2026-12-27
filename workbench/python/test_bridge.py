@@ -84,6 +84,20 @@ class BridgeTests(unittest.TestCase):
                 tia.run("download", "--mode", "PN/IE", "--interface", "PLCSIM", "--yes")
             self.assertIn("403", str(raised.exception))
 
+    def test_the_file_channel_reaches_session_folders_only(self):
+        with HttpTia(self.url, token=self.token) as tia:
+            for path in ("bridge.token", "backups/x.zap21", r"C:\tia-remote\bridge.json", "plc-coding",
+                         "plc-coding/../bridge.json", r"plc-coding\..\x", "/etc/passwd"):
+                for action in ("get", "put", "delete", "list"):
+                    with self.subTest(action=action, path=path):
+                        words = ["file", action, path] + (["eA=="] if action == "put" else [])
+                        with self.assertRaises(TiaError) as raised:
+                            tia.run(*words)
+                        self.assertIn("403", str(raised.exception))
+            tia.run("file", "put", "plc-coding/mine/a.txt", "eA==")  # its own: allowed
+            self.assertEqual({"path": str(self.there / "plc-coding" / "mine" / "a.txt"), "base64": "eA=="},
+                             tia.run("file", "get", "plc-coding/mine/a.txt"))
+
     def test_an_idle_lease_ends_and_closes_the_project(self):
         self.bridge.idle = 0
         first = HttpTia(self.url, token=self.token)

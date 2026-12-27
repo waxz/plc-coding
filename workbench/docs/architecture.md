@@ -154,9 +154,10 @@ Most of these layers guard against mistakes, not against an attacker on the PC. 
 | `plcc` workflow, Siemens adapter | against a stand-in for `tia.exe` (`fake_serve.py`), directly and through the bridge, Linux |
 | HTTP bridge, `HttpTia` | against the stand-in, Linux |
 | tia-cli commands (existing) | earlier runs against TIA V21 and PLCSIM Advanced V8 (see tia-coverage.md) |
-| tia-cli remote mode, download guard | C# unit test written; **not yet built or run** |
-| `build-windows.ps1`, `start-bridge.ps1` | **not yet run** |
-| Real TIA Portal behind the bridge; Cloudflare Tunnel and Access | **not tried** |
+| tia-cli remote mode | **built and run on the Windows PC (2026-12-27):** path outside the roots and `..` refused |
+| `build-windows.ps1`, `start-bridge.ps1`, Cloudflare Tunnel | **deployed (2026-12-27):** bridge reachable over HTTPS, token checked, download refused (403), a session in under 2 s |
+| Cloudflare Access in front of the bridge | **not yet set up:** a request without Access credentials reaches the bridge |
+| Real TIA Portal behind the bridge (open, export, compile) | **not tried yet** |
 
 160 Python tests pass on Linux (2 skipped).
 

@@ -99,6 +99,8 @@ Every request needs `Authorization: Bearer <token>`. Without it, the answer is 4
 | Its own token, besides Cloudflare Access | a mistake in the Access setup alone does not open the PC; the token is compared in constant time |
 | Python, not a listener in `tia.exe` | testable on any machine; no Windows URL reservation (`netsh http`) for HttpListener; Python is on the PC already for the extension and the web monitor |
 | Download refused here and in `tia.exe` | either check alone holds |
+| The file channel only under `plc-coding/` of the first root | `tia.exe` allows any path inside the roots; the bridge allows only the clients' own session folders, so projects, backups and anything else in the roots cannot be read, replaced or deleted through it |
+| Token and settings in `%LOCALAPPDATA%\plc-coding`, outside the roots | found on the first deployment: in the work folder, a client could replace `bridge.json`, which names the program `start-bridge.ps1` runs |
 
 ### Limits
 - Requests are at most 100 MB, which fits a 64 MB file in base64.

@@ -39,6 +39,23 @@ LONGEST_WAIT = 25
 REFUSED = {"download": "download is not available over the bridge: a person downloads at this machine"}
 
 
+def file_allowed(words):
+    """The file channel reaches the clients' own session folders only: <first root>/plc-coding/...
+
+    tia.exe allows any path inside its roots; here it is narrower, so that a client can neither read
+    nor replace other files there, such as projects, backups or anything an administrator put there.
+    """
+    path = words[2] if len(words) > 2 else ""
+    parts = path.replace("\\", "/").split("/")
+    if words[1:2] not in (["put"], ["get"], ["list"], ["delete"]):
+        raise PermissionError("file: put, get, list or delete")
+    if not path or ":" in path or path.startswith(("/", "\\")) or ".." in parts or parts[0] != SESSIONS or len(parts) < 2:
+        raise PermissionError(f"file {words[1]}: only paths under {SESSIONS}/ are allowed over the bridge")
+
+
+SESSIONS = "plc-coding"
+
+
 class Bridge:
     """The state behind the HTTP handler: one TIA session, one lease, a queue of jobs."""
 
@@ -99,6 +116,8 @@ class Bridge:
     def submit(self, words, internal=False):
         if not internal and words and words[0] in REFUSED:
             raise PermissionError(REFUSED[words[0]])
+        if not internal and words and words[0] == "file":
+            file_allowed(words)
         job = uuid.uuid4().hex
         self.jobs[job] = {"state": "queued", "words": words[:2], "created": time.time()}
         self._queue.put((job, words))
