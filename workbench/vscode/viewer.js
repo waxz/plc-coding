@@ -7,6 +7,16 @@ let panel, server, address, wanted, url;
 const root = () => require("vscode").workspace.workspaceFolders?.[0]?.uri.fsPath || "";
 const token = require("crypto").randomBytes(24).toString("hex");  // only we may give the server jobs
 
+// tia-source/<PLC>/watch of the open folder (one PLC per folder: named in tia-project.json), or "" for none
+function watchFolder() {
+  const folder = root();
+  if (!folder) return "";
+  const fs = require("fs"), path = require("path");
+  let plc = "";
+  try { plc = JSON.parse(fs.readFileSync(path.join(folder, "tia-project.json"), "utf8")).plc?.name || ""; } catch { }
+  return plc ? path.join(folder, "tia-source", plc, "watch") : path.join(folder, "tia-source", "watch");
+}
+
 function stop() {
   server?.stdin.end();  // the server closes TIA Portal and leaves when its input closes
   server = address = url = undefined;
@@ -15,7 +25,8 @@ function stop() {
 // Starts the server once; resolves with the address it printed. start(args, env) runs the Python bridge.
 function serve(start, output) {
   return address ||= new Promise((resolve, reject) => {
-    const child = server = start(["web"], { TIA_JOB_TOKEN: token, TIA_ROOT: root() });  // the root: whose files must be pushed
+    const child = server = start(["web"], { TIA_JOB_TOKEN: token, TIA_ROOT: root(),  // the root: whose files must be pushed
+      TIA_WATCH_DIR: watchFolder() });  // watch lists go into the folder, under version control
     let said = "";
     const listen = data => {
       said = (said + data).slice(-4000);

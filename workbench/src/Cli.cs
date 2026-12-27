@@ -35,13 +35,13 @@ Project
 
 PLC software (--device <plc> when the project has more than one; --unit <name> for a software unit)
   units list
-  blocks|types|tags list
-  blocks|types|tags delete <name>
+  blocks|types|tags|watch list
+  blocks|types|tags|watch delete <name>
   blocks number <name> <number>
-  blocks|types|tags export <directory> [--name <wildcard>]     one file per object
+  blocks|types|tags|watch export <directory> [--name <wildcard>]     one file per object
       [--format xml|sd]                   SimaticML XML (default) or SimaticSD text (blocks, types)
       [--with-offsets]                    XML with what TIA computed, such as byte offsets
-  blocks|types|tags import <file or directory>... [--folder <group>]
+  blocks|types|tags|watch import <file or directory>... [--folder <group>]
   source import <file.scl|.stl|.db|.udt>... [--keep]           generate blocks from text sources
   source export <file.scl> <name>... [--with-deps]             text source of blocks or types
   compile [--hardware]
@@ -144,7 +144,8 @@ Exit code: 0 done, 1 failed, 2 wrong usage.";
                 case "device": return ProjectCommands.Device(session, args);
                 case "blocks":
                 case "types":
-                case "tags": return SoftwareCommands.Objects(session, args);
+                case "tags":
+                case "watch": return SoftwareCommands.Objects(session, args);
                 case "units": return SoftwareCommands.Units(session, args);
                 case "source": return SoftwareCommands.Source(session, args);
                 case "compile": return SoftwareCommands.Compile(session, args);

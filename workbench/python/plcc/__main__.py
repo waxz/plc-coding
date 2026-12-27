@@ -10,7 +10,8 @@ def show(report, folder):
         print(entry)
     for line in report.done:
         print(f"  {line}", file=sys.stderr)
-    log = report.save(folder)
+    from . import unified
+    log = report.save(Path(folder) / ".tia-sync" if unified.is_unified(folder) else folder)
     print(f"{report.step}: {report.errors} errors, {len(report.entries) - report.errors} other messages; log {log}",
           file=sys.stderr)
     return 1 if report.errors else 0
@@ -24,10 +25,14 @@ def main(argv=None):
     pull.add_argument("--vendor", default="siemens")
     pull.add_argument("--project", required=True, help="the project, as a path where the vendor tool runs")
     pull.add_argument("--via", default="local", help="local | https://bridge | ssh:user@host")
+    pull.add_argument("--layout", choices=("editor", "legacy"), default="editor",
+                      help="editor (default): tia-project.json + tia-source/, as the VS Code extension; "
+                           "legacy: plc-project.json + software/ (needed for ssh)")
     deploy = steps.add_parser("deploy", help="push, then download through the bridge (a real PLC: a person confirms at the PC)")
     deploy.add_argument("folder")
-    deploy.add_argument("--device", required=True, help="the PLC, as named in the project")
-    deploy.add_argument("--interface", required=True, help="PC interface on the PC: PLCSIM, or an adapter's name")
+    deploy.add_argument("--device", help="the PLC, as named in the project (default: the folder's PLC)")
+    deploy.add_argument("--interface", help="PC interface on the PC: PLCSIM, or an adapter's name "
+                                            "(default: the target in commissioning/)")
     deploy.add_argument("--changes", action="store_true", help="only the changed software")
     deploy.add_argument("--hardware", action="store_true", help="hardware and software")
     deploy.add_argument("--allow-stop", action="store_true", help="the CPU may be stopped for the download")
@@ -53,6 +58,14 @@ def main(argv=None):
     arguments = parser.parse_args(argv)
     folder = Path(arguments.folder)
 
+    from . import unified
+    if arguments.step == "pull" and arguments.layout == "editor":
+        folder.mkdir(parents=True, exist_ok=True)
+        return show(unified.pull(folder, arguments.project, arguments.via), folder)
+    if arguments.step != "pull" and unified.is_unified(folder):
+        return _unified(arguments, folder)
+    if arguments.step == "deploy" and not (arguments.device and arguments.interface):
+        parser.error("deploy on this layout needs --device and --interface")
     if arguments.step == "pull":
         folder.mkdir(parents=True, exist_ok=True)
         with connect(arguments.vendor, arguments.via) as adapter:
@@ -79,6 +92,27 @@ def main(argv=None):
         if arguments.step == "push":
             return show(adapter.push(folder, backup=not arguments.no_backup, force=arguments.force), folder)
         return show(adapter.compile(folder, hardware=arguments.hardware), folder)
+
+
+def _unified(arguments, folder):
+    from . import unified
+    if arguments.step == "status":
+        for kind, paths in unified.status(folder).items():
+            for path in paths:
+                print(f"{kind:8} {path}")
+        return 0
+    if arguments.step == "verify":
+        return show(unified.verify(folder), folder)
+    via = getattr(arguments, "via", None) or unified.state(folder).get("via", "local")
+    if arguments.step == "push":
+        return show(unified.push(folder, via, dry_run=arguments.dry_run, backup=not arguments.no_backup,
+                                 force=arguments.force), folder)
+    if arguments.step == "compile":
+        return show(unified.compile(folder, via, hardware=arguments.hardware), folder)
+    return show(unified.deploy(folder, via, arguments.device, arguments.interface, force=arguments.force,
+                               changes=arguments.changes, hardware=arguments.hardware, allow_stop=arguments.allow_stop,
+                               trust_plc=arguments.trust_plc,
+                               answers=dict(a.split("=", 1) for a in arguments.answer) or None), folder)
 
 
 def run(argv=None):

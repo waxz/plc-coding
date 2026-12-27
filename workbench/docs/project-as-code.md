@@ -1,6 +1,6 @@
 # The PLC project as code: design
 
-Status: design, 2026-12-28. Agreed so far:
+Status: step 1 done in code, 2026-12-28 (live round trip on the PC still to run). Agreed so far:
 - **the VS Code folder, under git, is the source;**
 - **the TIA project is built from it;**
 - **TIA backups are only a fallback** to the last good version: two per project, kept by the bridge (done).
@@ -38,11 +38,17 @@ The editor shows and checks each kind of file: SCL with the language server, lad
 | TIA watch tables | **not described** | — | — | — |
 | Commissioning (device names, download interface, PLCSIM instance) | **not described** (the target PLC's IP is in the editor's workspace state) | — | — | — |
 
-There are also **two folder layouts**:
-- the extension's: `tia-project.json` + `tia-source/`;
-- `plcc`'s: `plc-project.json`, `hardware/`, `software/<plc>/src`.
+There were also **two folder layouts**: the extension's (`tia-project.json` + `tia-source/`) and `plcc`'s (`plc-project.json`, `hardware/`, `software/<plc>/src`). **Now one:** `plcc pull` writes the extension's layout by default, through the same engine (`tia_project`, `project_sync`); the old one stays readable and is written only by `--layout legacy` (needed over SSH).
 
-They must become one.
+**After step 1:**
+
+| Kind | File | Pull | Build | Push |
+|---|---|---|---|---|
+| Station: CPU, modules, all writable settings | `hardware/<station>.json` | ✓ | ✓ (only where they differ from a new CPU) | settings panel |
+| Interfaces, target PLC and PC interface | `commissioning/<PLC>.json` | ✓ (keeps `target`) | ✓ (IP) | the editor writes `target` when it is set |
+| TIA watch tables | `tia-source/<PLC>/watch/*.xml` | ✓ (needs the rebuilt tia-cli) | ✓ (last) | ✓ |
+| Web monitor watch lists | `tia-source/<PLC>/watch/*.json` | — (made in the monitor) | — | saved by the monitor into the folder |
+| Round trip | `tia_project.round_trip` | | | passes against the stand-in; live run pending |
 
 ## Proposed layout (one for the extension and `plcc`)
 
@@ -112,7 +118,9 @@ Run automatically on the test projects, it is the proof that the folder really i
 3. **tia-cli:** TIA watch tables; IO devices and networks.
 4. **Ladder editing** of simple networks.
 
+## Decided
+- **Watch tables:** both, TIA's own (SimaticML) and the web monitor's JSON lists, side by side in `watch/`.
+- **One PLC per folder.**
+
 ## Open questions
-- **Watch tables:** TIA's own watch tables (SimaticML, usable in TIA Portal), the web monitor's JSON lists, or both?
 - **HMI and technology objects** (drives, PID, motion): out of scope for now?
-- **One PLC per folder,** or several PLCs in one folder?

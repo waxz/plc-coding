@@ -46,7 +46,9 @@ FILES = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css
          "/workbench.js": ("workbench.js", "text/javascript"),
          "/quick.js": ("quick.js", "text/javascript"),
          "/scl.js": ("scl.js", "text/javascript"), "/watch.js": ("watch.js", "text/javascript")}
-LAYOUTS = Path(__file__).resolve().parents[2] / "layouts"
+# watch lists (layouts): in the project folder when the editor names one (TIA_WATCH_DIR: its
+# tia-source/<PLC>/watch), so they are under version control with the rest; else beside the tools
+LAYOUTS = Path(os.environ.get("TIA_WATCH_DIR") or Path(__file__).resolve().parents[2] / "layouts")
 CACHE = Path(__file__).resolve().parents[2] / "project_cache"
 
 

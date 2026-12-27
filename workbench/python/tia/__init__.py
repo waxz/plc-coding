@@ -410,6 +410,7 @@ class Plc:
         self.blocks = _Objects(self, "blocks")
         self.types = _Objects(self, "types")
         self.tags = _Objects(self, "tags")
+        self.watch = _Objects(self, "watch")  # TIA's watch tables
 
     def _run(self, *words, check=True):
         return self.tia.run(*words, *_options(device=self.name, unit=self.unit_name), check=check)

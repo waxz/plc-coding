@@ -188,17 +188,43 @@ class OverTheBridgeTests(unittest.TestCase):
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         os.environ["PLC_BRIDGE_TOKEN"] = self.token
+        os.environ["PLC_CODING_CREDENTIALS"] = str(self.here / "cfg" / "credentials.json")  # the lease file goes there
 
     def tearDown(self):
         os.environ.pop("PLC_BRIDGE_TOKEN", None)
+        os.environ.pop("PLC_CODING_CREDENTIALS", None)
         self.server.shutdown()
         self.server.server_close()
         self.bridge.close()
         shutil.rmtree(self.here)
 
-    def test_pull_verify_push_compile(self):
+    def test_the_editors_layout_pull_verify_push_compile(self):
+        from plcc import unified
         folder = self.here / "line1"
         self.assertEqual(0, main(["pull", str(folder), "--project", PROJECT, "--via", self.url]))
+        for path in ("tia-project.json", "hardware/S1.json", "commissioning/PLC_1.json",
+                     "tia-source/PLC_1/blocks/Motor.scl", "tia-source/PLC_1/types/MotorStatus.udt"):
+            self.assertTrue((folder / path).is_file(), path)
+        self.assertFalse((folder / "plc-project.json").exists())
+        self.assertEqual((self.url, PROJECT), (unified.state(folder)["via"], unified.state(folder)["project"]))
+        self.assertEqual(0, main(["verify", str(folder)]))
+        source = folder / "tia-source" / "PLC_1" / "blocks" / "Motor.scl"
+        source.write_text(source.read_text().replace("BEGIN\n", "BEGIN\n   #nothing := TRUE;\n"))
+        self.assertEqual(1, main(["push", str(folder)]))  # refused offline: nothing sent
+        source.write_text(source.read_text().replace("   #nothing := TRUE;\n", ""))
+        udt = folder / "tia-source" / "PLC_1" / "types" / "MotorStatus.udt"
+        udt.write_text(udt.read_text().replace("running : Bool;", "running : Bool;\n      speed : Int;"))
+        self.assertEqual(["tia-source/PLC_1/types/MotorStatus.udt"], unified.status(folder)["changed"])
+        self.assertEqual(0, main(["push", str(folder), "--dry-run"]))
+        self.assertEqual(0, main(["push", str(folder)]))
+        self.assertEqual([], unified.status(folder)["changed"])
+        self.assertEqual(0, main(["compile", str(folder)]))
+        self.assertEqual(6, len(list((folder / ".tia-sync" / "logs").glob("*.json"))))  # pull, verify, refused, plan, push, compile: out of git
+        self.assertFalse((folder / "logs").exists())
+
+    def test_legacy_layout_pull_verify_push_compile(self):
+        folder = self.here / "line1"
+        self.assertEqual(0, main(["pull", str(folder), "--project", PROJECT, "--via", self.url, "--layout", "legacy"]))
         self.assertEqual(self.url, read_manifest(folder)["via"])
         self.assertEqual(0, main(["verify", str(folder)]))
         source = folder / "software" / "PLC_1" / "src" / "MotorStatus.udt"

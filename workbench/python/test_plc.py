@@ -360,10 +360,11 @@ class OverTheBridgeTests(unittest.TestCase):
         from plcc.__main__ import main
         url = self.start()
         os.environ["PLC_BRIDGE_TOKEN"] = self.token
+        os.environ["PLC_CODING_CREDENTIALS"] = str(self.here / "cfg" / "credentials.json")
         try:
             folder = self.here / "line1"
             self.assertEqual(0, main(["pull", str(folder), "--project", r"C:\Projects\Line1\Line1.ap21", "--via", url]))
-            source = folder / "software" / "PLC_1" / "src" / "Motor.scl"
+            source = folder / "tia-source" / "PLC_1" / "blocks" / "Motor.scl"  # the editor's layout
             source.write_text(source.read_text().replace("start : Bool;", "start : Bool;\n      stop : Bool;"))
             self.assertEqual(0, main(["deploy", str(folder), "--device", "PLC_1", "--interface", "PLCSIM", "--changes"]))
             log = (self.here / "windows" / "requests.log").read_text()
@@ -375,6 +376,7 @@ class OverTheBridgeTests(unittest.TestCase):
             self.assertEqual(1, main(["deploy", str(folder), "--device", "PLC_1", "--interface", "Intel(R) Ethernet"]))
         finally:
             os.environ.pop("PLC_BRIDGE_TOKEN", None)
+            os.environ.pop("PLC_CODING_CREDENTIALS", None)
 
     def test_an_option_before_the_command_does_not_get_past_the_checks(self):
         with HttpTia(self.start(), token=self.token, poll=1) as tia:

@@ -253,6 +253,7 @@ class FakePlc:
         self.types = SimpleNamespace(list=lambda: [])
         self.gone = []
         self.tags = SimpleNamespace(list=lambda name=None: [], export=lambda folder, name=None: [])
+        self.watch = SimpleNamespace(list=lambda name=None: [], export=lambda folder, name=None: [])
         self.blocks.delete = lambda name: (self.gone.append(name), self.sources.pop(name))
 
     def export_source(self, target, name):

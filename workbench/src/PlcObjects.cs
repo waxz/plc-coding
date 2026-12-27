@@ -7,6 +7,7 @@ using Siemens.Engineering.SW;
 using Siemens.Engineering.SW.Blocks;
 using Siemens.Engineering.SW.ExternalSources;
 using Siemens.Engineering.SW.Tags;
+using Siemens.Engineering.SW.WatchAndForceTables;
 using Siemens.Engineering.SW.Types;
 using Siemens.Engineering.SW.Units;
 
@@ -42,6 +43,8 @@ namespace OpennessCli
         public PlcTypeGroup Types;
         public PlcTagTableGroup Tags;
         public PlcExternalSourceSystemGroup Sources;
+        /// <summary>Watch and force tables; null in a software unit, which has none.</summary>
+        public PlcWatchAndForceTableSystemGroup Watch;
 
         public static IEnumerable<PlcUnit> Units(PlcSoftware plc)
         {
@@ -55,7 +58,8 @@ namespace OpennessCli
                 return new Scope
                 {
                     Blocks = plc.BlockGroup, Types = plc.TypeGroup,
-                    Tags = plc.TagTableGroup, Sources = plc.ExternalSourceGroup
+                    Tags = plc.TagTableGroup, Sources = plc.ExternalSourceGroup,
+                    Watch = plc.WatchAndForceTableGroup
                 };
 
             var found = Units(plc).FirstOrDefault(u => string.Equals(u.Name, unit, StringComparison.OrdinalIgnoreCase))
@@ -83,6 +87,7 @@ namespace OpennessCli
                 case "blocks": return new Blocks();
                 case "types": return new Types();
                 case "tags": return new TagTables();
+                case "watch": return new WatchTables();
                 default: throw new UsageException("unknown object kind " + noun);
             }
         }
@@ -172,6 +177,45 @@ namespace OpennessCli
                     Check(group.Types.ImportFromDocuments(file.Directory, System.IO.Path.GetFileNameWithoutExtension(file.Name),
                         ImportDocumentOptions.Override).State);
                 else group.Types.Import(file, ImportOptions.Override);
+            }
+        }
+
+        /// <summary>TIA's watch tables (SimaticML export and import, like tag tables). Not written: tested on Windows.</summary>
+        private sealed class WatchTables : Kind
+        {
+            public override IEnumerable<Item> List(Scope scope)
+            {
+                if (scope.Watch == null) return Enumerable.Empty<Item>();
+                return Walk(scope.Watch.WatchTables, "").Concat(scope.Watch.Groups.SelectMany(g => Walk(g, g.Name)));
+            }
+
+            private static IEnumerable<Item> Walk(PlcWatchAndForceTableUserGroup group, string folder) =>
+                Walk(group.WatchTables, folder).Concat(group.Groups.SelectMany(g => Walk(g, Sub(folder, g.Name))));
+
+            private static IEnumerable<Item> Walk(PlcWatchTableComposition tables, string folder) =>
+                tables.Select(t => new Item
+                {
+                    Folder = folder,
+                    Name = t.Name,
+                    Facts = new Dictionary<string, object> { { "entries", t.Entries.Count } },
+                    Detail = $"{t.Entries.Count} entries",
+                    Export = file => t.Export(file, ExportOptions.WithDefaults),
+                    Delete = t.Delete
+                });
+
+            public override void Import(Scope scope, string folder, FileInfo file)
+            {
+                if (scope.Watch == null) throw new InvalidOperationException("a software unit has no watch tables");
+                var parts = Parts(folder).ToList();
+                if (parts.Count == 0)
+                {
+                    scope.Watch.WatchTables.Import(file, ImportOptions.Override);
+                    return;
+                }
+                var group = scope.Watch.Groups.Find(parts[0]) ?? scope.Watch.Groups.Create(parts[0]);
+                foreach (var part in parts.Skip(1))
+                    group = group.Groups.Find(part) ?? group.Groups.Create(part);
+                group.WatchTables.Import(file, ImportOptions.Override);
             }
         }
 

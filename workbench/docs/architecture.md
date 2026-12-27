@@ -74,29 +74,35 @@ python -m plcc push    line1
 python -m plcc compile line1
 ```
 
-Every step writes `logs/<time>-<step>.json`.
+Every step writes a log, `<time>-<step>.json`, into `.tia-sync/logs/` (kept out of git).
 
 **The intended loop:**
-1. The programmer, or Claude, edits `software/<plc>/src/*.scl`; Claude sees the language server's findings after each edit.
+1. The programmer, or Claude, edits `tia-source/<PLC>/blocks/*.scl`; Claude sees the language server's findings after each edit.
 2. `verify` checks the whole folder.
 3. `push` and `compile` follow, and are repeated until TIA reports no errors.
-4. The programmer reviews in TIA Portal, and downloads there.
+4. The programmer reviews in TIA Portal, and downloads there (or `deploy` through the bridge, which a person confirms).
 
 ## The project folder
 
+One layout for the VS Code extension and for `plcc` (since 2026-12-28; see `project-as-code.md`). One PLC per folder.
+
 ```
-plc-project.json                 vendor, project path, via, PLCs with their object lists, hash of every file
-hardware/devices.json            stations, modules, slots, addresses
-hardware/<plc>.settings.json     settings of the PLC's station (name, value, writable)
-hardware/changes.json            hardware changes to push, written explicitly
-software/<plc>/types|tags|blocks the vendor's export of each object (Siemens: SimaticML XML)
-software/<plc>/src               text sources (.scl, .db, .udt): the form people, Claude and sclang edit
-logs/<time>-<step>.json          one log format for every vendor and step
+tia-project.json                 project name, PLC (type, name, address, modules), block numbers
+hardware/<station>.json          the station: CPU, modules by slot, every writable setting
+commissioning/<PLC>.json         interfaces (IP, mask) and the target: {ip, pcInterface}, written by the editor
+tia-source/<PLC>/blocks/         SCL (.scl), DBs (.db), LAD/FBD (.xml, SimaticML)
+tia-source/<PLC>/types/          data types (.udt)
+tia-source/<PLC>/tags/           tag tables (.xml)
+tia-source/<PLC>/watch/          TIA watch tables (.xml) and the web monitor's watch lists (.json)
+.tia-sync/                       out of git: base copies from the pull, plcc.json (project path on the PC, via), logs/
 ```
 
-- **What push sends:** only files whose hash differs from the manifest. A block with a text source goes back as that source, never as its XML.
-- **Removed files:** a file deleted in the folder is **not** deleted in the project; push warns instead.
-- **Hardware changes:** written as an explicit list, not derived from a diff, because a hardware diff that is guessed wrong can rename or remove a module. Push applies the list once and moves it to `logs/`:
+- **What push sends:** files that differ from their base copy in `.tia-sync/`, in order: types, tag tables, LAD/FBD, SCL, DBs, watch tables.
+- **Conflicts:** an object changed in TIA Portal since the pull is not overwritten; push stops and names it.
+- **Removed files:** deleting a file in the folder deletes the object at the next push, after the backup.
+- **The round-trip test:** `tia_project.round_trip(project, work)` pulls, builds a new project from the files, pulls that, and lists every difference (`vscode_bridge.py roundtrip`).
+
+**The older plcc layout** (`plc-project.json`, `hardware/devices.json`, `software/<plc>/src`) is still read, and written by `pull --layout legacy`; it is the only one that works over SSH. It takes hardware changes as an explicit list, `hardware/changes.json`, applied once by push and then moved to `logs/`:
 
 ```json
 [
@@ -106,6 +112,8 @@ logs/<time>-<step>.json          one log format for every vendor and step
   {"op": "attribute", "device": "PLC_1", "name": "ProtectionEnablePutGetCommunication", "value": "false"}
 ]
 ```
+
+In the editor's layout, settings are changed by editing `hardware/<station>.json` and pushing the settings (the extension's project settings panel): backup, set, hardware compile, save only without errors.
 
 ## Adapter interface (`plcc/adapter.py`)
 

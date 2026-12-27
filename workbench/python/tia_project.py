@@ -13,6 +13,31 @@ import time
 from pathlib import Path
 
 CONFIG = "tia-project.json"
+HARDWARE, COMMISSIONING = "hardware", "commissioning"
+
+
+def safe_name(name):
+    import re
+    return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(". ") or "_"
+
+
+def _write_json(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2, sort_keys=False) + "\n", encoding="utf-8", newline="\n")
+
+
+def hardware_of(root, config=None):
+    """The hardware file's content, or None for a folder from before it existed."""
+    config = config or load(root)
+    path = Path(root) / config.get("hardware", "")
+    return json.loads(path.read_text(encoding="utf-8")) if config.get("hardware") and path.is_file() else None
+
+
+def commissioning_of(root, config=None):
+    config = config or load(root)
+    path = Path(root) / config.get("commissioning", "")
+    return json.loads(path.read_text(encoding="utf-8")) if config.get("commissioning") and path.is_file() else {}
 
 
 def _cpu(device):
@@ -87,10 +112,31 @@ def capture(project, root, say=lambda text: None):
                 "settings": changed},
         "blocks": dict(sorted(numbers.items())),  # their numbers: a source does not say them
     }
+    # the full settings, and the commissioning data, in files of their own (docs/project-as-code.md)
+    full = {}
+    for (item, name), value in mine.items():
+        full.setdefault(item, {})[name] = value
+    station = device["name"]
+    config["hardware"] = f"{HARDWARE}/{safe_name(station)}.json"
+    config["commissioning"] = f"{COMMISSIONING}/{safe_name(cpu['name'])}.json"
+    hardware = {"station": station, "cpu": {"name": cpu["name"], "type": cpu["type_identifier"]},
+                "modules": [{"name": m["name"], "type": m["type_identifier"], "slot": m["slot"]} for m in modules],
+                "settings": dict(sorted(full.items()))}
+    commissioning = {"plc": cpu["name"],
+                     "interfaces": [{"port": a.get("port", ""), "address": a["address"], "mask": a["mask"]}
+                                    for a in cpu["addresses"]]}
+    _write_json(Path(root) / config["hardware"], hardware)
+    _write_json(Path(root) / ".tia-sync" / "hardware-base.json", hardware)
+    old = Path(root) / config["commissioning"]
+    if old.is_file():  # what was set here for commissioning (target, PLCSIM instance) stays
+        kept = json.loads(old.read_text(encoding="utf-8"))
+        commissioning.update({k: v for k, v in kept.items() if k not in ("plc", "interfaces")})
+    _write_json(old, commissioning)
     path = Path(root) / CONFIG
-    path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8", newline="\n")
-    say(f"Wrote {path}")
-    return {"config": str(path), "settings": sum(map(len, changed.values())), "modules": len(modules)}
+    _write_json(path, config)
+    say(f"Wrote {path}, {config['hardware']} and {config['commissioning']}")
+    return {"config": str(path), "settings": sum(map(len, changed.values())), "modules": len(modules),
+            "hardware": config["hardware"], "commissioning": config["commissioning"]}
 
 
 def load(root):
@@ -172,15 +218,31 @@ def build(root, into, say=lambda text: None):
         say(f"Creating project {name}…")
         project = tia.create_project(into, name)
         tia.set_simulation(config.get("simulation", False))
+        hardware = hardware_of(root, config)
+        commissioning = commissioning_of(root, config)
         plc = tia.add_device(wanted["type"], wanted["name"], wanted.get("station"))
-        plc.set_ip(wanted["address"], mask=wanted.get("mask") or None)
-        for module in wanted.get("modules", []):
+        address = (commissioning.get("interfaces") or [{}])[0]
+        plc.set_ip(address.get("address") or wanted["address"], mask=address.get("mask") or wanted.get("mask") or None)
+        for module in (hardware or wanted).get("modules", []):
             say(f"Plugging {module['name']} into slot {module['slot']}…")
             plc.plug_module(module["type"], module["name"], module["slot"])
-        for settings in wanted.get("settings", {}).values():
-            for setting, value in settings.items():
-                say(f"Setting {setting} = {value}…")
-                tia.run("device", "attribute", setting, str(value), "--device", wanted["name"])
+        warnings_set = []
+        if hardware:  # every setting is in the file; set those a new CPU has otherwise
+            fresh = {(i, n): v for i, values in _all_settings(tia, wanted["name"]).items() for n, v in values.items()}
+            for item, values in hardware.get("settings", {}).items():
+                for setting, value in values.items():
+                    if (item, setting) in fresh and str(fresh[(item, setting)]) == str(value):
+                        continue
+                    say(f"Setting {setting} = {value}…")
+                    try:
+                        tia.run("device", "attribute", setting, str(value), "--device", wanted["name"])
+                    except Exception as error:  # reported, not fatal: the round trip shows what did not take
+                        warnings_set.append(f"{item}.{setting} = {value} not set: {str(error).splitlines()[0][:160]}")
+        else:
+            for settings in wanted.get("settings", {}).values():
+                for setting, value in settings.items():
+                    say(f"Setting {setting} = {value}…")
+                    tia.run("device", "attribute", setting, str(value), "--device", wanted["name"])
         tables = sorted((sources / "tags").rglob("*.xml"))
         if tables:
             say(f"Importing {len(tables)} tag table(s)…")
@@ -191,6 +253,10 @@ def build(root, into, say=lambda text: None):
         if ladder:  # LAD/FBD blocks, as SimaticML, after the code they call
             say(f"Importing {len(ladder)} LAD/FBD block(s)…")
             plc.blocks.import_files(*ladder)
+        watch = sorted((sources / "watch").rglob("*.xml")) if (sources / "watch").is_dir() else []
+        if watch:  # TIA's watch tables refer to tags and blocks: last
+            say(f"Importing {len(watch)} watch table(s)…")
+            plc.watch.import_files(*watch)
         number(plc, config.get("blocks", {}), say)
         messages, found, errors, warnings = [], [], 0, 0
         for hardware in (True, False):
@@ -203,11 +269,11 @@ def build(root, into, say=lambda text: None):
             found += [f for f in findings(result["messages"], {})
                       if "Compiling finished (" not in f["message"] and f not in found]
         tia.save_project()
+    found += [{"file": None, "line": None, "severity": "warning", "message": w} for w in warnings_set]
     warnings = sum(f["severity"] == "warning" for f in found)
     return {"project": str(project), "errors": errors, "warnings": warnings, "findings": found, "messages": messages}
 
 
-SETTINGS = "tia-settings.json"
 QUICK = {  # what the extension's buttons set: name -> value; OPC UA needs a runtime licence choice too
     "putget": {"ProtectionEnablePutGetCommunication": "true"},
     "opcua": {"OpcUaServer": "true", "OpcUaPurchasedLicense": "1"},
@@ -232,33 +298,38 @@ def _all_settings(tia, plc):
     return found
 
 
+def _hardware_path(root):
+    config = load(root)
+    if not config.get("hardware"):
+        raise ValueError(f"{CONFIG} names no hardware file: import the project again (Import a TIA project)")
+    return Path(root) / config["hardware"]
+
+
 def pull_settings(project, root, device=None, say=lambda text: None):
-    """Writes <root>/tia-settings.json: every writable setting of the PLC's station, to edit and push."""
+    """Refreshes the settings in hardware/<station>.json from the project (the rest of the file stays)."""
     from tia import session
     root = Path(root)
+    path = _hardware_path(root)
+    hardware = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     say("Reading the PLC's settings…")
     with session(project) as tia:
         plc = _plc_name(tia, device)
-        settings = _all_settings(tia, plc)
-    data = {"project": str(project), "plc": plc, "settings": settings}
-    text = json.dumps(data, indent=2, sort_keys=True) + "\n"
-    (root / SETTINGS).write_text(text, encoding="utf-8", newline="\n")
-    base = root / ".tia-sync" / "settings-base.json"
-    base.parent.mkdir(parents=True, exist_ok=True)
-    base.write_text(text, encoding="utf-8", newline="\n")
-    return {"file": str(root / SETTINGS), "plc": plc, "items": len(settings),
-            "settings": sum(len(v) for v in settings.values())}
+        hardware["settings"] = dict(sorted(_all_settings(tia, plc).items()))
+    _write_json(path, hardware)
+    _write_json(root / ".tia-sync" / "hardware-base.json", hardware)
+    return {"file": str(path), "plc": plc, "items": len(hardware["settings"]),
+            "settings": sum(len(v) for v in hardware["settings"].values())}
 
 
 def changed_settings(root):
-    """[(item, name, old, new)] edited in tia-settings.json since the last pull or push."""
+    """[(item, name, old, new)] edited in the hardware file since the last pull or push."""
     root = Path(root)
-    mine = json.loads((root / SETTINGS).read_text(encoding="utf-8"))
-    base = json.loads((root / ".tia-sync" / "settings-base.json").read_text(encoding="utf-8"))
+    mine = json.loads(_hardware_path(root).read_text(encoding="utf-8"))
+    base = json.loads((root / ".tia-sync" / "hardware-base.json").read_text(encoding="utf-8"))
     changes = []
-    for item, values in mine["settings"].items():
+    for item, values in mine.get("settings", {}).items():
         for name, value in values.items():
-            old = base["settings"].get(item, {}).get(name)
+            old = base.get("settings", {}).get(item, {}).get(name)
             if old is None:
                 raise ValueError(f"{item}.{name} is not a setting TIA listed: only existing settings can be changed")
             if str(value) != str(old):
@@ -307,12 +378,78 @@ def push_settings(project, root, device=None, say=lambda text: None):
     if duplicate:
         raise ValueError(f"{', '.join(duplicate)}: the same setting changed on several modules; tia-cli sets it by name, "
                          "so change it on one module at a time")
-    result = apply_settings(project, [(name, new) for _, name, _, new in changes], device or mine.get("plc"), say)
+    result = apply_settings(project, [(name, new) for _, name, _, new in changes],
+                            device or mine.get("cpu", {}).get("name"), say)
     if result["saved"]:  # the edited file is now what the project holds
-        base = Path(root) / ".tia-sync" / "settings-base.json"
-        base.write_text((Path(root) / SETTINGS).read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+        _write_json(Path(root) / ".tia-sync" / "hardware-base.json", mine)
     result["changed"] = [f"{item}.{name}: {old} -> {new}" for item, name, old, new in changes]
     return result
+
+
+def round_trip(project, work, say=lambda text: None):
+    """pull -> build -> pull again -> differences: the proof that the folder is the source.
+    Returns {"built": project path, "differences": [text], "a": folder, "b": folder}."""
+    import project_sync
+    from tia import session
+    work = Path(work)
+    first, second = work / "a", work / "b"
+    for folder in (first, second):
+        folder.mkdir(parents=True, exist_ok=True)
+
+    def pull(source, folder):
+        capture(source, folder, say)
+        with session(source) as tia:
+            return project_sync.pull(tia, folder, None, say)
+
+    say("1/3 pulling the project…")
+    pulled = pull(project, first)
+    say("2/3 building a new project from the files…")
+    built = build(first, work / "built", say)
+    if built["errors"]:
+        return {"built": built["project"], "differences": [f"the built project does not compile: {built['errors']} error(s)"],
+                "a": str(first), "b": str(second)}
+    say("3/3 pulling the built project…")
+    pull(built["project"], second)
+    differences = compare_folders(first, second)
+    skipped = [s for s in pulled.get("skipped", [])]
+    return {"built": built["project"], "differences": differences, "skipped": skipped,
+            "a": str(first), "b": str(second)}
+
+
+def compare_folders(first, second):
+    """What differs between two pulled folders, ignoring what must differ (project name and paths)."""
+    import project_sync
+    first, second = Path(first), Path(second)
+    differences = []
+    files = {p.relative_to(first).as_posix() for p in first.rglob("*") if p.is_file() and ".tia-sync" not in p.parts}
+    files |= {p.relative_to(second).as_posix() for p in second.rglob("*") if p.is_file() and ".tia-sync" not in p.parts}
+    for relative in sorted(files):
+        a, b = first / relative, second / relative
+        if not a.is_file() or not b.is_file():
+            differences.append(f"{relative}: only in {'the original' if a.is_file() else 'the rebuilt'} project")
+            continue
+        if relative == CONFIG:
+            one, two = (json.loads(x.read_text(encoding="utf-8")) for x in (a, b))
+            for drop in ("project",):
+                one.pop(drop, None), two.pop(drop, None)
+            if one != two:
+                differences.append(f"{relative}: {_dict_difference(one, two)}")
+        elif relative.endswith(".json"):
+            one, two = (json.loads(x.read_text(encoding="utf-8")) for x in (a, b))
+            if one != two:
+                differences.append(f"{relative}: {_dict_difference(one, two)}")
+        elif not project_sync.alike(a.read_text(encoding="utf-8", errors="replace"), b.read_text(encoding="utf-8", errors="replace")):
+            differences.append(f"{relative}: the text differs")
+    return differences
+
+
+def _dict_difference(one, two, path=""):
+    if isinstance(one, dict) and isinstance(two, dict):
+        for key in sorted(set(one) | set(two)):
+            if one.get(key) != two.get(key):
+                return _dict_difference(one.get(key), two.get(key), f"{path}.{key}" if path else str(key))
+        return "same"
+    return f"{path or 'value'}: {json.dumps(one)[:80]} -> {json.dumps(two)[:80]}"
 
 
 def main(argv):

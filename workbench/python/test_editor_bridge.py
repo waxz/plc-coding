@@ -175,13 +175,18 @@ class EditorBridgeTests(unittest.TestCase):
         root = self.here / "folder"
         root.mkdir()
         project = r"C:\Projects\Line1\Line1.ap21"
+        captured = tia_project.capture(project, root)  # Import: tia-project.json, hardware/, commissioning/
+        hardware = root / captured["hardware"]
+        self.assertEqual("hardware/S1.json", captured["hardware"])
+        commissioning = json.loads((root / captured["commissioning"]).read_text())
+        self.assertEqual("192.168.0.1", commissioning["interfaces"][0]["address"])
         pulled = tia_project.pull_settings(project, root)
         self.assertEqual(("PLC_1", 3), (pulled["plc"], pulled["settings"]))  # the writable ones only
-        settings = json.loads((root / "tia-settings.json").read_text())
+        settings = json.loads(hardware.read_text())
         self.assertEqual("False", settings["settings"]["OPC UA_1"]["OpcUaServer"])
         self.assertTrue(tia_project.push_settings(project, root)["unchanged"])
         settings["settings"]["OPC UA_1"]["OpcUaServer"] = "True"
-        (root / "tia-settings.json").write_text(json.dumps(settings))
+        hardware.write_text(json.dumps(settings))
         start = len(self.requests())
         result = tia_project.push_settings(project, root)
         self.assertTrue(result["saved"])
@@ -193,6 +198,26 @@ class EditorBridgeTests(unittest.TestCase):
         self.assertLess(archived, compiled)  # back up the saved project first, then change
         self.assertIn("project save", " ".join(steps))
         self.assertTrue(tia_project.push_settings(project, root)["unchanged"])  # the base follows the push
+
+    def test_round_trip_pull_build_pull_gives_the_same_files(self):
+        import tia_project
+        result = tia_project.round_trip(r"C:\Projects\Line1\Line1.ap21", self.here / "rt")
+        self.assertEqual([], result["differences"])
+        self.assertTrue(any((self.here / "rt" / "a").rglob("*.scl")))
+
+    def test_compare_folders_names_what_differs(self):
+        import json
+        import tia_project
+        a, b = self.here / "a", self.here / "b"
+        for folder, ip in ((a, "192.168.0.1"), (b, "192.168.0.2")):
+            (folder / "commissioning").mkdir(parents=True)
+            (folder / "commissioning" / "PLC_1.json").write_text(json.dumps({"interfaces": [{"address": ip}]}))
+            (folder / "tia-project.json").write_text(json.dumps({"project": str(folder)}))  # the name may differ
+        (a / "only.scl").write_text("x")
+        differences = tia_project.compare_folders(a, b)
+        self.assertEqual(2, len(differences), differences)
+        self.assertIn("commissioning/PLC_1.json: interfaces", differences[0])
+        self.assertIn("only.scl: only in the original", differences[1])
 
     def test_a_setting_that_breaks_the_hardware_compile_is_not_saved(self):
         import tia_project

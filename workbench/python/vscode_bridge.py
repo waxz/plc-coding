@@ -170,6 +170,9 @@ def run(arguments, say):
     if arguments.command == "settings-push":
         import tia_project
         return tia_project.push_settings(arguments.project, arguments.root, arguments.device, say)
+    if arguments.command == "roundtrip":
+        import tia_project
+        return tia_project.round_trip(arguments.project, arguments.work, say)
     if arguments.command == "enable":
         import tia_project
         return tia_project.apply_settings(arguments.project, list(tia_project.QUICK[arguments.what].items()),
@@ -424,6 +427,9 @@ def parser():
         command.add_argument("--project", required=True)
         command.add_argument("--root", required=True)
         command.add_argument("--device")
+    command = commands.add_parser("roundtrip")
+    command.add_argument("--project", required=True)
+    command.add_argument("--work", required=True)
     command = commands.add_parser("enable")
     command.add_argument("what", choices=("putget", "opcua"))
     command.add_argument("--project", required=True)

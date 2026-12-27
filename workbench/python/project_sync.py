@@ -30,11 +30,12 @@ STATE = ".tia-sync"
 SOURCE = "tia-source"
 DECLARATION = re.compile(r'^\s*(FUNCTION_BLOCK|FUNCTION|ORGANIZATION_BLOCK|DATA_BLOCK|TYPE)\s+"([^"]+)"', re.M)
 SUFFIX_OF = {"TYPE": ".udt", "DATA_BLOCK": ".db"}  # everything else is .scl
+FOLDER = {"watch": "watch"}  # tia-source/<PLC>/watch/ for TIA's watch tables; other kinds take a plural
 
 
 def pushable(relative):
     suffix = Path(relative).suffix.lower()
-    return suffix in PUSHABLE or suffix == ".xml" and ("/tags/" in f"/{relative}" or "/blocks/" in f"/{relative}")
+    return suffix in PUSHABLE or suffix == ".xml" and any(f"/{part}/" in f"/{relative}" for part in ("tags", "blocks", "watch"))
 
 
 def order(relative):
@@ -42,6 +43,8 @@ def order(relative):
     suffix = Path(relative).suffix.lower()
     if suffix == ".xml" and "/blocks/" in f"/{relative}":
         return 4
+    if suffix == ".xml" and "/watch/" in f"/{relative}":
+        return 5  # watch tables name tags and blocks
     return ORDER.get(suffix, 9)
 
 
@@ -239,7 +242,7 @@ def exported(tia, folder, device, say):
 
     def place(kind, object_name, group, suffix):
         relative = known.get((kind, object_name.lower()))
-        parts = [SOURCE, safe(name), kind + "s", *map(safe, filter(None, group.split("/")))]
+        parts = [SOURCE, safe(name), FOLDER.get(kind, kind + "s"), *map(safe, filter(None, group.split("/")))]
         stem, number = safe(object_name), 1
         while not relative or relative.lower() in used:
             relative = "/".join([*parts, stem + (f"~{number}" if number > 1 else "") + suffix])
@@ -266,6 +269,16 @@ def exported(tia, folder, device, say):
             for file in plc.tags.export(Path(work) / "tags"):
                 path = Path(file)
                 yield {"file": place("tag", path.stem, "", ".xml"), "name": path.stem, "kind": "tag", "text": stable(read(path))}
+            say("Watch tables…")
+            try:
+                watched = plc.watch.export(Path(work) / "watch")
+            except TiaError as error:  # a tia.exe from before watch tables: say so, and go on
+                watched = []
+                yield {"name": "watch tables", "skipped": str(error).splitlines()[0]}
+            for file in watched or []:
+                path = Path(file)
+                yield {"file": place("watch", path.stem, "", ".xml"), "name": path.stem, "kind": "watch",
+                       "text": stable(read(path))}
 
     return name, rows()
 
@@ -384,7 +397,7 @@ def push(tia, root, files, project, say, backup, overwrite=False):
                         write(folder.state / "theirs" / relative, theirs)
                     outcome["conflicts"].append(relative)
             elif relative.lower().endswith(".xml"):  # a new tag table, or a new LAD/FBD block
-                kind = "block" if "/blocks/" in f"/{relative}" else "tag"
+                kind = "block" if "/blocks/" in f"/{relative}" else "watch" if "/watch/" in f"/{relative}" else "tag"
                 if (kind, Path(relative).stem.lower()) in existing:
                     outcome["conflicts"].append(relative)
             else:  # a new file must not silently replace a block that was not pulled from it
@@ -406,15 +419,19 @@ def present(plc):
     """{(kind, name): suffix} of what the PLC holds."""
     found = {(kind, n.lower()): suffix for kind, n, _, suffix in objects(plc)}
     found.update({("tag", t["name"].lower()): ".xml" for t in plc.tags.list()})
+    try:
+        found.update({("watch", t["name"].lower()): ".xml" for t in plc.watch.list()})
+    except Exception:  # a tia.exe from before watch tables
+        pass
     return found
 
 
 def current(plc, known, relative, work):
     """The object of a file as TIA holds it now."""
-    if known["kind"] != "tag":
+    if known["kind"] not in ("tag", "watch"):
         return export_text(plc, known["name"], Path(relative).suffix, work)
     with tempfile.TemporaryDirectory(dir=work) as into:
-        files = plc.tags.export(Path(into), name=known["name"])
+        files = (plc.watch if known["kind"] == "watch" else plc.tags).export(Path(into), name=known["name"])
         return stable(read(Path(files[0]))) if files else None
 
 
@@ -429,12 +446,14 @@ def _send(tia, plc, folder, wanted, removed, existing, work, say, outcome, guard
         known = folder.manifest["objects"][relative]
         if (known["kind"], known["name"].lower()) in existing:
             say(f"Deleting {known['name']} from the project…")
-            getattr(plc, {"block": "blocks", "type": "types", "tag": "tags"}[known["kind"]]).delete(known["name"])
+            getattr(plc, {"block": "blocks", "type": "types", "tag": "tags", "watch": "watch"}[known["kind"]]).delete(known["name"])
     for relative, copy in zip(wanted, copies):
         say(f"Generating from {relative}…")
         try:
             if relative.lower().endswith(".xml") and "/blocks/" in f"/{relative}":
                 plc.blocks.import_files(copy)
+            elif relative.lower().endswith(".xml") and "/watch/" in f"/{relative}":
+                plc.watch.import_files(copy)
             elif relative.lower().endswith(".xml"):
                 plc.tags.import_files(copy)
             else:
@@ -461,7 +480,8 @@ def _send(tia, plc, folder, wanted, removed, existing, work, say, outcome, guard
     for relative in wanted:
         known = folder.manifest["objects"].get(relative)
         if not known and relative.lower().endswith(".xml"):
-            known = {"name": Path(relative).stem, "kind": "block" if "/blocks/" in f"/{relative}" else "tag"}
+            known = {"name": Path(relative).stem,
+                     "kind": "block" if "/blocks/" in f"/{relative}" else "watch" if "/watch/" in f"/{relative}" else "tag"}
         if not known:
             word, object_name, _ = split(read(folder.inside(relative)))[0]
             known = {"name": object_name, "kind": "type" if word == "TYPE" else "block"}

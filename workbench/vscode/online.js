@@ -4,6 +4,7 @@ const vscode = require("vscode");
 const scanPage = require("./scan");
 const reports = require("./report");
 const path = require("path");
+const commissioning = require("./commissioning");
 
 const item = (label, icon, more) => Object.assign(new vscode.TreeItem(label, more?.collapsibleState),
   icon ? { iconPath: new vscode.ThemeIcon(icon) } : {}, more);
@@ -24,6 +25,11 @@ function register(context, deps) {
   const { bridge, output, chosenProject, pickProject, targetChanged, projectChanged, status, plcChanged } = deps;
   const testing = context.extensionMode === vscode.ExtensionMode.Test;
   const state = context.workspaceState;
+  const folder = () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  // the target lives in commissioning/<PLC>.json (under git) and, as a cache, in the workspace state
+  const keep = async (key, value) => { await state.update(key, value); commissioning.remember(folder(), key, value); };
+  for (const [key, value] of Object.entries(commissioning.target(folder())))
+    if (!state.get(key) && value) state.update(key, value);
   const target = () => ({ ip: state.get("ip"), interface: state.get("pcInterface") });
   let devices = [], instance, busy = false;
 
@@ -47,7 +53,7 @@ function register(context, deps) {
   };
 
   // ---- the target ----
-  const setIp = async ip => { await state.update("ip", ip); targetChanged(ip); online?.refresh(); };
+  const setIp = async ip => { await keep("ip", ip); targetChanged(ip); online?.refresh(); };
   async function askIp() {
     const ip = await vscode.window.showInputBox({ title: "IP address of the PLC", value: state.get("ip") || "192.168.0.1",
       validateInput: v => /^(\d{1,3}\.){3}\d{1,3}$/.test(v) ? undefined : "an IPv4 address" });
@@ -62,7 +68,7 @@ function register(context, deps) {
       // the one used last comes first, so Enter takes it
       : await vscode.window.showQuickPick(choices.sort((a, b) => rank(a.adapter) - rank(b.adapter)),
         { title: "Network interface of this PC", placeHolder: "PLCSIM Advanced: the Siemens PLCSIM Virtual Ethernet Adapter" });
-    if (picked) await state.update("pcInterface", picked.adapter.description);
+    if (picked) await keep("pcInterface", picked.adapter.description);
     return picked?.adapter;
   }
   const need = async () => {
@@ -122,7 +128,7 @@ function register(context, deps) {
   const paint = () => scanPage.show(context, { ...view, target: state.get("ip") }, message => answered(message).catch(report));
   async function scan(index) {
     const adapter = view.interfaces[index];
-    await state.update("pcInterface", adapter.description);
+    await keep("pcInterface", adapter.description);
     view = { ...view, selected: index, devices: undefined, error: undefined, busy: true };
     paint();
     try {

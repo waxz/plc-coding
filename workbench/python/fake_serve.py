@@ -33,7 +33,8 @@ TAGS = [{"name": "IO", "folder": "", "tags": 2}]
 SOURCES = {"Motor": 'FUNCTION_BLOCK "Motor"\nVERSION : 0.1\n   VAR_INPUT\n      start : Bool;\n   END_VAR\nBEGIN\nEND_FUNCTION_BLOCK\n',
            "Motor_DB": 'DATA_BLOCK "Motor_DB"\nVERSION : 0.1\n"Motor"\nBEGIN\nEND_DATA_BLOCK\n',
            "MotorStatus": 'TYPE "MotorStatus"\nVERSION : 0.1\n   STRUCT\n      running : Bool;\n   END_STRUCT;\nEND_TYPE\n'}
-LISTS = {"blocks": BLOCKS, "types": TYPES, "tags": TAGS}
+WATCH = [{"name": "Motor watch", "folder": "", "entries": 3}]
+LISTS = {"blocks": BLOCKS, "types": TYPES, "tags": TAGS, "watch": WATCH}
 
 
 def inside(word):
