@@ -12,7 +12,10 @@
       "Bash(*/api/game/load*)",
       "PowerShell(*tia* download*)",
       "PowerShell(*/api/write*)",
-      "PowerShell(*/api/force*)"
+      "PowerShell(*/api/force*)",
+      "PowerShell(*/api/test/run*)",
+      "PowerShell(*/api/game/load*)",
+      "PowerShell(*vscode_bridge.py* download*)"
     ]
   }
 }
