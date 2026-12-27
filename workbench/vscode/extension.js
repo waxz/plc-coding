@@ -20,8 +20,9 @@ function tools() {
   const folder = settings.get("toolsPath") ||
     (fs.existsSync(packed) ? JSON.parse(fs.readFileSync(packed, "utf8")).tools : path.dirname(__dirname));
   const bridge = path.join(folder, "python", "vscode_bridge.py");
-  const venv = path.join(folder, ".venv", "Scripts", "python.exe");
-  const python = settings.get("python") || (fs.existsSync(venv) ? venv : "python");
+  const venv = process.platform === "win32"
+    ? path.join(folder, ".venv", "Scripts", "python.exe") : path.join(folder, ".venv", "bin", "python");
+  const python = settings.get("python") || (fs.existsSync(venv) ? venv : (process.platform === "win32" ? "python" : "python3"));
   if (!fs.existsSync(bridge)) throw new Error(`${bridge} not found: set tiaScl.toolsPath`);
   return { folder, bridge, python };
 }
