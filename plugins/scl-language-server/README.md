@@ -6,7 +6,12 @@ It gives Claude Code, after each edit, the offline checker's findings for:
 
 It also re-checks the **other files an edit breaks**: rename a UDT member, an FB parameter or a tag, and the files that use it get their findings too. They're cleared again once fixed.
 
-Claude's `LSP` tool gets go-to-definition, hover and symbols. TIA Portal's compile is still the last word; these checks only make its errors rarer.
+Claude's `LSP` tool gets:
+- go-to-definition and hover;
+- **references:** who uses a tag, a member, a block or a variable, in SCL and in LAD/FBD XML. Locals stay inside their block;
+- **workspace symbol search:** blocks, data types, DBs and tags;
+- **call hierarchy:** who calls an FB or FC (through instances and instance DBs too) and what it calls;
+- symbols in a file. TIA Portal's compile is still the last word; these checks only make its errors rarer.
 
 ## Install
 

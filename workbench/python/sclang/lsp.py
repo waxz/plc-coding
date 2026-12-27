@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
-from . import addresses, analyse, ladder, navigate
+from . import addresses, analyse, ladder, navigate, references
 from .symbols import Symbols
 from .project import Workspace
 
@@ -263,15 +263,76 @@ class Server:
             entry.pop("column")
         return found
 
+    # ---- references, workspace symbols, call hierarchy (sclang/references.py) ----
+    def _location(self, place):
+        uri, found = self.span(place.path, place.line, place.column, place.length)
+        return {"uri": uri, "range": found}
+
+    def opened_texts(self):
+        return {path_of(u): t for u, t in self.documents.items()}
+
+    def references(self, params):
+        uri, position = params["textDocument"]["uri"], params["position"]
+        text = self.text_of(uri)
+        lines = split(text)
+        if position["line"] >= len(lines):
+            return []
+        found = references.references(self.workspace, path_of(uri), text, position["line"] + 1,
+                                      character(lines[position["line"]], position["character"]),
+                                      (params.get("context") or {}).get("includeDeclaration", True), self.opened_texts())
+        return [self._location(p) for p in found]
+
+    def workspace_symbols(self, params):
+        kinds = {"FB": 5, "FC": 12, "OB": 24, "DB": 13, "UDT": 23, "TAG": 14}  # class function event variable struct constant
+        out = []
+        for found in references.symbols(self.workspace, params.get("query", "")):
+            uri, where = self.span(found["path"], found["line"], found["column"], len(found["name"]))
+            out.append({"name": found["name"], "kind": kinds.get(found["kind"], 13), "containerName": found["detail"],
+                        "location": {"uri": uri, "range": where}})
+        return out
+
+    def _item(self, path, block):
+        uri, where = self.span(path, block.pos[0], block.pos[1], len(block.name) + 2)
+        kind = {"FB": 5, "FC": 12, "OB": 24}.get(block.kind, 12)
+        return {"name": block.name, "kind": kind, "detail": block.kind, "uri": uri, "range": where,
+                "selectionRange": where, "data": {"path": str(path), "name": block.name}}
+
+    def prepare_call_hierarchy(self, params):
+        uri, position = params["textDocument"]["uri"], params["position"]
+        text = self.text_of(uri)
+        lines = split(text)
+        if position["line"] >= len(lines):
+            return None
+        found = references.callable_at(self.workspace, path_of(uri), text, position["line"] + 1,
+                                       character(lines[position["line"]], position["character"]))
+        return [self._item(*found)] if found else None
+
+    def incoming_calls(self, params):
+        name = (params["item"].get("data") or {}).get("name") or params["item"]["name"]
+        return [{"from": self._item(path, caller), "fromRanges": [self._location(p)["range"] for p in places]}
+                for path, caller, places in references.incoming(self.workspace, name, self.opened_texts())]
+
+    def outgoing_calls(self, params):
+        data = params["item"].get("data") or {}
+        path = Path(data.get("path") or path_of(params["item"]["uri"]))
+        return [{"to": self._item(callee_path, callee), "fromRanges": [self._location(p)["range"] for p in places]}
+                for callee_path, callee, places in references.outgoing(self.workspace, path, data.get("name") or
+                                                                       params["item"]["name"], self.opened_texts())]
+
     REQUESTS = {"textDocument/definition": definition, "textDocument/hover": hover,
-                "textDocument/documentSymbol": document_symbols, "sclang/outline": project_outline}
+                "textDocument/documentSymbol": document_symbols, "sclang/outline": project_outline,
+                "textDocument/references": references, "workspace/symbol": workspace_symbols,
+                "textDocument/prepareCallHierarchy": prepare_call_hierarchy,
+                "callHierarchy/incomingCalls": incoming_calls, "callHierarchy/outgoingCalls": outgoing_calls}
 
     def initialize(self, params):
         folders = [f["uri"] for f in params.get("workspaceFolders") or []] or [params.get("rootUri")]
         self.workspace = Workspace(path_of(f) for f in folders if f)
         return {"capabilities": {"textDocumentSync": {"openClose": True, "change": 1, "save": {"includeText": True}},
-                                 "definitionProvider": True, "hoverProvider": True, "documentSymbolProvider": True},
-                "serverInfo": {"name": "sclang", "version": "0.4.0"}}
+                                 "definitionProvider": True, "hoverProvider": True, "documentSymbolProvider": True,
+                                 "referencesProvider": True, "workspaceSymbolProvider": True,
+                                 "callHierarchyProvider": True},
+                "serverInfo": {"name": "sclang", "version": "0.5.0"}}
 
     def handle(self, message):
         """False when the server should stop."""

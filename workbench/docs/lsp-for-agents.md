@@ -23,7 +23,7 @@ From the Claude Code docs (plugins reference, code intelligence):
 | Plugin `scl-language-server` | **installable since step 1:** `plugins/scl-language-server` with its own copy of `sclang`, marketplace at the repository root (`/plugin install scl-language-server@plc-coding`). Before that it loaded only with `--plugin-dir`, so Claude got no SCL diagnostics |
 | Diagnostics (push) | the edited file, **and since step 1 the files that use what it declares** (when it's opened, and when its interface changes); fixed files are cleared |
 | Definition, hover, document symbols | yes |
-| References, workspace symbols, call hierarchy | **no** |
+| References, workspace symbols, call hierarchy | **yes since step 3:** references follow a name to its declaration, across SCL and LAD XML (an output of an SCL FB is found in TIA's LAD export that reads it); locals stay in their block; call hierarchy through instances and instance DBs. 11 ms to 70 ms on 24 files |
 
 ## What the checker catches: a probe of 35 agent mistakes
 
@@ -119,7 +119,7 @@ The real sources (library, demo, TIA's own `Lamp.xml` and `Main.xml`) give no er
 
 1. **Install path and dependent-file diagnostics.** Without these Claude never sees the findings, or sees only some. **Done 2026-12-28** (`test_lsp_dependents`, `test_plugin_copy`).
 2. **The 11 misses,** with the probe turned into a test that must catch all 35. The system-instruction catalog is the largest piece. **Done 2026-12-28:** 9 real misses fixed, 2 turned out to be accepted by TIA.
-3. **References, workspace symbols, call hierarchy.**
+3. **References, workspace symbols, call hierarchy.** **Done 2026-12-28** (`sclang/references.py`, `test_lsp_navigation`).
 4. **The verification skill** (the table above), written as a Claude Code skill in the plugin.
 
 ## Reuse or build: can another library serve as the language server? (2026-12-28)
