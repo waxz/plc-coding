@@ -96,3 +96,66 @@ Paths on the Windows machine, such as projects, are written as they are there. L
 - **Downloads:** they still need a person at the PC, in TIA Portal or the VS Code extension there. Over the bridge, the AI side can at most change the project, which the programmer reviews before downloading.
 - **Who can connect:** whoever holds the key can read and change the projects under the roots. Keep the key on the engineering machine only, with a passphrase or in an agent.
 - **What the remote side can see:** it is limited to the roots, so do not make a root of a folder that holds other projects or secrets.
+
+## Over the internet: Cloudflare Tunnel
+
+To reach the PC from outside its network, use a **Cloudflare Tunnel** to its SSH server, guarded by **Cloudflare Access**. The PC dials out to Cloudflare, so no inbound port is opened on the router or firewall. Every connection passes three checks:
+1. an Access login (your identity provider, or one-time codes to named addresses);
+2. the SSH key;
+3. the forced command, so the session refuses download and stays inside its roots.
+
+```
+ laptop                    Cloudflare                        Windows PC (TIA Portal)
+ ssh tia-pc.example.com ─► Access: who are you? ─► tunnel ─► cloudflared ─► sshd 127.0.0.1:22
+   ProxyCommand              (policy: named people)            (outbound only)  └► tia.exe serve --remote
+   cloudflared access ssh
+```
+
+> **Get approval first.** This puts an engineering station that can reach PLCs on a path from the internet, even though Access guards it. The plant's IT/OT owner must agree to it, and it must fit the site's remote-access policy (for example IEC 62443 zones and conduits). Many sites require their own VPN or jump host instead; then use that, with the same SSH setup.
+
+### On the Windows PC
+
+1. **Do steps 1 to 4 above, and keep sshd on the machine itself.** In `C:\ProgramData\ssh\sshd_config`, set:
+   ```text
+   ListenAddress 127.0.0.1
+   PasswordAuthentication no
+   ```
+   Then run `Restart-Service sshd`. Only the tunnel reaches sshd now, not even the local network.
+2. **Install cloudflared and create the tunnel:**
+   ```powershell
+   winget install --id Cloudflare.cloudflared
+   cloudflared tunnel login                     # in a browser: pick the zone (your domain)
+   cloudflared tunnel create tia-pc             # prints the tunnel id and writes <id>.json
+   cloudflared tunnel route dns tia-pc tia-pc.example.com
+   ```
+3. **Configure the tunnel:** copy `workbench/remote/cloudflared.example.yml` and fill in the id and hostname. It publishes SSH and nothing else. Then install the service:
+   - copy the config and `<id>.json` into `C:\Windows\System32\config\systemprofile\.cloudflared\`;
+   - from an administrator prompt, run `cloudflared service install`.
+4. **Require Access** (Cloudflare dashboard → Zero Trust → Access → Applications → Add → Self-hosted):
+   - hostname `tia-pc.example.com`;
+   - a policy that allows only named people (Include: Emails `you@…`), with a short session duration, for example 8 hours;
+   - Cloudflare calls this "recommended". **Here it is required:** without it, anyone who finds the hostname reaches your sshd.
+
+### On the other machine
+
+```bash
+# Linux: https://pkg.cloudflare.com, or the release binary from github.com/cloudflare/cloudflared
+cat >> ~/.ssh/config <<'CONFIG'
+Host tia-pc.example.com
+    User engineer
+    IdentityFile ~/.ssh/tia_remote
+    ProxyCommand cloudflared access ssh --hostname %h
+CONFIG
+python -m tia.remote --host tia-pc.example.com info     # the first time, a browser opens for the Access login
+```
+
+`RemoteTia("tia-pc.example.com")` works unchanged: ssh reads the `ProxyCommand` from its config.
+
+### Notes
+- **Long sessions:** Cloudflare suggests its client-to-tunnel route (the Cloudflare One client) for long-lived SSH connections. A `RemoteTia` session that stays open for hours may be cut; the client then raises "the tia session has ended", and a new session starts afresh.
+- **Do not publish more than SSH:**
+  - not `tia serve` as raw TCP, which has no login of its own;
+  - not the web monitor, which writes to PLCs over PUT/GET and has no login;
+  - not RDP.
+- **Turning it off:** `cloudflared service uninstall` on the PC, or delete the tunnel in the dashboard. Access logs show who connected.
+- **Not tried yet.** Like the rest of this page, set it up once on the real PC and record what happened here.

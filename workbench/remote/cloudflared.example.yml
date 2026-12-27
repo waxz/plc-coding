@@ -1,0 +1,12 @@
+# cloudflared on the Windows PC with TIA Portal: only SSH, only through Cloudflare Access.
+# Copy to C:\Windows\System32\config\systemprofile\.cloudflared\config.yml for the Windows service,
+# and fill in the tunnel id and hostname from `cloudflared tunnel create tia-pc`. See docs/remote.md.
+tunnel: 00000000-0000-0000-0000-000000000000
+credentials-file: C:\Windows\System32\config\systemprofile\.cloudflared\00000000-0000-0000-0000-000000000000.json
+
+ingress:
+  # sshd listens on 127.0.0.1 only; its key may only start `tia.exe serve --remote` (forced command)
+  - hostname: tia-pc.example.com
+    service: ssh://localhost:22
+  # nothing else on this machine is published: not tia serve, not the web monitor, not RDP
+  - service: http_status:404
