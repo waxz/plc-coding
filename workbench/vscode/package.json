@@ -2,7 +2,7 @@
   "name": "tia-scl",
   "displayName": "TIA SCL",
   "description": "SCL colouring, go to definition, offline checks, and check and compile with TIA Portal",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "publisher": "local",
   "private": true,
   "engines": {
@@ -280,6 +280,12 @@
         "title": "Push Project Settings",
         "category": "TIA SCL",
         "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "tiaScl.showLadder",
+        "title": "Show Ladder",
+        "category": "TIA SCL",
+        "icon": "$(type-hierarchy)"
       }
     ],
     "menus": {
@@ -297,6 +303,11 @@
         {
           "command": "tiaScl.pushNow",
           "when": "resourceLangId == scl && resourcePath =~ /tia-source/",
+          "group": "navigation"
+        },
+        {
+          "command": "tiaScl.showLadder",
+          "when": "resourceExtname == .xml && resourcePath =~ /[\\\\/]blocks[\\\\/]/",
           "group": "navigation"
         }
       ],
@@ -386,6 +397,13 @@
         {
           "command": "tiaScl.pushNow",
           "when": "false"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "tiaScl.showLadder",
+          "when": "resourceExtname == .xml && resourcePath =~ /[\\\\/]blocks[\\\\/]/",
+          "group": "navigation"
         }
       ]
     },

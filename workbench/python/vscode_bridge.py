@@ -170,6 +170,9 @@ def run(arguments, say):
     if arguments.command == "settings-push":
         import tia_project
         return tia_project.push_settings(arguments.project, arguments.root, arguments.device, say)
+    if arguments.command == "ladder":  # offline: the drawing of a LAD block, for the ladder view
+        from sclang.ladder_draw import drawing
+        return drawing(Path(arguments.file).read_bytes())
     if arguments.command == "roundtrip":
         import tia_project
         return tia_project.round_trip(arguments.project, arguments.work, say)
@@ -427,6 +430,8 @@ def parser():
         command.add_argument("--project", required=True)
         command.add_argument("--root", required=True)
         command.add_argument("--device")
+    command = commands.add_parser("ladder")
+    command.add_argument("--file", required=True)
     command = commands.add_parser("roundtrip")
     command.add_argument("--project", required=True)
     command.add_argument("--work", required=True)

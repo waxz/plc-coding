@@ -57,6 +57,14 @@ hardware, block, type and tag editors, watch tables and trends. It does
 not have everything TIA Portal has: no LAD or FBD editing, no download of your project, no library or
 project settings beyond the CPU and interface.
 
+## The ladder view
+
+Open a LAD block's `.xml` (under `blocks/`) and press **Show Ladder** in the editor's title bar, or right-click the file in the Explorer. The networks are drawn beside the XML: contacts, coils, OR branches, timers and calls with their parameters.
+- **Read only.** Change the block in TIA Portal and pull, or edit the XML.
+- **The same parse as the checker** (`sclang/ladder_draw.py` on `sclang/ladder.py`): an element with a finding is drawn in red, and the network lists its findings.
+- **Click** an element or a finding to go to its line in the XML.
+- Redrawn when the file is saved. FBD networks are shown as text only for now.
+
 ## Tags, watch table and trends
 
 They are pages of the project viewer: open them from **TIA Project** in the side bar, or from the

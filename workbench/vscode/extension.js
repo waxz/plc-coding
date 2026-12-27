@@ -12,6 +12,7 @@ const viewer = require("./viewer");
 const compareView = require("./compare");
 const reports = require("./report");
 const online = require("./online");
+const ladder = require("./ladder");
 
 let audited, output, live, tiaProblems, server, refresh = () => {}, busy = false;
 
@@ -882,6 +883,11 @@ function activate(context) {
     vscode.commands.registerCommand("tiaScl.enablePutGet", () => enableSetting(context, "putget")),
     vscode.commands.registerCommand("tiaScl.enableOpcUa", () => enableSetting(context, "opcua")),
     vscode.commands.registerCommand("tiaScl.pullSettings", () => pullSettings(context)),
+    vscode.commands.registerCommand("tiaScl.showLadder", async uri => {
+      const target = uri instanceof vscode.Uri ? uri : vscode.window.activeTextEditor?.document.uri;
+      if (!target || !target.fsPath.toLowerCase().endsWith(".xml")) throw new Error("open a LAD/FBD block's .xml first");
+      return ladder.show(target, args => bridge(args, () => {}), output);
+    }),
     vscode.commands.registerCommand("tiaScl.pushSettings", () => pushSettings(context)),
     vscode.commands.registerCommand("tiaScl.bridgeLogin", () => bridgeTerminal("login", "plc-coding bridge login")),
     vscode.commands.registerCommand("tiaScl.bridgeCheck", () => bridgeTerminal("check", "plc-coding bridge check")),
