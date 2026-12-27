@@ -1,0 +1,165 @@
+"""Siemens data types as Python values: defaults, the wrap-around on assignment, and byte encodings.
+
+    Bool -> bool; SInt..ULInt, Byte..LWord, Time (ms), Char -> int / str; Real, LReal -> float;
+    String -> str; a struct, UDT or FB instance -> Struct; an array -> Array.
+
+Integer arithmetic is done in Python and wrapped to the target's width when stored, as an S7-1500 does
+for Int := Int + Int (it also clears ENO, which is not modelled).
+"""
+import struct as _struct
+
+INTEGERS = {  # name: (bits, signed)
+    "SInt": (8, True), "Int": (16, True), "DInt": (32, True), "LInt": (64, True),
+    "USInt": (8, False), "UInt": (16, False), "UDInt": (32, False), "ULInt": (64, False),
+    "Byte": (8, False), "Word": (16, False), "DWord": (32, False), "LWord": (64, False),
+    "Time": (32, True), "LTime": (64, True), "Date": (16, False), "Time_Of_Day": (32, False),
+    "S5Time": (16, False),
+}
+REALS = {"Real", "LReal"}
+
+
+class Fault(Exception):
+    """A runtime error the CPU would answer with STOP (no error OB in this runner)."""
+
+
+class Unsupported(Exception):
+    """Something the runner does not model: named, never guessed."""
+
+
+class Struct:
+    """Members by name, case-insensitive as in TIA; .types keeps each member's declared type."""
+
+    def __init__(self, kind="struct", block=None):
+        self.kind, self.block = kind, block  # kind: struct | udt | fb | system; block: the FB or instruction
+        self.values, self.types, self.names = {}, {}, {}
+
+    def add(self, name, type_, value):
+        key = name.upper()
+        self.values[key], self.types[key], self.names[key] = value, type_, name
+
+    def has(self, name):
+        return name.upper() in self.values
+
+    def get(self, name):
+        try:
+            return self.values[name.upper()]
+        except KeyError:
+            raise Fault(f"no member {name}") from None
+
+    def set(self, name, value):
+        key = name.upper()
+        if key not in self.values:
+            raise Fault(f"no member {name}")
+        self.values[key] = coerce(value, self.types[key])
+
+    def items(self):
+        return [(self.names[k], v) for k, v in self.values.items()]
+
+    def plain(self):
+        return {self.names[k]: plain(v) for k, v in self.values.items()}
+
+    def __repr__(self):
+        return f"Struct({self.kind}, {self.plain()})"
+
+
+class Array:
+    def __init__(self, low, items, element):
+        self.low, self.items, self.element = low, items, element
+
+    def _at(self, index):
+        position = int(index) - self.low
+        if not 0 <= position < len(self.items):
+            raise Fault(f"array index {index} out of [{self.low}..{self.low + len(self.items) - 1}]")
+        return position
+
+    def get(self, index):
+        return self.items[self._at(index)]
+
+    def set(self, index, value):
+        self.items[self._at(index)] = coerce(value, self.element)
+
+    def plain(self):
+        return [plain(v) for v in self.items]
+
+
+def plain(value):
+    return value.plain() if isinstance(value, (Struct, Array)) else value
+
+
+def elementary(type_):
+    return type_ if isinstance(type_, str) else None
+
+
+def coerce(value, type_):
+    """The value as stored in a variable of this type."""
+    name = elementary(type_)
+    if name is None or isinstance(value, (Struct, Array)):
+        return value
+    if name == "Bool":
+        return bool(value)
+    if name in INTEGERS:
+        bits, signed = INTEGERS[name]
+        if isinstance(value, bool):
+            value = int(value)
+        if isinstance(value, float):
+            if name in ("Time", "LTime") and value != int(value):
+                value = round(value)
+            value = int(value)  # an implicit Real -> Int is refused by TIA; the checker says so
+        mask = (1 << bits) - 1
+        value &= mask
+        if signed and value >> (bits - 1):
+            value -= 1 << bits
+        return value
+    if name == "Real":
+        return _struct.unpack(">f", _struct.pack(">f", float(value)))[0]
+    if name == "LReal":
+        return float(value)
+    if name in ("String", "WString"):
+        return str(value)[:254]
+    if name in ("Char", "WChar"):
+        return (str(value) or "\0")[:1]
+    return value
+
+
+def default(name):
+    if name == "Bool":
+        return False
+    if name in INTEGERS:
+        return 0
+    if name in REALS:
+        return 0.0
+    if name in ("String", "WString"):
+        return ""
+    if name in ("Char", "WChar"):
+        return " "
+    raise Unsupported(f"data type {name}")
+
+
+# ---- bytes, for I, Q, M and absolute DB addresses (big-endian, as S7) ----
+FORMATS = {"SInt": "b", "Int": "h", "DInt": "i", "LInt": "q", "USInt": "B", "UInt": "H", "UDInt": "I",
+           "ULInt": "Q", "Byte": "B", "Word": "H", "DWord": "I", "LWord": "Q", "Real": "f", "LReal": "d",
+           "Time": "i", "LTime": "q", "Char": "c"}
+
+
+def read_area(area, address, type_):
+    if address.bits == 1:
+        byte, bit = divmod(address.first, 8)
+        return bool(area[byte] >> bit & 1)
+    fmt = FORMATS.get(type_)
+    if fmt is None:
+        raise Unsupported(f"{type_} at an absolute address")
+    byte = address.first // 8
+    value = _struct.unpack_from(">" + fmt, area, byte)[0]
+    return value.decode("latin-1") if fmt == "c" else value
+
+
+def write_area(area, address, type_, value):
+    if address.bits == 1:
+        byte, bit = divmod(address.first, 8)
+        area[byte] = area[byte] | (1 << bit) if value else area[byte] & ~(1 << bit)
+        return
+    fmt = FORMATS.get(type_)
+    if fmt is None:
+        raise Unsupported(f"{type_} at an absolute address")
+    value = coerce(value, type_)
+    _struct.pack_into(">" + fmt, area, address.first // 8, value.encode("latin-1") if fmt == "c" else value)

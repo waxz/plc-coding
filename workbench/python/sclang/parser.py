@@ -35,6 +35,16 @@ class Var:
     type: object
     section: str
     pos: tuple
+    init: object = None  # the start value's expression, if one is written
+
+
+class Text(int):
+    """A string literal: its length as an int (what the checks compare), its text in .text (what a run uses)."""
+
+    def __new__(cls, length, text):
+        made = super().__new__(cls, length)
+        made.text = text
+        return made
 
 
 @dataclass
@@ -50,9 +60,20 @@ class Block:
     partial: bool = False  # a statement of the body could not be read
     result: object = None  # of a function
     type: object = None  # of a data block or data type
+    start: list = field(default_factory=list)  # a data block's start values: assignments after BEGIN
 
     def of(self, *sections):
         return [v for v in self.vars.values() if v.section in sections]
+
+
+class Pos(tuple):
+    """(line, column), with what a run needs and the checks ignore: .arms of a CASE [(labels | None, [stmt])],
+    labels [(low expr, high expr)]; .repeat for a REPEAT (its condition ends the loop)."""
+
+    def __new__(cls, pos, **more):
+        made = super().__new__(cls, pos)
+        made.__dict__.update(more)
+        return made
 
 
 class Skip(Exception):
@@ -120,10 +141,12 @@ class Parser:
                     block.result = self.type(block)
                 self.header(block, end)
                 if self.accept("BEGIN"):
-                    if kind != "DB":  # a data block's body only sets start values
+                    if kind != "DB":
                         self.partial = False
                         block.body = self.statements({end})
                         block.partial = self.partial
+                    else:  # a data block's body only sets start values
+                        block.start = self.statements({end})
                     while not self.done() and self.word() != end:
                         self.i += 1
                 self.accept(end)
@@ -164,6 +187,16 @@ class Parser:
                     self.take()
                 self.expect(":")
                 declared = self.type(block)
+                init = None
+                if self.word() == ":=":
+                    self.take()
+                    start = self.i
+                    try:
+                        init = self.expression()
+                    except Skip:
+                        self.i = start
+                    if self.word() != ";":
+                        init = None  # an array's list of start values, ...: not read
                 self.skip_past(";")
             except Skip:
                 self.skip_past(";", end)
@@ -174,7 +207,7 @@ class Parser:
                 if name.upper() in into:
                     block.duplicates.append((name, pos))
                 else:
-                    into[name.upper()] = Var(name, declared, section, pos)
+                    into[name.upper()] = Var(name, declared, section, pos, init)
 
     def type(self, block):
         kind, value, line, column = self.peek()
@@ -263,16 +296,26 @@ class Parser:
             self.take()
             selector = self.expression()
             self.expect("OF")
-            body = []
+            body, arms, current = [], [], None
             while not self.done() and self.word() != "END_CASE":
-                if not self.accept("ELSE") and self.label():
+                if self.accept("ELSE"):
+                    current = (None, [])
+                    arms.append(current)
+                    continue
+                labels = self.labels()
+                if labels is not None:
+                    current = (labels, [])
+                    arms.append(current)
                     continue
                 before = self.i
-                body += self.case_statement()
+                found = self.case_statement()
+                body += found
+                if current is not None:
+                    current[1].extend(found)
                 if self.i == before:
                     self.i += 1
             self.expect("END_CASE")
-            return ("case", selector, body, pos)
+            return ("case", selector, body, Pos(pos, arms=arms))
         if word == "FOR":
             self.take()
             counter = self.reference()
@@ -299,7 +342,7 @@ class Parser:
             self.expect("UNTIL")
             condition = self.expression()
             self.expect("END_REPEAT")
-            return ("while", condition, body, pos)
+            return ("while", condition, body, Pos(pos, repeat=True))
         if word in ("EXIT", "CONTINUE", "RETURN"):
             self.take()
             self.expect(";")
@@ -330,6 +373,26 @@ class Parser:
             if value in (";", ":=", "(") or value.upper() in ("IF", "CASE", "FOR", "WHILE", "REPEAT", "END_CASE"):
                 return False
         return False
+
+    def labels(self):
+        """[(low, high)] of "1, 3..5:" at the start of a part of a CASE, or None if there is none here."""
+        start = self.i
+        if not self.label():
+            return None
+        end, self.i = self.i, start
+        found = []
+        try:
+            while True:
+                low = self.expression()
+                high = self.expression() if self.accept("..") else low
+                found.append((low, high))
+                if not self.accept(","):
+                    break
+            self.expect(":")
+        except Skip:
+            found = []
+        self.i = end
+        return found
 
     def case_statement(self):
         start = self.i
@@ -381,7 +444,9 @@ class Parser:
             return inner
         if kind == "string":
             self.take()
-            return ("lit", "string", len(re.sub(r"\$([0-9A-Fa-f]{2}|.)", "x", value[1:-1])), pos)
+            text = re.sub(r"\$([0-9A-Fa-f]{2}|.)", lambda m: chr(int(m[1], 16)) if len(m[1]) == 2 else
+                          {"L": "\n", "N": "\n", "R": "\r", "T": "\t", "P": "\f"}.get(m[1].upper(), m[1]), value[1:-1])
+            return ("lit", "string", Text(len(text), text), pos)
         if kind == "number":
             self.take()
             return ("lit",) + number(value) + (pos,)
@@ -393,7 +458,7 @@ class Parser:
             prefix, _, rest = value.partition("#")
             prefix = prefix.upper()
             declared = ELEMENTARY.get(prefix) or PREFIXES.get(prefix)
-            return ("lit", declared, None, pos) if declared else ("?",)
+            return ("lit", declared, typed_value(declared, rest), pos) if declared else ("?",)
         if kind in ("local", "quoted", "word"):
             return self.reference()
         raise Skip
@@ -449,6 +514,30 @@ def number(text):
         return ("Decimal", float(text)) if re.search(r"[.eE]", text) else ("Integer", int(text))
     except ValueError:
         return None, None
+
+
+DURATION = re.compile(r"(\d+(?:\.\d+)?)(D|H|MS|M|S|US|NS)", re.I)
+SCALE_MS = {"D": 86400000, "H": 3600000, "M": 60000, "S": 1000, "MS": 1, "US": 0.001, "NS": 0.000001}
+
+
+def typed_value(declared, rest):
+    """The value of a typed literal (T#2s -> 2000 ms, INT#5 -> 5), or None where the runner does not read it."""
+    text = rest.replace("_", "")
+    try:
+        if declared in ("Time", "LTime", "S5Time"):
+            negative = text.startswith("-")
+            total = sum(float(n) * SCALE_MS[u.upper()] for n, u in DURATION.findall(text.lstrip("-")))
+            return -total if negative else total
+        if declared == "Bool":
+            return text.upper() in ("TRUE", "1")
+        if declared in ("Real", "LReal"):
+            return float(text)
+        if "#" in text:  # INT#16#FF
+            base, _, digits = text.partition("#")
+            return int(digits, int(base))
+        return int(text, 0) if text[:2].lower() in ("0x",) else int(text)
+    except (ValueError, KeyError):
+        return None
 
 
 def parse(text):

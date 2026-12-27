@@ -103,6 +103,20 @@ Following the research workflow (audit, survey, plan, proof of concept), run the
 
 **My expectation (not yet measured):** B wins for our layout, because it keeps one set of names and needs no translation. A becomes worth it only if we want IEC portability for its own sake.
 
+## Result of proof of concept B (2026-12-28)
+
+Built as `softplc` (`workbench/docs/softplc.md`). LAD is translated to SCL (`sclang/lad2scl.py`), so one interpreter runs both. plcforge was checked for that step and not used: it reads only PLCopen XML, not SimaticML, and its licence is PolyForm Noncommercial.
+
+| Check | Result |
+|---|---|
+| `motor_test.txt` (13 checks), simulated time | **13/13**, 1.5 s simulated in 9 ms |
+| the same over OPC UA, real time, the bridge's own test runner and OPC UA client | **13/13**, 1.7 s |
+| the folder pulled from `BridgeTest1511v26` (TIA's own exports, OB numbers) | **13/13**; OB1 `Main` runs before OB123 `Cycle` |
+| PLCSIM, earlier the same day | 13/13 |
+| size | about 1,850 lines (runner, LAD → SCL, instructions) and 16 tests |
+
+Proof of concept A (OpenPLC) was not run. B already keeps one set of names and needs no translator outside our own parse.
+
 ## Sources
 - OpenPLC product page: https://autonomylogic.com/products/openplc
 - OpenPLC docs: https://edge.autonomylogic.com/docs/openplc-editor/overview

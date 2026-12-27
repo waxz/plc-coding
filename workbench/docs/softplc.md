@@ -1,0 +1,83 @@
+# softplc: run the project folder on w1 before it goes to TIA Portal
+
+Status: proof of concept, 2026-12-28. It runs `examples/bridge-test` and the folder pulled from `BridgeTest1511v26`:
+- `motor_test.txt` passes 13/13 in simulated time (1.5 s simulated in 9 ms);
+- it also passes 13/13 in real time over OPC UA, through the same test runner the bridge uses on PLCSIM.
+
+**It is a first check only.** A run here shows the program as this runner understands it. The TIA compile and PLCSIM remain the checks before a real PLC.
+
+## Use
+
+```
+python -m softplc check <folder>                     what loads, what is refused, the OB schedule, one cycle
+python -m softplc test  <folder> <script.txt> ...    test scripts in simulated time: fast and repeatable
+python -m softplc serve <folder> [--port 4840]       real time; tags over OPC UA, named as on PLCSIM
+python -m softplc scl   <block.xml>                  a LAD block as the SCL that runs
+```
+
+The folder can be:
+- the editor's layout (`tia-project.json` + `tia-source/<PLC>/`);
+- plcc's legacy layout;
+- any folder of `.scl`, `.db`, `.udt` and `.xml` files.
+
+`serve` publishes every DB member and tag with the names an S7-1500 uses: the Siemens namespace URI, NodeIds such as `"Cmd"."start"`. The bridge's OPC UA client, the web monitor and the test scripts reach it as they reach PLCSIM.
+
+## How it works
+
+```
+ tia-source/<PLC>/  ──►  sclang parser (SCL)  ───────────────►  one SCL interpreter  ──►  OB schedule, clock
+                    ──►  ladder.py ─► lad2scl.py (LAD → SCL) ─┘          │
+                                                                instructions registry  ◄── extensions
+                                                                memory: I, Q, M, DBs   ◄── extensions (plant, devices)
+```
+
+- **One language at run time.** LAD networks are translated to SCL (`sclang/lad2scl.py`), part by part in dependency order, and then run by the same interpreter as SCL:
+  - edge contacts and coils use the memory bit the LAD part names;
+  - a value used by several parts is computed once into a temp.
+
+  `python -m softplc scl` shows the result. The same parse feeds the checker and the ladder view.
+- **Types:** Int, DInt and the other integer types wrap when stored. Integer `/` rounds toward zero, `MOD` keeps the dividend's sign, and Real is rounded to 32 bits. Arrays have their declared bounds; structs, UDTs and FB instances are kept.
+- **OBs:**
+  - program cycle: OB1, `Main`, or any OB not known otherwise, in number order;
+  - startup: OB100;
+  - cyclic interrupts: OB30–38, with S7's default periods.
+
+  `softplc.json` can set any OB.
+- **Time:** a simulated clock that advances by the cycle time, 10 ms by default. In `serve`, the wall clock.
+- **Faults** put the CPU in STOP with the reason, as on a CPU without an error OB: division by zero, an index out of range, a loop that never ends, calls nested too deep.
+- **Refusals:** an instruction, data type or LAD part the runner doesn't model stops the run and names it. Nothing is guessed. Today that includes `PEEK`, GET/PUT, TCON, `MOVE_BLK`, slices (`.%X3`), absolute addresses inside SCL, STL blocks, and SCL that the parser skipped.
+
+## Extending it (PROFINET devices, technology objects, the plant)
+
+There are two kinds of extension point, both in Python:
+
+| Point | For | How |
+|---|---|---|
+| **Instructions** (`softplc/instructions`) | system instructions, technology object blocks (`MC_Power`, `MC_MoveAbsolute`…) | a `Function` (stateless) or a `Block` (instance members + `run(cpu, state)`), registered with `cpu.registry.add(...)`. The instance data type name maps to it (`TON_TIME` → TON) |
+| **Extensions** (`softplc/extensions.py`) | a plant model; a PROFINET IO device; an axis or drive behind a technology object; diagnostics DBs | `install` (register instructions), `started` (add DBs), `before_cycle` (write %I), `after_cycle` (read %Q) |
+
+Extensions are loaded in three ways:
+- in code: `Cpu(..., extensions=[...])`;
+- on the command line: `--extension module:Class`;
+- from `softplc.json` in the project folder: `{"extensions": ["plant.tank:Tank"], "cycle_ms": 10, "obs": {...}}`.
+
+`test_softplc.ExtensionTests` has a tank model and a custom `BLINK` block as examples.
+
+**Planned extensions:**
+- **Technology objects:** the TO's DB (its `StatusWord`, `ActualPosition` and so on), and `MC_*` blocks as `Block`s acting on a simple axis model in `before_cycle`.
+- **PROFINET IO:** devices from `hardware/` (their module addresses) and a plant model that writes and reads them. The devices' diagnostics would follow later (`DeviceStates`, `ModuleStates`).
+- **More instructions:** each one with a test against PLCSIM's behaviour.
+
+## What differs from an S7-1500 (known)
+
+- **Cycle time:** fixed, where PLCSIM's varies. Logic that counts cycles, like the ramp in `Motor`, moves at a different speed per second. Tests should give such checks a time margin (`within`).
+- **IEC timers** update when called. On an S7-1500 they also update when `Q` or `ET` is read.
+- **ENO** is not modelled: an overflow doesn't clear it.
+- **Interrupts:** cyclic interrupts run after the program cycle that is due, not in the middle of it. Process and time-of-day interrupts are not run.
+- **Retentive data, startup modes (warm or cold), and the memory card** are not modelled: every start is a cold start.
+
+## Files
+
+- `python/softplc/`: `program.py` (loading), `interpreter.py`, `cpu.py`, `values.py`, `instructions/`, `extensions.py`, `script.py`, `opcua.py`, `__main__.py`.
+- `python/sclang/lad2scl.py`: LAD → SCL.
+- `python/test_softplc.py`: 16 tests.

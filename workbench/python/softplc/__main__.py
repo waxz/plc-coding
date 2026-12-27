@@ -1,0 +1,113 @@
+"""softplc: run a PLC project folder on this machine, before it goes to TIA Portal.
+
+    python -m softplc check  <folder>                     what loads, what is refused, the OB schedule
+    python -m softplc test   <folder> <script.txt> ...    test scripts in simulated time (fast, repeatable)
+    python -m softplc serve  <folder> [--port 4840]       real time, tags over OPC UA (as PLCSIM)
+    python -m softplc scl    <block.xml>                  a LAD block as the SCL that runs
+
+Options: --cycle MS (default 10), --extension module:Class (repeatable). softplc.json in the folder may
+give {"cycle_ms": 10, "extensions": [...], "obs": {"Name": {"kind": "cyclic", "every_ms": 50}}}.
+
+What a run here shows is a first check only: the program as this runner understands it. PLCSIM (and the
+TIA compile) remain the check before a real PLC.
+"""
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+
+def _settings(folder, arguments):
+    settings = {}
+    path = Path(folder) / "softplc.json"
+    if Path(folder).is_dir() and path.is_file():
+        settings = json.loads(path.read_text(encoding="utf-8"))
+    extensions = list(settings.get("extensions", [])) + list(arguments.extension or [])
+    cycle = arguments.cycle or settings.get("cycle_ms", 10)
+    return extensions, cycle, settings.get("obs", {})
+
+
+def _cpu(arguments):
+    from . import program
+    from .cpu import Cpu
+    if str(Path(arguments.folder).resolve()) not in sys.path:
+        sys.path.append(str(Path(arguments.folder).resolve()))  # extensions kept in the project folder
+    loaded = program.load(arguments.folder)
+    extensions, cycle, obs = _settings(arguments.folder, arguments)
+    return loaded, Cpu(loaded, extensions=extensions, cycle_ms=cycle, obs=obs)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="python -m softplc", description=__doc__.split("\n\n")[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("check", "test", "serve"):
+        command = commands.add_parser(name)
+        command.add_argument("folder")
+        command.add_argument("--cycle", type=float)
+        command.add_argument("--extension", action="append")
+        if name == "test":
+            command.add_argument("scripts", nargs="+")
+            command.add_argument("--json", action="store_true")
+        if name == "serve":
+            command.add_argument("--port", type=int, default=4840)
+            command.add_argument("--host", default="127.0.0.1")
+    command = commands.add_parser("scl")
+    command.add_argument("files", nargs="+")
+    arguments = parser.parse_args(argv)
+
+    if arguments.command == "scl":
+        from sclang.lad2scl import main as show
+        return show(arguments.files)
+    loaded, cpu = _cpu(arguments)
+    if arguments.command == "check":
+        schedule = cpu.obs()
+        print(f"blocks: {', '.join(sorted(b.name for b in loaded.blocks.values()))}")
+        print(f"types: {len(loaded.types)}, tags: {len(loaded.tags)}, extensions: {len(cpu.extensions)}")
+        print(f"startup: {[b.name for b in schedule['startup']]}, cycle: {[b.name for b in schedule['cycle']]}, "
+              f"cyclic: {[(b.name, ms) for b, ms in schedule['cyclic']]}")
+        for problem in loaded.problems:
+            print(f"refused: {problem}")
+        cpu.start()
+        cpu.cycle()
+        print(f"after one cycle: {cpu.state}{' - ' + cpu.reason if cpu.reason else ''}")
+        return 0 if cpu.state == "RUN" and not loaded.problems else 1
+    if arguments.command == "test":
+        from . import script
+        failed = 0
+        for path in arguments.scripts:
+            loaded, cpu = _cpu(arguments)  # each script starts from a fresh CPU
+            cpu.start()
+            result = script.run(cpu, Path(path).read_text(encoding="utf-8"))
+            if arguments.json:
+                print(json.dumps({"script": path, **result}))
+            else:
+                for step in result["results"]:
+                    mark = "ok  " if step.get("ok") else "FAIL"
+                    extra = f"  (read {step['read']!r})" if "read" in step and not step.get("ok") else ""
+                    extra += f"  {step['error']}" if step.get("error") else ""
+                    print(f"{mark} {step['line']:>3}  {step['text']}{extra}")
+                print(f"{path}: {'passed' if result['passed'] else 'FAILED'}, "
+                      f"{result['simulated_s']:.2f} s simulated in {result['wall_s']:.3f} s, {result['cycles']} cycles")
+            failed += not result["passed"]
+        return 1 if failed else 0
+    from .opcua import Server
+    cpu.start()
+    if cpu.state != "RUN":
+        print(f"STOP: {cpu.reason}", file=sys.stderr)
+        return 1
+    server = Server(cpu, arguments.host, arguments.port).start()
+    try:
+        while True:
+            time.sleep(1)
+            if cpu.state != "RUN":
+                print(f"STOP: {cpu.reason}", file=sys.stderr)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.stop()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
