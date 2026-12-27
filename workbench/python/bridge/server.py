@@ -326,7 +326,8 @@ class Handler(BaseHTTPRequestHandler):
         service = bridge.plc
         calls = {
             "instances": lambda: (service.instances, (), {}),
-            "scan": lambda: (service.scan, (), {}),
+            "adapters": lambda: (service.adapters, (), {}),
+            "scan": lambda: (service.scan, (), {"adapter": body.get("adapter")} if body.get("adapter") else {}),
             "connect": lambda: (service.connect, (body["protocol"], body["address"]),
                                 {k: v for k, v in body.items() if k in ("rack", "slot", "port", "url", "user", "password")}),
             "read": lambda: (service.read, (body["id"], list(body["tags"])), {}),
@@ -341,7 +342,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(202, {"id": bridge.call(bridge.download, body["device"], body["interface"], tia=True,
                                                       **{k: body[k] for k in keys if k in body})})
         if action not in calls:
-            return self.reply(404, {"error": "plc: instances, scan, connect, read, write, run, disconnect, download"})
+            return self.reply(404, {"error": "plc: instances, adapters, scan, connect, read, write, run, disconnect, download"})
         try:
             function, args, kwargs = calls[action]()
         except KeyError as error:

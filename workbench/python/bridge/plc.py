@@ -403,18 +403,29 @@ class PlcService:
     def instances(self):
         return self.targets._instances() if hasattr(self.targets, "_instances") else []
 
-    def scan(self, seconds=3.0):
-        """PROFINET devices on each adapter that is up, by DCP "identify all" (TIA's accessible devices).
-        Needs Npcap. Reads only: DCP identify changes nothing."""
+    @staticmethod
+    def _dcp():
         import sys
         from pathlib import Path
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
         from webmon import scan as dcp
+        return dcp
+
+    def adapters(self):
+        """The PC's network adapters that are up: [{id, name, description, mac, addresses}]."""
+        return self._dcp().interfaces()
+
+    def scan(self, adapter=None):
+        """PROFINET devices by DCP "identify all" (TIA's accessible devices), on one adapter or on all.
+        Needs Npcap. Reads only: DCP identify changes nothing."""
+        dcp = self._dcp()
+        if adapter:
+            return dcp.scan(adapter)  # {"interface", "devices"}
         found = []
-        for adapter in dcp.interfaces():
-            entry = {"adapter": adapter.get("description") or adapter.get("name"), "addresses": adapter.get("addresses")}
+        for chosen in dcp.interfaces():
+            entry = {"interface": chosen}
             try:
-                entry["devices"] = dcp.scan(adapter["id"])
+                entry["devices"] = dcp.scan(chosen["id"])["devices"]
             except Exception as error:  # Npcap missing, adapter without layer 2 access, ...
                 entry["error"] = str(error)
             found.append(entry)

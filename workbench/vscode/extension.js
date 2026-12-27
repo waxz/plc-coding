@@ -30,7 +30,9 @@ function tools() {
 // The workspace is never the working directory: Python must not pick up code from it.
 function start(args, env) {
   const { folder, bridge, python } = tools();
-  return spawn(python, ["-I", bridge, ...args], { cwd: folder, windowsHide: true, env: { ...process.env, ...env } });
+  const url = vscode.workspace.getConfiguration("tiaScl").get("bridge") || "";
+  return spawn(python, ["-I", bridge, ...args],
+    { cwd: folder, windowsHide: true, env: { ...process.env, PLC_BRIDGE_URL: url, ...env } });
 }
 
 // ---- the language server: only what sclang offers ----

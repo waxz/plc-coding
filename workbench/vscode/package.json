@@ -327,6 +327,12 @@
     "configuration": {
       "title": "TIA SCL",
       "properties": {
+        "tiaScl.bridge": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "URL of the plc-coding bridge on the Windows PC with TIA Portal (for example `https://tia-pc.example.com`), for working from Linux or macOS. Log in once with `python -m bridge login <url>`; the secrets stay in `~/.config/plc-coding/credentials.json`."
+        },
         "tiaScl.toolsPath": {
           "type": "string",
           "scope": "machine",

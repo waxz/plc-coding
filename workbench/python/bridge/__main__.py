@@ -118,7 +118,8 @@ def plc_action(arguments):
                 return 0
             if arguments.action == "scan":
                 for entry in tia.plc_scan():
-                    print(f"{entry['adapter']} {entry.get('addresses') or ''}")
+                    chosen = entry.get("interface", {})
+                    print(f"{chosen.get('description') or chosen.get('name')} {chosen.get('addresses') or ''}")
                     for device in entry.get("devices", []):
                         print(f"   {json.dumps(device)}")
                     if entry.get("error"):

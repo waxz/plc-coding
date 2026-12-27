@@ -97,8 +97,15 @@ class HttpTia(RemoteTia):
         """The PLCSIM Advanced instances on the PC: [{name, state, addresses}]."""
         return self._job("/v1/plc/instances", method="GET")
 
-    def plc_scan(self):
-        """PROFINET devices on the PC's adapters, by DCP (needs Npcap on the PC)."""
+    def plc_adapters(self):
+        """The PC's network adapters that are up."""
+        return self._job("/v1/plc/adapters", method="GET")
+
+    def plc_scan(self, adapter=None):
+        """PROFINET devices by DCP (needs Npcap on the PC): on one adapter (an id from plc_adapters)
+        {"interface", "devices"}, or on all [{"interface", "devices" | "error"}]."""
+        if adapter:
+            return self._job("/v1/plc/scan", {"adapter": adapter})
         return self._job("/v1/plc/scan", method="GET")
 
     def reach(self, address, device=None):

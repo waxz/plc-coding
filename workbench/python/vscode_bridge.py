@@ -115,11 +115,20 @@ def run(arguments, say):
     if arguments.command == "resolve":
         project_sync.Folder(arguments.root).resolve(arguments.file, arguments.take == "tia")
         return {"resolved": arguments.file}
-    if arguments.command == "interfaces":
+    if arguments.command in ("interfaces", "scan"):
+        url = os.environ.get("PLC_BRIDGE_URL", "").strip()
+        if url:  # the network to scan is the TIA PC's: ask its bridge
+            from bridge.client import HttpTia
+            with HttpTia(url) as tia:
+                if arguments.command == "interfaces":
+                    return {"interfaces": tia.plc_adapters()}
+                return tia.plc_scan(arguments.interface)
+        if os.name != "nt":
+            raise ValueError("Scanning runs on the Windows PC with TIA Portal: set tiaScl.bridge to its bridge "
+                             "(for example https://tia-pc.example.com) and log in once with python -m bridge login")
         from webmon import scan
-        return {"interfaces": scan.interfaces()}
-    if arguments.command == "scan":
-        from webmon import scan
+        if arguments.command == "interfaces":
+            return {"interfaces": scan.interfaces()}
         return scan.scan(arguments.interface)
     if arguments.command == "plc":
         return {"instances": plcsim(arguments.action, arguments.name)}

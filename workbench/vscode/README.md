@@ -210,6 +210,8 @@ Then reload the editor window: **Developer: Reload Window**.
 - **Run it again after changing the extension, or after moving the repository.** The package records where the tools are (`installed.json`), so the installed extension needs no settings.
 - **By hand,** for any editor: `python vscode/package.py` writes `vscode/tia-scl-<version>.vsix`, then `<editor command> --install-extension vscode/tia-scl-<version>.vsix --force`.
 
+**On Linux or macOS:** set **`tiaScl.bridge`** to the bridge's URL. It is a machine setting: in a remote window, Settings → Remote [SSH] tab, or `~/.antigravity-ide-server/data/Machine/settings.json`. Log in once with `python -m bridge login <url>`. Then "Scan accessible devices" lists the **TIA PC's** adapters and scans them there, which needs Npcap on the PC. Without the setting, the scan says it needs the bridge, instead of failing on `powershell`.
+
 **First seen working,** on 2026-12-27: Antigravity IDE 2.0.3 over SSH on Linux. The language server (findings, definition, hover, outline) works there. The TIA commands still need TIA Portal on the same machine, until the extension can use the HTTP bridge.
 
 ## Run it without installing

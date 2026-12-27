@@ -364,6 +364,47 @@ class OverTheBridgeTests(unittest.TestCase):
                     tia.run(*words)
                 self.assertIn("command comes first", str(raised.exception))
 
+    def test_adapters_and_scans_come_from_the_pc(self):
+        from types import SimpleNamespace
+        adapter = {"id": "{guid-1}", "name": "Ethernet", "description": "Loopback", "mac": "02:00:00:00:00:01",
+                   "addresses": ["192.168.10.11"]}
+        device = {"name": "plc1", "ip": "192.168.10.20", "mac": "02:00:00:00:00:02", "type": "S7-1500"}
+        fake = SimpleNamespace(interfaces=lambda: [adapter],
+                               scan=lambda chosen: {"interface": adapter, "devices": [device]})
+        original = PlcService._dcp
+        PlcService._dcp = staticmethod(lambda: fake)
+        try:
+            with HttpTia(self.start(), token=self.token, poll=1) as tia:
+                self.assertEqual([adapter], tia.plc_adapters())
+                self.assertEqual({"interface": adapter, "devices": [device]}, tia.plc_scan("{guid-1}"))
+                self.assertEqual([{"interface": adapter, "devices": [device]}], tia.plc_scan())
+        finally:
+            PlcService._dcp = original
+
+    def test_the_editor_scans_through_the_bridge_and_says_so_without_one(self):
+        import argparse
+        import os
+        import vscode_bridge
+        os.environ.pop("PLC_BRIDGE_URL", None)
+        if os.name != "nt":
+            with self.assertRaises(ValueError) as raised:
+                vscode_bridge.run(argparse.Namespace(command="interfaces"), print)
+            self.assertIn("set tiaScl.bridge", str(raised.exception))
+        from types import SimpleNamespace
+        adapter = {"id": "{guid-1}", "name": "Ethernet", "description": "Loopback", "mac": "m", "addresses": []}
+        fake = SimpleNamespace(interfaces=lambda: [adapter], scan=lambda chosen: {"interface": adapter, "devices": []})
+        original = PlcService._dcp
+        PlcService._dcp = staticmethod(lambda: fake)
+        os.environ["PLC_BRIDGE_URL"], os.environ["PLC_BRIDGE_TOKEN"] = self.start(), self.token
+        try:
+            self.assertEqual({"interfaces": [adapter]}, vscode_bridge.run(argparse.Namespace(command="interfaces"), print))
+            self.assertEqual({"interface": adapter, "devices": []},
+                             vscode_bridge.run(argparse.Namespace(command="scan", interface="{guid-1}"), print))
+        finally:
+            PlcService._dcp = original
+            os.environ.pop("PLC_BRIDGE_URL", None)
+            os.environ.pop("PLC_BRIDGE_TOKEN", None)
+
     def test_a_raw_download_command_is_still_refused(self):
         with HttpTia(self.start(), token=self.token, poll=1) as tia:
             with self.assertRaises(TiaError) as raised:
