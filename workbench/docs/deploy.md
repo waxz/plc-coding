@@ -1,0 +1,184 @@
+# Deploy guide: TIA PC, Cloudflare Tunnel, and the machines that use them
+
+This guide sets up the Windows PC with TIA Portal as plc-coding's Siemens backend, reachable over HTTPS through a Cloudflare Tunnel. How the parts work is in [siemens-adapter.md](siemens-adapter.md), and the system around them in [architecture.md](architecture.md).
+
+> **Before anything else: get approval.** This makes an engineering station that can reach PLCs reachable from the internet, behind Cloudflare Access and two tokens. The plant's IT/OT owner must agree to it, and it must fit the site's remote-access policy (for example IEC 62443 zones and conduits). Where the site requires its own VPN or jump host, skip part C and reach the bridge through that.
+
+> **Not yet run end to end.** The scripts and this guide were written and tested on Linux against a stand-in for `tia.exe`. The first deployment is also the first real test: work through [Acceptance](#e-acceptance) and note in [Status](architecture.md#status) what happened.
+
+## Overview
+
+| Part | Where | Once or each time | Takes |
+|---|---|---|---|
+| A. Build and install tia-cli, prepare the bridge | Windows PC | once, and after each update | 10 min |
+| B. Start the bridge | Windows PC | after each sign-in | 1 min |
+| C. Cloudflare Tunnel and Access | PC and Cloudflare dashboard | once | 30 min |
+| D. Client machine | Linux, macOS or Windows | once per machine | 5 min |
+| E. Acceptance | both | once, and after changes | 20 min |
+
+## A. Windows PC: build and install
+
+**Needs:**
+- Windows 10/11 with TIA Portal V21, Openness included;
+- the .NET SDK (not only the runtime);
+- Python 3.9 or newer;
+- git;
+- your user in the local group **Siemens TIA Openness**. After adding it, sign out and in.
+
+```powershell
+git clone git@github.com:waxz/plc-coding.git
+cd plc-coding\workbench
+Set-ExecutionPolicy -Scope Process Bypass        # if PowerShell refuses to run scripts
+.\build-windows.ps1
+```
+
+`build-windows.ps1` stops at the first missing prerequisite and says what to install. It then:
+1. builds `tia.exe` and `tia.core.dll` (Release) and runs the C# tests;
+2. runs the Python tests, against a stand-in, without TIA Portal;
+3. installs to `C:\Tools\tia`, keeping an identical `tia.exe`, so TIA's approval stays;
+4. runs `tia.exe info`. **The first time, TIA Portal asks whether to allow `tia.exe`: answer "Yes to all".** It cannot be answered remotely;
+5. creates `C:\tia-remote` and `C:\Projects`;
+6. creates the bridge token once, readable by you only, in `C:\tia-remote\bridge.token`, and **prints it once.** Keep it in a password manager;
+7. writes the bridge settings to `C:\tia-remote\bridge.json`.
+
+**Options:**
+
+| Option | Default | Use |
+|---|---|---|
+| `-Destination` | `C:\Tools\tia` | where `tia.exe` is installed: a folder only you or administrators can write to |
+| `-Root` | `C:\tia-remote;C:\Projects` | the folders the remote side may use; the first is the work folder |
+| `-TiaVersion` | `21` | another installed TIA version (the Openness API differs between versions) |
+| `-SkipTests`, `-SkipPythonTests` | off | faster rebuilds |
+
+**Projects:** projects that plc-coding should reach must lie under a root, for example `C:\Projects\Line1\Line1.ap21`. Use **a copy** for the first runs (see Acceptance).
+
+## B. Windows PC: start the bridge
+
+```powershell
+.\remote\start-bridge.ps1                 # Ctrl+C stops it
+```
+
+- **Run it at the desktop** of the user who approved `tia.exe`. TIA Portal may need a desktop session; running the bridge as a Windows service has not been tried.
+- **It listens on `127.0.0.1:8765` only.** It starts TIA Portal at the first request, without a window, and keeps it running.
+- **To start it at each sign-in, optionally,** register a task that runs in your session:
+  ```powershell
+  $action = New-ScheduledTaskAction -Execute powershell.exe -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$PWD\remote\start-bridge.ps1`""
+  Register-ScheduledTask -TaskName 'plc-coding bridge' -Action $action -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME)
+  ```
+  Remove it with `Unregister-ScheduledTask 'plc-coding bridge'`.
+
+**Check it on the PC itself:**
+```powershell
+$token = (Get-Content C:\tia-remote\bridge.token).Trim()
+Invoke-RestMethod http://127.0.0.1:8765/v1/health -Headers @{ Authorization = "Bearer $token" }   # ok, tia, lease
+Invoke-RestMethod http://127.0.0.1:8765/v1/health                                                 # must fail: 401
+```
+
+## C. Cloudflare Tunnel and Access
+
+**Needs:** a Cloudflare account with a domain (zone), and Zero Trust enabled.
+
+1. **Create the tunnel** on the PC:
+   ```powershell
+   winget install --id Cloudflare.cloudflared
+   cloudflared tunnel login                         # browser: pick the zone
+   cloudflared tunnel create tia-pc                 # prints the tunnel id, writes %USERPROFILE%\.cloudflared\<id>.json
+   cloudflared tunnel route dns tia-pc tia-pc.example.com
+   ```
+2. **Create the Access application** (dashboard → Zero Trust → Access → Applications → Add → Self-hosted):
+   - **Hostname:** `tia-pc.example.com`, with a short session duration, for example 8 hours.
+   - **Policy for programs:** action **Service Auth**, include the service token from step 3.
+   - **Policy for people, only if wanted:** action Allow, include named email addresses only.
+   - **AUD tag:** note it (the application's overview), and your **team name** (Zero Trust → Settings).
+3. **Create the service token** (Access → Service credentials → Service tokens → Create). Keep the **Client ID** and **Client Secret**; the secret is shown once. Set its duration and a renewal date.
+4. **Configure the tunnel.** Copy `workbench\remote\cloudflared.example.yml`, and fill in the tunnel id, hostname, team name and AUD tag. It publishes the bridge only, and has cloudflared check the Access login before any request reaches it:
+   ```powershell
+   $dir = 'C:\Windows\System32\config\systemprofile\.cloudflared'
+   New-Item -ItemType Directory -Force $dir
+   Copy-Item .\remote\cloudflared.example.yml "$dir\config.yml"          # then edit it
+   Copy-Item "$env:USERPROFILE\.cloudflared\<id>.json" $dir
+   cloudflared tunnel --config "$dir\config.yml" ingress validate
+   ```
+5. **Install it as a service,** from an administrator prompt: `cloudflared service install`. In the dashboard, the tunnel shows as Healthy.
+
+**Never publish more than the bridge:**
+- not `tia.exe serve` as raw TCP, which has no login;
+- not the web monitor, which writes to PLCs over PUT/GET and has no login;
+- not remote desktop.
+
+## D. Client machine (Linux, macOS, Windows)
+
+```bash
+git clone git@github.com:waxz/plc-coding.git
+cd plc-coding/workbench/python            # Python 3.9+, standard library only
+export PLC_BRIDGE_TOKEN=...               # from A, step 6
+export CF_ACCESS_CLIENT_ID=...            # from C, step 3
+export CF_ACCESS_CLIENT_SECRET=...
+python -m plcc pull ~/plc/line1 --project 'C:\Projects\Line1\Line1.ap21' --via https://tia-pc.example.com
+```
+
+- **The three secrets** belong in a password manager or a file only you can read (`chmod 600`), never in the repository or a shared shell history.
+- **For Claude Code,** load the language-server plugin with `--plugin-dir workbench/.claude/skills/scl-lsp`. It needs only the files and no connection.
+- **VS Code:** the extension in `workbench/vscode`, from its README.
+
+## E. Acceptance
+
+Use **a copy** of a project under `C:\Projects` for this. Stop at the first step that fails, and note what happened.
+
+| # | Where | Do | Expect |
+|---|---|---|---|
+| 1 | PC | `.\build-windows.ps1` | ends with "Done." and no problems listed |
+| 2 | PC | `C:\Tools\tia\tia.exe info` | API V21, your user in the group, no question from TIA |
+| 3 | PC | the two health checks of part B | the first answers, the second gives 401 |
+| 4 | client | `curl -s https://tia-pc.example.com/v1/health -H "Authorization: Bearer $PLC_BRIDGE_TOKEN"` (no Access headers) | refused by Access: a login page or 403, never the bridge's answer |
+| 5 | client | the same, with `-H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" -H "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET"` | `{"ok": true, ...}` |
+| 6 | client | `python -m plcc pull ~/plc/copy --project 'C:\Projects\Copy\Copy.ap21' --via https://tia-pc.example.com` | hardware and software files, a manifest; the first pull waits about 30 s for TIA Portal |
+| 7 | client | `python -m plcc verify ~/plc/copy` | findings, if any, name files under `software/`; no crash |
+| 8 | client | change one line of an SCL source, `plcc status`, then `plcc push --dry-run` | exactly that file is listed |
+| 9 | client | `python -m plcc push ~/plc/copy` | a backup under `C:\tia-remote\backups`, then import and save; in TIA Portal the block shows the change |
+| 10 | client | `python -m plcc compile ~/plc/copy` | TIA's messages, the same as compiling in TIA Portal |
+| 11 | client | break the SCL source on purpose, push, compile | the push or the compile reports the error, and nothing broken is saved |
+| 12 | client | `python -c "from bridge.client import HttpTia; t=HttpTia('https://tia-pc.example.com'); t.run('download','--mode','PN/IE','--interface','PLCSIM','--yes')"` | `HTTP 403 download is not available over the bridge` |
+| 13 | PC | stop the bridge, run 5 again | an error from Cloudflare (502), not a hang |
+
+Things to watch and record:
+- the time of the first pull;
+- whether TIA Portal starts without a desktop;
+- any SimaticML element in a real LAD/FBD export that `sclang` does not know. Add those exports to `examples/` as tests.
+
+## Operations
+
+| Task | How |
+|---|---|
+| Update | `git pull`, then `.\build-windows.ps1`; restart the bridge. `tia.exe` stays identical, so no new approval |
+| Rotate the bridge token | delete `C:\tia-remote\bridge.token`, run `build-windows.ps1` (or `python -m bridge.server --new-token <file>`), restart the bridge, give clients the new token |
+| Rotate the Access service token | dashboard: create a new one, update the policy and the clients, then revoke the old one |
+| See who connected | Cloudflare dashboard → Zero Trust → Logs → Access; the bridge's console shows each request |
+| Stop remote access now | stop the bridge (Ctrl+C), or `cloudflared service uninstall`, or delete the tunnel in the dashboard |
+| Backups made by push | `C:\tia-remote\backups\<project>-before-push-<time>`; retrieve one with `tia.exe project retrieve` |
+| Disk | `C:\tia-remote\plc-coding\` holds files of open sessions; they are removed when a session closes, and leftovers can be deleted while the bridge is stopped |
+
+## Troubleshooting
+
+| Symptom | Likely cause | What to do |
+|---|---|---|
+| `build-windows.ps1`: "no Openness API" | Openness not installed with TIA Portal | add it in the TIA Portal setup |
+| `tia.exe info`: user not in group | sign-in older than the group change | sign out and in |
+| Commands hang the first time | TIA's approval dialog is waiting at the desktop | answer it at the PC; then `tia.exe` stays approved |
+| `the TIA session failed` | TIA Portal ended or could not start (licence, no desktop session) | run the bridge at the desktop; check licences in the Automation License Manager |
+| HTTP 401 | wrong or missing bridge token | `PLC_BRIDGE_TOKEN` must match `bridge.token` |
+| HTTP 409 on lease | another client holds the lease | wait for it to close, or for the idle time (10 min) |
+| A login page or 403 from Cloudflare | Access service token missing or not in the policy | `CF_ACCESS_CLIENT_ID/SECRET`; policy action must be Service Auth |
+| HTTP 502 or 530 | bridge not running, or tunnel down | start the bridge; check the tunnel's health in the dashboard |
+| "outside the folders this remote session may use" | the project or path is not under a root | move the project under `C:\Projects`, or add a root with `-Root` |
+| Push stops, "nothing saved" | an import failed (shown above it) | fix the file; `plcc status` still lists it; push again |
+
+## Alternative: SSH instead of HTTPS
+
+Where SSH is the site's standard, the same `tia.exe serve --remote` runs over SSH, and the bridge is not used.
+- **On the PC:** install the OpenSSH server, and pin the client's key to that one command in `authorized_keys`:
+  ```text
+  restrict,command="C:\Tools\tia\tia.exe serve --remote --no-save --root \"C:\tia-remote;C:\Projects\"" ssh-ed25519 AAAA... plc-coding
+  ```
+- **On the client:** `--via ssh:user@tia-pc`.
+- **Through Cloudflare:** publish `ssh://localhost:22`, set sshd to `ListenAddress 127.0.0.1`, and put `ProxyCommand cloudflared access ssh --hostname %h` in the client's `~/.ssh/config`.

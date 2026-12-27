@@ -15,7 +15,7 @@ dotnet build -c Release
 ```
 
 Or all in one: check the prerequisites, build, run the C# and Python tests, install to `C:\Tools\tia`,
-and prepare the HTTP bridge's folders and token (see [docs/remote.md](docs/remote.md)):
+and prepare the HTTP bridge's folders and token (see [docs/deploy.md](docs/deploy.md)):
 
 ```powershell
 .\build-windows.ps1                      # options: -Destination, -Root, -TiaVersion, -SkipTests

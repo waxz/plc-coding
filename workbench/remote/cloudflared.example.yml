@@ -1,6 +1,6 @@
 # cloudflared on the Windows PC with TIA Portal: only the bridge, only through Cloudflare Access.
 # Copy to C:\Windows\System32\config\systemprofile\.cloudflared\config.yml for the Windows service,
-# and fill in the tunnel id, hostname, team name and the Access application's AUD tag. See docs/remote.md.
+# and fill in the tunnel id, hostname, team name and the Access application's AUD tag. See docs/deploy.md, part C.
 tunnel: 00000000-0000-0000-0000-000000000000
 credentials-file: C:\Windows\System32\config\systemprofile\.cloudflared\00000000-0000-0000-0000-000000000000.json
 

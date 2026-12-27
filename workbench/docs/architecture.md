@@ -1,59 +1,95 @@
-# plc-coding: architecture
+# plc-coding: system design
 
-plc-coding works on PLC projects from any machine: it pulls a project's hardware and software into files, checks them offline, pushes changes back into the vendor's engineering tool, and reports that tool's compile messages. It is generic. Each vendor is an adapter. Siemens TIA Portal, through `tia.exe`, is the first.
+Status: 2026-12-27. What has been run, and on what, is listed under [Status](#status).
+
+## Purpose
+
+plc-coding lets a programmer, with an AI assistant, work on a PLC project from any machine:
+1. **pull** the project's hardware and software into files;
+2. **verify** them offline;
+3. **push** the changes back into the vendor's engineering tool;
+4. **compile** there, and read the messages.
+
+It is generic. Each vendor is an **adapter**. Siemens TIA Portal is the first, with `tia.exe` (tia-cli) as its backend on the Windows PC.
+
+**Rule zero:** a human programmer authors every change. The AI drafts and checks, and never downloads to a PLC. Nothing in plc-coding downloads. A person does that in the vendor's tool, after reviewing.
+
+## Components
 
 ```
-                       plc-coding (any machine)                                  vendor side
- ┌───────────────────────────────────────────────────────────────┐
- │ people · VS Code extension · Claude Code (LSP plugin)          │
- │        │                                                       │
- │   plcc: pull · verify · status · push · compile · logs         │
- │        │                     │                                 │
- │   Adapter (plcc/adapter.py)  offline checkers                  │
- │   ├─ siemens ───────────┐    └─ sclang: SCL, LAD/FBD, tags     │
- │   └─ (codesys, ...)     │                                      │
- │        session: local · HTTP bridge · SSH                      │     Windows PC
- └────────────────────────┼───────────────────────────────────────┘     ┌─────────────────────────┐
-                          └────── HTTPS (Cloudflare Tunnel + Access) ──►│ bridge.server           │
-                                                                         │ tia.exe serve --remote  │
-                                                                         │ TIA Portal (Openness)   │
-                                                                         └─────────────────────────┘
+ ┌──────────────────────── any machine (Linux, macOS, Windows) ────────────────────────┐
+ │                                                                                      │
+ │  people · VS Code extension · Claude Code (language-server plugin)                   │
+ │         │                                │                                           │
+ │         ▼                                ▼                                           │
+ │  plcc  (workflow core)              sclang  (offline checker, language server)       │
+ │   pull · verify · status · push      SCL, LAD/FBD (SimaticML), tag tables,           │
+ │   · compile · logs                   addresses, writes across blocks                 │
+ │         │                                                                            │
+ │  Adapter interface ── siemens ── session: local Tia | HttpTia | RemoteTia (SSH)      │
+ │                   └── (codesys, rockwell: later)                                     │
+ └─────────────────────────────────────┬────────────────────────────────────────────────┘
+                                       │ HTTPS (Cloudflare Tunnel; Access + bridge token)
+ ┌─────────────────────────────────────▼──────── Windows PC with TIA Portal ─────────────┐
+ │  cloudflared ─► bridge.server (127.0.0.1:8765) ─► tia.exe serve --remote ─► Openness ─► TIA Portal
+ └───────────────────────────────────────────────────────────────────────────────────────┘
 ```
+
+| Component | Where it runs | Path | Role |
+|---|---|---|---|
+| `plcc` | anywhere | `python/plcc/` | the workflow, the folder layout, the adapter interface, logs |
+| Siemens adapter | anywhere | `python/plcc/siemens.py` | maps the workflow to tia-cli commands; uses `sclang` for verify |
+| `sclang` | anywhere | `python/sclang/` | offline checks; language server for Claude Code and VS Code |
+| VS Code extension | anywhere | `vscode/` | the programming GUI: editing, findings, TIA actions |
+| Session clients | anywhere | `python/tia/`, `python/bridge/client.py` | one command API: local, over HTTP, over SSH |
+| HTTP bridge | Windows PC | `python/bridge/server.py` | token, lease, jobs; in front of tia-cli |
+| tia-cli (`tia.exe`) | Windows PC | `src/`, `launcher/` | Openness commands; `serve` protocol; remote mode |
+| cloudflared | Windows PC | `remote/cloudflared.example.yml` | outbound tunnel; checks the Cloudflare Access login |
+
+The Windows side is described in [siemens-adapter.md](siemens-adapter.md), and setting it up in [deploy.md](deploy.md).
 
 ## The workflow
 
-| Step | Does | Needs the vendor tool |
+| Step | Does | Vendor tool needed |
 |---|---|---|
-| `pull` | the project into a folder: hardware (devices, modules, addresses, settings) and software (data types, tag tables, blocks, and text sources) | yes |
-| `verify` | the folder, offline, with the vendor's checker; hardware changes checked against their schema | **no** |
-| `status` | what changed since the pull | no |
-| `push` | what changed, back into the project. A plan comes first (`--dry-run`), then a backup (project archive), then the changes in order, then a save. A failure stops the push and nothing is saved | yes |
-| `compile` | the vendor tool's messages, as log entries | yes |
+| `pull` | writes the project into a folder: hardware (devices, modules, addresses, settings) and software (types, tag tables, blocks, and text sources) | yes |
+| `verify` | checks the folder offline, with the vendor's checker; checks hardware changes against their schema | **no** |
+| `status` | lists files changed, new or removed since the last pull or push | no |
+| `push` | plan → backup (project archive) → only what changed, in order → save. A failure stops the push and saves nothing | yes |
+| `compile` | compiles in the vendor tool; its messages become log entries | yes |
 
-Download to a PLC is **not** a step. A person does it in the vendor's tool, after reviewing.
+```bash
+python -m plcc pull    line1 --project 'C:\Projects\Line1\Line1.ap21' --via https://tia-pc.example.com
+python -m plcc verify  line1
+python -m plcc status  line1
+python -m plcc push    line1 --dry-run
+python -m plcc push    line1
+python -m plcc compile line1
+```
 
-## The folder
+Every step writes `logs/<time>-<step>.json`.
+
+**The intended loop:**
+1. The programmer, or Claude, edits `software/<plc>/src/*.scl`; Claude sees the language server's findings after each edit.
+2. `verify` checks the whole folder.
+3. `push` and `compile` follow, and are repeated until TIA reports no errors.
+4. The programmer reviews in TIA Portal, and downloads there.
+
+## The project folder
 
 ```
-plc-project.json                 vendor, project path, how it is reached (via), PLCs and their objects, file hashes
+plc-project.json                 vendor, project path, via, PLCs with their object lists, hash of every file
 hardware/devices.json            stations, modules, slots, addresses
-hardware/<plc>.settings.json     settings of the PLC's station
-hardware/changes.json            hardware changes to push (see below)
+hardware/<plc>.settings.json     settings of the PLC's station (name, value, writable)
+hardware/changes.json            hardware changes to push, written explicitly
 software/<plc>/types|tags|blocks the vendor's export of each object (Siemens: SimaticML XML)
-software/<plc>/src               text sources: the form people, Claude and the checker read and edit
-logs/<time>-<step>.json          what each step reported, one shape for every vendor
+software/<plc>/src               text sources (.scl, .db, .udt): the form people, Claude and sclang edit
+logs/<time>-<step>.json          one log format for every vendor and step
 ```
 
-- **What push sends:** only files whose hash differs from the manifest, in a safe order. For Siemens:
-  1. hardware changes;
-  2. data types (as sources when there are any);
-  3. tag tables;
-  4. sources, with `.udt` before `.scl` before `.db`;
-  5. LAD/FBD blocks as XML.
-
-  A block that has a text source goes back as that source, never as its XML.
-- **Removed files:** a file deleted in the folder is **not** deleted in the project; push says so.
-- **Hardware changes** are written explicitly, not derived from a diff. Push applies them once and moves the file to `logs/`:
+- **What push sends:** only files whose hash differs from the manifest. A block with a text source goes back as that source, never as its XML.
+- **Removed files:** a file deleted in the folder is **not** deleted in the project; push warns instead.
+- **Hardware changes:** written as an explicit list, not derived from a diff, because a hardware diff that is guessed wrong can rename or remove a module. Push applies the list once and moves it to `logs/`:
 
 ```json
 [
@@ -73,34 +109,60 @@ class Adapter:
     def push(self, folder, *, dry_run=False, backup=True) -> Report
     def compile(self, folder) -> Report
     @classmethod
-    def verify(cls, folder) -> Report         # offline: no session
+    def verify(cls, folder) -> Report            # offline: no session
+
+@dataclass
+class Entry:  step, severity ("error" | "warning" | "info"), text, file, line, object
 ```
 
-A `Report` holds `Entry(step, severity, text, file, line, object)` items and what was done. The CLI prints them and saves them to `logs/`.
+What a new vendor needs:
+1. a backend on that vendor's machine that offers export, import, compile and project open/save/archive, reached through a session;
+2. an export format for the folder;
+3. an offline checker.
 
-**Siemens** (`plcc/siemens.py`):
-- `tia.exe` does the work through a session with one command set. The session can be local (`tia.Tia`, on the PC), the HTTP bridge (`bridge.client.HttpTia`) or SSH (`tia.remote.RemoteTia`).
-- `sclang` verifies: SCL, LAD/FBD from SimaticML, tag tables, addresses, and writes across blocks.
+The workflow, folder, manifest, logs, bridge pattern and safety rules stay the same.
 
-**Next adapters:**
-- **CODESYS:** PLCopen XML; its scripting engine as the backend.
-- **Rockwell:** L5X; the Studio 5000 SDK.
+| Vendor | Backend | Exchange format | Offline checker | State |
+|---|---|---|---|---|
+| Siemens TIA Portal V21 | `tia.exe` (Openness) | SimaticML XML, SCL sources | `sclang` | built; see Status |
+| CODESYS | its scripting engine | PLCopen XML | an IEC core of `sclang` | not started |
+| Rockwell Studio 5000 | the Logix Designer SDK | L5X | none yet | not started |
 
-Each needs a backend on its own vendor's machine, reached the same way, and its own offline checker. The workflow, folder, manifest, logs, bridge and safety rules stay the same.
+## Safety layers
 
-## Where each part lives
+| Layer | Where | What it stops |
+|---|---|---|
+| No download step | `plcc` | the workflow cannot change a PLC |
+| `human_only.py` | `tia.Plc.download`, every S7 write of the web monitor | a download or write from a process an AI agent started (`CLAUDECODE` set) |
+| `tia download` guard | `src/TargetCommands.cs` | the same, in tia-cli |
+| Remote mode | `src/Remote.cs` | download, paths outside the roots, `..`, attaching to a person's TIA Portal |
+| Bridge | `python/bridge/server.py` | download (again); requests without the token; two clients in one project |
+| Cloudflare Access | `cloudflared` checks the Access login before passing a request on | anyone without an Access identity or service token |
+| Claude Code deny rules | `.claude/settings.json` | download commands and the web monitor's write endpoints |
+| Push | `plcc/siemens.py` | lost work: backup first, nothing saved on failure, nothing deleted |
+| Out of scope | everywhere | safety (F) programs: human only |
 
-| Part | Path |
+Most of these layers guard against mistakes, not against an attacker on the PC. The PC itself must be kept as an engineering station should be.
+
+## Status
+
+| Part | Tested how |
 |---|---|
-| Workflow core, adapters | `python/plcc/` |
-| HTTP bridge (server on the PC, client anywhere) | `python/bridge/` |
-| Siemens backend | `src/` (`tia.exe`), `python/tia/` |
-| Offline checker and language server | `python/sclang/` |
-| VS Code extension | `vscode/` |
-| Safety guards | `python/human_only.py`, `src/Remote.cs`, `src/TargetCommands.cs`, `.claude/settings.json` |
+| `sclang`: SCL, addresses, writes, 30 planted errors (25 caught, 5 explained) | unit tests, Linux |
+| `sclang`: LAD/FBD reader | unit tests on a hand-written SimaticML block; **no real V21 export yet** |
+| Language server and Claude Code plugin, including `.xml` | stdio test, Linux |
+| `plcc` workflow, Siemens adapter | against a stand-in for `tia.exe` (`fake_serve.py`), directly and through the bridge, Linux |
+| HTTP bridge, `HttpTia` | against the stand-in, Linux |
+| tia-cli commands (existing) | earlier runs against TIA V21 and PLCSIM Advanced V8 (see tia-coverage.md) |
+| tia-cli remote mode, download guard | C# unit test written; **not yet built or run** |
+| `build-windows.ps1`, `start-bridge.ps1` | **not yet run** |
+| Real TIA Portal behind the bridge; Cloudflare Tunnel and Access | **not tried** |
 
-## Still open
-- **Hardware pull:** today it is devices, modules, addresses and settings. A full hardware configuration (AML through Openness CAx export) is the next step for `tia.exe`.
-- **SCL compile messages:** TIA names the block and gives a line counted from `BEGIN`. These lines are not yet mapped to the line in `src/`.
-- **VS Code:** `plcc` is not yet a set of commands in the extension. Pull, verify, push and compile are next there.
-- **Real systems:** none of the remote path has met a real TIA Portal or Cloudflare yet (see remote.md).
+160 Python tests pass on Linux (2 skipped).
+
+## Open
+- **Hardware:** the pull reads devices, modules, addresses and settings. A full configuration (AML through Openness CAx export) is next for tia-cli.
+- **Compile messages:** TIA counts an SCL line from `BEGIN`, so its lines are not yet mapped to the line in `src/`.
+- **VS Code:** pull, verify, push and compile as commands in the extension, and a view of the logs.
+- **`sclang`:** real V21 LAD/FBD exports as tests; blocks with the IEC check on; checks of box pins (Move, Add, comparators).
+- **Bridge on Windows:** whether TIA Portal starts when the bridge runs without a desktop (as a service).

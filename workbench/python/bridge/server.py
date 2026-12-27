@@ -1,5 +1,5 @@
 """HTTP bridge on the Windows PC with TIA Portal: plc-coding on any machine reaches tia.exe through it,
-normally over HTTPS through a Cloudflare Tunnel guarded by Cloudflare Access (docs/remote.md).
+normally over HTTPS through a Cloudflare Tunnel guarded by Cloudflare Access (docs/siemens-adapter.md, docs/deploy.md).
 
     python -m bridge.server --exe C:\\Tools\\tia\\tia.exe --root "C:\\tia-remote;C:\\Projects" --token-file C:\\tia-remote\\bridge.token
     python -m bridge.server --new-token C:\\tia-remote\\bridge.token      # writes a random token, prints it once

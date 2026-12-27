@@ -11,7 +11,7 @@
   5. Creates the bridge's folders and, once, its token (readable by you only).
 
   It starts nothing and changes no firewall, service or Cloudflare setting. Start the bridge with
-  remote\start-bridge.ps1; set up the tunnel as docs\remote.md says, after the site has approved it.
+  remote\start-bridge.ps1; set up the tunnel as docs\deploy.md says, after the site has approved it.
 
 .EXAMPLE
   .\build-windows.ps1
@@ -156,7 +156,7 @@ Write-Host @"
       and answer TIA Portal's Openness question with "Yes to all" (it cannot be answered remotely).
    2. Start the bridge (in this desktop session):
       $(Join-Path $here 'remote\start-bridge.ps1')
-   3. Cloudflare Tunnel and Access: docs\remote.md, after the site's IT/OT owner has agreed.
+   3. Cloudflare Tunnel and Access: docs\deploy.md part C, after the site's IT/OT owner has agreed.
 "@
 if ($failures.Count) {
     Write-Host "`n$($failures.Count) problem(s):" -ForegroundColor Red

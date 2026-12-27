@@ -9,7 +9,7 @@
         print(plc.compile()["errors"])
 
 On the Windows machine an SSH key may only start ``tia.exe serve --remote --root ...``
-(see docs/remote.md). That session refuses download, and accepts paths inside its roots only.
+(see docs/deploy.md, "Alternative: SSH"). That session refuses download, and accepts paths inside its roots only.
 Files travel inside the same session ('file put|get|list|delete'), so no scp or shared folder
 is needed. Paths on the Windows machine, such as projects, are given as they are written there.
 
