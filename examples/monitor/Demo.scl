@@ -1,0 +1,153 @@
+TYPE "Limits"
+VERSION : 0.1
+   STRUCT
+      low : Real;
+      high : Real;
+   END_STRUCT;
+END_TYPE
+
+DATA_BLOCK "Settings"
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+   VAR
+      amplitude : Real := 100.0;
+      periodSeconds : Real := 10.0;
+      enabled : Bool := TRUE;
+      mode : Int := 1;
+      limits : "Limits";
+      history : Array[0..3] of Int;
+      caption : String[20] := 'monitor demo';
+   END_VAR
+BEGIN
+END_DATA_BLOCK
+
+FUNCTION_BLOCK "Wave"
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+   VAR_INPUT
+      amplitude : Real;
+      periodSeconds : Real;
+      enabled : Bool;
+   END_VAR
+   VAR_OUTPUT
+      sine : Real;
+      ramp : DInt;
+      high : Bool;
+   END_VAR
+   VAR
+      delay : TON_TIME;
+      done : Bool;
+      phase : Real;
+      cycles : UDInt;
+   END_VAR
+BEGIN
+   #delay(IN := #enabled AND NOT #done, PT := T#100MS);
+   #done := #delay.Q;
+   IF #done AND #periodSeconds > 0.0 THEN
+      #phase := #phase + 0.1 / #periodSeconds;
+      IF #phase >= 1.0 THEN
+         #phase := 0.0;
+      END_IF;
+      #ramp := #ramp + 1;
+   END_IF;
+   #sine := #amplitude * SIN(6.2831853 * #phase);
+   #high := #sine > 0.0;
+   #cycles := #cycles + 1;
+END_FUNCTION_BLOCK
+
+DATA_BLOCK "Wave_DB"
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+"Wave"
+BEGIN
+END_DATA_BLOCK
+
+DATA_BLOCK "Cmd"
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+// Written by the web page; "Rig" answers in its instance DB.
+   VAR
+      start : Bool;           // a push button: the program takes it back
+      stop : Bool;            // a push button: the program takes it back
+      speedSetpoint : Int := 600;
+      fill : Bool;
+      drain : Bool;
+      echo : DInt;
+   END_VAR
+BEGIN
+END_DATA_BLOCK
+
+FUNCTION_BLOCK "Rig"
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+// A motor and a tank to try the monitor with.
+   VAR_OUTPUT
+      running : Bool;
+      speed : Real;
+      level : Real;
+      levelHigh : Bool;
+      levelLow : Bool;
+      echoDoubled : DInt;
+      starts : DInt;
+   END_VAR
+   VAR
+      delay : TON_TIME;
+      step : Bool;
+      target : Real;
+   END_VAR
+BEGIN
+   IF "Cmd".start THEN
+      IF NOT #running AND NOT "Cmd".stop THEN
+         #running := TRUE;
+         #starts := #starts + 1;
+      END_IF;
+      "Cmd".start := FALSE;
+   END_IF;
+   IF "Cmd".stop THEN
+      #running := FALSE;
+      "Cmd".stop := FALSE;
+   END_IF;
+
+   #delay(IN := NOT #step, PT := T#100MS);
+   #step := #delay.Q;
+   IF #step THEN
+      IF #running THEN
+         #target := INT_TO_REAL("Cmd".speedSetpoint);
+      ELSE
+         #target := 0.0;
+      END_IF;
+      // the speed follows its target by at most 50 per 100 ms
+      #speed := #speed + LIMIT(MN := -50.0, IN := #target - #speed, MX := 50.0);
+      IF "Cmd".fill THEN
+         #level := #level + 2.0;
+      END_IF;
+      IF "Cmd".drain THEN
+         #level := #level - 3.0;
+      END_IF;
+      #level := LIMIT(MN := 0.0, IN := #level, MX := 100.0);
+   END_IF;
+   #levelHigh := #level >= 90.0;
+   #levelLow := #level <= 10.0;
+   #echoDoubled := "Cmd".echo * 2;
+END_FUNCTION_BLOCK
+
+DATA_BLOCK "Rig_DB"
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+"Rig"
+BEGIN
+END_DATA_BLOCK
+
+ORGANIZATION_BLOCK "Main"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+BEGIN
+   "Rig_DB"();
+   "Wave_DB"(amplitude := "Settings".amplitude,
+             periodSeconds := "Settings".periodSeconds,
+             enabled := "Settings".enabled);
+   "Lamp" := "Wave_DB".high AND "Start";
+   "Level" := "Wave_DB".sine;
+   "Counter" := UDINT_TO_DINT("Wave_DB".cycles);
+   "SpeedActual" := "SpeedSetpoint";
+END_ORGANIZATION_BLOCK

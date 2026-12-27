@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PLC games</title>
+<link rel="stylesheet" href="statuspanel.css">
+<link rel="stylesheet" href="devicescanner.css">
+<link rel="stylesheet" href="theme.css">
+<style>
+  .work { flex:1; display:grid; grid-template-columns:200px minmax(0,1fr); gap:4px; padding:4px; min-height:0 }
+  .side button { display:block; width:100%; text-align:left; border:0; border-radius:0; background:none; padding:4px 8px 4px 26px }
+  .side button:hover { background:#fff1d1 } .side button.active { background:var(--pick) }
+  .side .node { padding:4px 8px; background:#eef0f3; border-bottom:1px solid #d5dae1; font-weight:600 }
+  .tabs { display:flex; gap:2px; padding:3px 6px 0; background:var(--bar); border-bottom:1px solid var(--line) }
+  .row { display:flex; gap:6px; flex-wrap:wrap; justify-content:center; align-items:center }
+  #play, #code { flex:1; min-height:0; display:flex; flex-direction:column; gap:6px; padding:6px; overflow:auto }
+  #play { align-items:center; background:#3b4654 }
+  #help { color:#e8ecf2; max-width:960px; text-align:center }
+  canvas { width:min(100%, 960px, (100vh - 210px) * 5 / 3); min-width:360px; aspect-ratio:5/3; flex:none; background:#1d232d; border:1px solid #1e2a36; touch-action:none }
+  .editor { flex:1; display:flex; min-height:200px; border:1px solid var(--line); background:#fff }
+  .editor pre, .editor textarea { margin:0; padding:6px 8px; font:13px/1.45 Consolas,monospace; tab-size:3 }
+  #lines { color:var(--muted); background:#eef0f3; text-align:right; overflow:hidden; user-select:none; min-width:4em; border-right:1px solid var(--line) }
+  #source { flex:1; border:0; border-radius:0; resize:none; outline:none; white-space:pre; overflow:auto }
+</style>
+</head>
+<body>
+<div class="titlebar"><span class="brand"><i></i>PLC Workbench</span>
+  <nav><a href="/">Online &amp; monitor</a><a href="game.html" class="here">PLC games</a></nav>
+  <div id="status"></div><div id="cpu"></div></div>
+<div class="toolbar">
+  <span><label>PLC</label> <input id="address" size="14" value="192.168.10.20"> <button id="connect" title="the game is already in the PLC">Connect</button>
+    <button id="scan" title="find devices on a network interface">Scan…</button></span>
+  <span><button id="load" class="primary">Load game into PLC</button>
+    <label title="accept a certificate TIA does not know; only for a PLC you know is yours"><input type="checkbox" id="trust"> trust PLC certificate</label></span>
+</div>
+<div class="work">
+  <section class="side"><div class="panel-title">Project tree</div><div class="node">PLC_1 · games</div><div id="games"></div></section>
+  <section>
+    <div class="tabs"><button class="tab active" data-tab="play">Play</button> <button class="tab" data-tab="code">SCL editor</button></div>
+
+    <div id="play">
+      <div class="row"><button id="start">Start (Enter)</button> <button id="boost">Boost (Space)</button></div>
+      <canvas id="field" width="960" height="576"></canvas>
+      <div id="help" class="row"></div>
+    </div>
+
+  <div id="code" class="hidden">
+    <div class="row"><select id="file"></select> <button id="save">Save (Ctrl+S)</button> <button id="check">Check (compile only)</button>
+      <button id="upload" class="primary">Compile and upload</button> <button id="reset">Restore original</button> <span id="saved"></span></div>
+    <div class="editor"><pre id="lines"></pre><textarea id="source" spellcheck="false" wrap="off"></textarea></div>
+  </div>
+
+  </section>
+</div>
+
+  <script src="statuspanel.js"></script>
+  <script src="devicescanner.js"></script>
+  <script src="cpustatus.js"></script>
+  <script src="sprites.js"></script>
+  <script src="games.js"></script>
+  <script src="game.js"></script>
+  <script src="dialogs.js"></script>
+<script src="editor.js"></script>
+</body>
+</html>

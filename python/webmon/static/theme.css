@@ -1,0 +1,43 @@
+/* The shared look, in the manner of an engineering tool: title bar, toolbar, project tree, docked
+   panels with title bars, dense tables. Own colours and icons. Loaded after the page's own styles. */
+:root { --bg:#cfd4db; --panel:#fff; --line:#aeb6c1; --text:#1e2a36; --muted:#5d6a79; --accent:#007a8c; --force:#c0392b; --ok:#14833b;
+        --title:#2b3948; --bar:linear-gradient(#f7f8fa,#dde1e7); --head:linear-gradient(#8593a5,#66758a); --pick:#ffd27a }
+* { box-sizing:border-box }
+body { margin:0; height:100vh; display:flex; flex-direction:column; background:var(--bg); color:var(--text); font:13px/1.4 "Segoe UI",system-ui,sans-serif }
+input, select, button, textarea { font:inherit; color:var(--text); background:#fff; border:1px solid var(--line); border-radius:2px; padding:2px 8px }
+button { background:var(--bar); cursor:pointer } button:hover { border-color:var(--accent) } button:active { background:var(--pick) }
+button:disabled { opacity:.5; cursor:default }
+button.primary { background:linear-gradient(#0a94a8,#00707f); border-color:#005d6a; color:#fff }
+input:focus, select:focus, button:focus-visible { outline:2px solid var(--accent); outline-offset:-1px }
+label { color:var(--muted) }
+
+.titlebar { display:flex; align-items:center; gap:14px; padding:4px 10px; background:var(--title); color:#fff }
+.titlebar .brand { display:flex; align-items:center; gap:7px; font-weight:600; letter-spacing:.3px; white-space:nowrap }
+.titlebar .brand i { width:14px; height:14px; border-radius:2px; background:linear-gradient(135deg,#19c3d6 50%,#ffb02e 50%) }
+.titlebar nav { display:flex; gap:2px }
+.titlebar nav a { color:#c8d2de; text-decoration:none; padding:2px 12px; border-bottom:2px solid transparent }
+.titlebar nav a.here { color:#fff; border-bottom-color:#ffb02e }
+.titlebar #status { margin-left:auto }
+.titlebar .sp-summary { background:#1f2a36; border-color:#4b5b6e; color:#e8ecf2; border-radius:2px }
+.titlebar .sp-log { color:var(--text); --sp-back:#fff }
+.toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:4px 0; padding:4px 8px; background:var(--bar); border-bottom:1px solid var(--line) }
+.toolbar > span { display:flex; align-items:center; gap:5px; padding:0 10px; border-right:1px solid var(--line) }
+.toolbar > span:first-child { padding-left:0 } .toolbar > span:last-child { border-right:0 }
+
+section { background:var(--panel); border:1px solid var(--line); border-radius:0; min-width:0; min-height:0; display:flex; flex-direction:column }
+.panel-title { padding:3px 8px; background:var(--head); color:#fff; font-weight:600 }
+.bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:3px 8px; background:var(--bar); border-bottom:1px solid var(--line); font-weight:600; font-size:13px }
+.tab { border-radius:3px 3px 0 0 } .tab.active { background:#fff; color:var(--text); border-color:var(--line); border-top:3px solid #ffb02e }
+th { background:linear-gradient(#eef0f3,#d9dee5); color:var(--text); font-weight:600; border-right:1px solid var(--line) }
+th, td { border-bottom:1px solid #d5dae1 }
+tbody tr:nth-child(even) td { background:#f5f7f9 } tbody tr:hover td { background:#fff1d1 }
+.tree-item, .var:hover { cursor:pointer } .var:hover { background:#fff1d1 }
+details summary { background:#eef0f3; border-bottom:1px solid #d5dae1; padding:2px 8px }
+.sp-log, dialog.ds { border-radius:2px }
+dialog.ds { padding:0; background:#fff; color:var(--text) }
+.ds-bar { padding:5px 8px; background:var(--head); color:#fff } .ds-bar label { color:#fff }
+.ds-scroll { padding:0 } .ds-info { padding:4px 10px 8px }
+.hidden { display:none !important }
+.cpu { display:flex; align-items:center; gap:6px; white-space:pre; color:#c8d2de; cursor:default }
+.cpu::before { content:""; width:10px; height:10px; border-radius:2px; background:#6b7788 }
+.cpu[data-state=RUN]::before { background:#2fd058 } .cpu[data-state=STOP]::before { background:#ffb02e }

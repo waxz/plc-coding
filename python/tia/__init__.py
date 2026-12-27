@@ -9,6 +9,12 @@ One ``Tia`` object is one TIA Portal session::
 Only the standard library is used. The executable is taken from ``exe``, else the
 ``TIA_CLI`` environment variable, else this repository's Release build.
 """
+import contextlib
+import threading
+import hashlib
+import msvcrt
+import tempfile
+import time
 import json
 import os
 import subprocess
@@ -48,6 +54,135 @@ def _options(**values):
     return words
 
 
+class ProjectLock:
+    """Held while a session has a project open, across processes: TIA opens a project only once."""
+
+    def __init__(self, project, seconds=600):
+        key = hashlib.sha1(os.path.normcase(_path(project)).encode()).hexdigest()[:16]
+        self._file = open(os.path.join(tempfile.gettempdir(), f"tia-project-{key}.lock"), "a+b")
+        deadline = time.monotonic() + seconds
+        said = False
+        while True:
+            try:
+                self._file.seek(0)
+                msvcrt.locking(self._file.fileno(), msvcrt.LK_NBLCK, 1)
+                return
+            except OSError:
+                if time.monotonic() > deadline:
+                    self._file.close()
+                    raise TiaError(f"another job has had {project} open for {seconds} seconds") from None
+                if not said:
+                    print("Waiting for another TIA Portal job on this project…", file=sys.stderr, flush=True)
+                    said = True
+                time.sleep(1)
+
+    def release(self):
+        if not self._file.closed:
+            self._file.seek(0)
+            msvcrt.locking(self._file.fileno(), msvcrt.LK_UNLCK, 1)
+            self._file.close()
+
+
+def _reads_only(words):
+    words = [str(word) for word in words]
+    if words[0] in ("info", "devices", "catalog", "interfaces", "compare-online") or words[1:2] in (["list"], ["export"], ["info"], ["archive"]):
+        return True
+    return words[:2] == ["device", "attribute"] and not (len(words) > 2 and not words[2].startswith("--"))
+
+
+class SharedSession:
+    """One TIA Portal kept running for job after job, released after a while without any.
+
+    Only one job runs at a time. A project stays open between jobs that left it as saved;
+    anything imported or compiled but not saved is discarded by closing the project.
+    """
+
+    def __init__(self, idle=180, factory=None, lock=None):
+        self.idle = idle
+        self._factory = factory or (lambda: Tia(no_save=True))
+        self._make_lock = lock or ProjectLock
+        self._mutex = threading.RLock()
+        self._tia = self._project = self._lock = self._timer = None
+
+    @property
+    def held(self):
+        """The project that is locked for this session, or None."""
+        return self._project
+
+    @contextlib.contextmanager
+    def open(self, project):
+        """A session on the project (None: on no project yet, to create one)."""
+        with self._mutex:
+            if self._timer:
+                self._timer.cancel()
+            try:
+                wanted = None if project is None else os.path.normcase(_path(project))
+                if wanted is None or wanted != self._project:
+                    self._leave()
+                    if project is not None:
+                        self._lock = self._make_lock(project)
+                if self._tia is None:
+                    self._tia = self._factory()
+                if wanted != self._project:
+                    self._tia.run("project", "use", _path(project))
+                    self._project = wanted
+                yield self._tia
+                if wanted is None:
+                    self._tia.run("project", "close")  # the one just created
+                elif self._tia.dirty:
+                    self._tia.run("project", "close")  # opened again by the next command that needs it
+            except BaseException:
+                self.release()  # its state is unknown: start afresh next time
+                raise
+            self._timer = threading.Timer(self.idle, self._expire)
+            self._timer.daemon = True
+            self._timer.start()
+
+    def _leave(self):
+        if self._tia is not None and self._project is not None:
+            self._tia.run("project", "close")
+        self._project = None
+        if self._lock:
+            self._lock.release()
+            self._lock = None
+
+    def _expire(self):
+        if self._mutex.acquire(blocking=False):  # a job that just started keeps it
+            try:
+                self.release()
+            finally:
+                self._mutex.release()
+
+    def release(self):
+        """Closes TIA Portal and gives the project free."""
+        with self._mutex:
+            if self._timer:
+                self._timer.cancel()
+            tia, self._tia, self._project = self._tia, None, None
+            try:
+                if tia is not None:
+                    tia.close()
+            finally:
+                if self._lock:
+                    self._lock.release()
+                    self._lock = None
+
+
+#: Set by a long-running program (the VS Code extension's server) to share one TIA Portal.
+shared = None
+
+
+@contextlib.contextmanager
+def session(project):
+    """A session for one job on a saved project, or on none; nothing is saved unless the job does."""
+    if shared is not None:
+        with shared.open(project) as tia:
+            yield tia
+    else:
+        with Tia(project=project, no_save=True) as tia:
+            yield tia
+
+
 class Tia:
     """A running ``tia serve`` process: TIA Portal starts with the first command that needs it."""
 
@@ -62,8 +197,14 @@ class Tia:
         arguments = [*command, "serve", *_options(
             project=None if project is None else _path(project),
             attach=attach, ui=ui, upgrade=upgrade, save=save, no_save=no_save)]
-        self._process = subprocess.Popen(
-            arguments, stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8")
+        self._lock = None if project is None else ProjectLock(project)
+        try:
+            self._process = subprocess.Popen(
+                arguments, stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8")
+        except OSError:
+            self._unlock()
+            raise
+        self.dirty = False
         #: What the last command printed.
         self.output = ""
         #: Its notes and warnings, such as "Project saved." or unanswered download questions.
@@ -83,6 +224,11 @@ class Tia:
             pass
         self._process.wait()
         self._process.stdout.close()
+        self._unlock()  # tia has ended, so the project is closed
+
+    def _unlock(self):
+        if self._lock:
+            self._lock.release()
 
     def _request(self, words):
         process = self._process
@@ -104,6 +250,11 @@ class Tia:
         a partly failed import or export) returns it instead of raising.
         """
         reply = self._request(words)
+        #: Whether the open project may differ from what is saved on disk.
+        if words[:1] == ("project",) and words[1:2] in (("save",), ("close",), ("use",)):
+            self.dirty = False
+        elif not _reads_only(words):
+            self.dirty = True
         self.output, self.notes = reply["out"], reply["err"]
         code, data = reply["code"], reply["data"]
         if code != 0 and (check or data is None or code == 2):
@@ -128,6 +279,14 @@ class Tia:
     def project_info(self):
         return self.run("project", "info")
 
+    def save_project(self):
+        """For a session opened with ``no_save``."""
+        self.run("project", "save")
+
+    def set_simulation(self, enabled=True):
+        """Blocks must be compiled with this on before PLCSIM accepts them."""
+        self.run("project", "simulation", "on" if enabled else "off")
+
     def devices(self):
         return self.run("devices")
 
@@ -137,6 +296,11 @@ class Tia:
     def add_device(self, type_identifier, name, station=None):
         self.run("device", "add", type_identifier, name, *([station] if station else []))
         return self.plc(name)
+
+    def upload(self, address, interface, *, number=None, trust_plc=False):
+        """Reads the station at an address into the open project. The PLC is only read."""
+        return self.run("upload", *_options(address=address, interface=interface, number=number,
+                                             trust_plc=trust_plc), check=False)
 
     def plc(self, name=None):
         """The PLC of that name, or the only one. The name is checked by the first command."""
@@ -154,10 +318,16 @@ class _Objects:
         """Dictionaries with name, folder and, by kind, type, number, language, consistent or tags."""
         return self._plc._run(self._kind, "list", *_options(name=name))
 
-    def export(self, directory, name=None, format="xml", check=True):
+    def export(self, directory, name=None, format="xml", check=True, with_offsets=False):
         """Returns the files written. ``format`` is "xml" or "sd" (blocks and types)."""
         return self._plc._run(self._kind, "export", _path(directory),
-                              *_options(name=name, format=format), check=check)
+                              *_options(name=name, format=format, with_offsets=with_offsets), check=check)
+
+    def renumber(self, name, number):
+        self._plc._run(self._kind, "number", name, str(number))
+
+    def delete(self, name):
+        self._plc._run(self._kind, "delete", name)
 
     def import_files(self, *paths, folder=None, check=True):
         """Returns {"imported": [...], "failed": [{"file", "error"}]}."""

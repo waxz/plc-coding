@@ -1,0 +1,112 @@
+"""Checks every source of a folder at once, and what only shows across files.
+
+    python -m sclang.audit <folder> [<folder> ...]      (exit code 1 when there are errors)
+"""
+import re
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from . import analyse
+from .project import Workspace
+from .semantics import NOT_ALONE, REFUSED_TAG
+
+
+def scope(path):
+    """Names must be unique within one PLC: tia-source/<PLC>, otherwise within one folder."""
+    parts = path.parts
+    lower = [p.lower() for p in parts]
+    if "tia-source" in lower[:-2]:
+        return parts[:lower.index("tia-source") + 2]
+    return parts[:-1]
+
+
+def tag_names(path):
+    """(name, line) of the tags and constants of a tag table."""
+    lines = path.read_text(encoding="utf-8-sig", errors="replace").split("\n")
+    used = 0
+    for element in ET.parse(path).getroot().iter():
+        if element.tag in ("SW.Tags.PlcTag", "SW.Tags.PlcUserConstant"):
+            name = element.findtext("./AttributeList/Name")
+            if name:
+                escaped = name.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                used = next((n for n in range(used, len(lines)) if f"<Name>{escaped}</Name>" in lines[n]), used)
+                yield name, used + 1
+
+
+ADDRESS = re.compile(r"%([IQM])([XBWDL]?)(\d+)(?:\.([0-7]))?$")
+WIDTH = {"B": 8, "W": 16, "D": 32, "L": 64}
+
+
+def bits(address):
+    """(area, first bit, after the last bit) of "%MW10", or None."""
+    found = ADDRESS.match((address or "").upper())
+    if not found:
+        return None
+    area, size, byte, bit = found.groups()
+    if bit is not None:
+        return (area, int(byte) * 8 + int(bit), int(byte) * 8 + int(bit) + 1) if size in ("", "X") else None
+    return (area, int(byte) * 8, int(byte) * 8 + WIDTH[size]) if size in WIDTH else None
+
+
+def addresses(path):
+    """(name, address) of the tags of a tag table."""
+    for element in ET.parse(path).getroot().iter("SW.Tags.PlcTag"):
+        yield element.findtext("./AttributeList/Name"), element.findtext("./AttributeList/LogicalAddress")
+
+
+def audit(roots):
+    """{"files": count, "findings": [{file, line, column, severity, message}]}"""
+    workspace = Workspace(roots)
+    findings, names, count, memory = [], {}, 0, {}
+    for path, blocks, tags in sorted(workspace.contents(), key=lambda entry: str(entry[0])):
+        declared = []
+        if tags is not None:
+            count += 1
+            declared = [("tag", name, line, 1) for name, line in tag_names(path)]
+            lines = dict(tag_names(path))
+            for name, address in addresses(path):
+                where = bits(address)
+                if not where:
+                    continue
+                area, first, after = where
+                taken = memory.setdefault((scope(path), area), [])
+                other = next((t for t in taken if first < t[1] and t[0] < after and t[2] != name), None)
+                if other:
+                    findings.append({"file": str(path), "line": lines.get(name, 1), "column": 1, "severity": "warning",
+                                     "message": f'"{name}" ({address}) shares memory with "{other[2]}" ({other[3]}): '
+                                                "writing one changes the other"})
+                taken.append((first, after, name, address))
+        elif path.suffix.lower() != ".xml":
+            count += 1
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+            for found in analyse(text, workspace.symbols(path)):
+                findings.append({"file": str(path), **found})
+            declared = [("data type" if b.kind == "UDT" else "block", b.name, *b.pos) for b in blocks]
+        for kind, name, line, column in declared:
+            if kind == "tag" and name.upper() in REFUSED_TAG | NOT_ALONE:
+                refused = name.upper() in REFUSED_TAG
+                findings.append({"file": str(path), "line": line, "column": column,
+                                 "severity": "error" if refused else "warning",
+                                 "message": f'"{name}" is the name of a system data type: TIA refuses it for a tag'
+                                 if refused else f'the tag "{name}" works only in quotes: alone, TIA reads {name} as something else'})
+            key = (scope(path), name.lower())
+            first = names.setdefault(key, (kind, path, line))
+            if first[1:] != (path, line):
+                findings.append({"file": str(path), "line": line, "column": column, "severity": "error",
+                                 "message": f'the {kind} "{name}" has the same name as the {first[0]} in '
+                                            f"{first[1].name}, line {first[2]}: names are not case-sensitive"})
+    return {"files": count, "findings": findings}
+
+
+def main(argv):
+    result = audit(argv or ["."])
+    for f in result["findings"]:
+        print(f"{f['file']}:{f['line']}:{f['column']}: {f['severity']}: {f['message']}")
+    errors = sum(f["severity"] == "error" for f in result["findings"])
+    print(f"{result['files']} files: {errors} errors, {len(result['findings']) - errors} warnings")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

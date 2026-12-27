@@ -1,0 +1,347 @@
+"""What the VS Code extension (../vscode) runs.
+
+    python -I vscode_bridge.py lsp
+    python -I vscode_bridge.py interfaces                       (network adapters of this PC)
+    python -I vscode_bridge.py scan --interface ID              (PROFINET devices on one adapter)
+    python -I vscode_bridge.py plc list|start|stop|restart [--name INSTANCE]   (PLCSIM Advanced only)
+    python -I vscode_bridge.py download --project P --interface I [--changes] [--hardware] [--trust-plc]
+    python -I vscode_bridge.py upload --address IP --interface I --into DIR [--trust-plc]
+    python -I vscode_bridge.py web [--project P]   (the web UI on a free port, until stdin closes; it also
+                                                    runs the extension's TIA jobs, on one shared session)
+    python -I vscode_bridge.py check   --project P [--device D] [--root DIR] FILE
+    python -I vscode_bridge.py compile --project P [--device D] [--root DIR]
+    python -I vscode_bridge.py pull    --project P [--device D] --root DIR
+    python -I vscode_bridge.py status  --root DIR                  (does not start TIA)
+    python -I vscode_bridge.py push    --project P --root DIR [FILE...]
+    python -I vscode_bridge.py resolve --root DIR --take mine|tia FILE   (does not start TIA)
+    python -I vscode_bridge.py stage   --root DIR [--overwrite] FILE     (does not start TIA)
+
+All but lsp print one JSON object per line: {"log": text} while they work, then
+{"result": {...}} or {"error": text}. Only push saves the project (see project_sync); nothing
+downloads to a PLC.
+"""
+import argparse
+import json
+import os
+import re
+import sys
+import subprocess
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+# "-I" keeps the working directory and PYTHONPATH out of the imports; only this folder is added.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+BLOCK = re.compile(r'\s*(?:FUNCTION_BLOCK|ORGANIZATION_BLOCK|FUNCTION)\s+"([^"]+)"')
+IN_MESSAGES = re.compile(r"(.+?) \((?:FB|OB|FC|DB)\d+\)")
+
+
+def begin_lines(files):
+    """block name -> (file, line number of its BEGIN); the first file that has a block wins."""
+    found = {}
+    for path in files:
+        try:
+            lines = Path(path).read_text(encoding="utf-8-sig", errors="replace").splitlines()
+        except OSError:
+            continue
+        block = None
+        for number, line in enumerate(lines, 1):
+            if match := BLOCK.match(line):
+                block = match[1]
+            elif block and line.strip() == "BEGIN":
+                found.setdefault(block, (str(path), number))
+                block = None
+    return found
+
+
+def findings(messages, begins):
+    """TIA's errors and warnings; its line numbers are counted from a block's BEGIN."""
+    out, block = [], None
+    for number, message in enumerate(messages):
+        text, state = message.get("text", ""), str(message.get("state", "")).lower()
+        if match := IN_MESSAGES.fullmatch(text):
+            block = match[1]
+            continue
+        deeper = number + 1 < len(messages) and messages[number + 1].get("depth", 0) > message.get("depth", 0)
+        if state not in ("error", "warning") or not text or deeper:  # "PLC_1", "Program blocks" are headings
+            continue
+        row = re.fullmatch(r"(\d+) (.+)", text, re.S)
+        if row and block in begins:
+            path, begin = begins[block]
+            out.append({"file": path, "line": begin + int(row[1]), "severity": state, "message": row[2]})
+        else:
+            out.append({"file": None, "line": None, "severity": state,
+                        "message": f"{block}: {text}" if block else text})
+    # TIA closes a failed compile with "Compiling finished (...)": say that only if there is nothing else
+    telling = [f for f in out if "Compiling finished (" not in f["message"]]
+    return telling or out
+
+
+def refused(text, path):
+    """A source that TIA will not import: the row it names, if it names one."""
+    row = re.search(r"\b(?:Row|Line)\s*:?\s*(\d+)", text, re.I)
+    return {"file": str(path), "line": int(row[1]) if row else 1, "severity": "error", "message": text.strip()}
+
+
+def for_import(path, folder):
+    """A copy with CRLF line ends: with LF alone, TIA reports every line one too low."""
+    copy = Path(folder) / path.name
+    text = path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+    copy.write_bytes(text)
+    return copy
+
+
+def sources_under(root):
+    found = []
+    for folder, directories, names in os.walk(root):
+        directories[:] = sorted(d for d in directories if not d.startswith((".", "node_modules", "backups")))
+        found += [Path(folder) / n for n in sorted(names) if n.lower().endswith(".scl")]
+        if len(found) > 2000:
+            break
+    return found
+
+
+def run(arguments, say):
+    """The result of one command."""
+    import project_sync
+    if arguments.command == "audit":
+        from sclang.audit import audit
+        return audit([arguments.root])
+    if arguments.command == "status":
+        folder = project_sync.Folder(arguments.root)
+        return {"changed": folder.changed(), "deleted": folder.deleted(), "conflicts": folder.conflicts()}
+    if arguments.command == "resolve":
+        project_sync.Folder(arguments.root).resolve(arguments.file, arguments.take == "tia")
+        return {"resolved": arguments.file}
+    if arguments.command == "interfaces":
+        from webmon import scan
+        return {"interfaces": scan.interfaces()}
+    if arguments.command == "scan":
+        from webmon import scan
+        return scan.scan(arguments.interface)
+    if arguments.command == "plc":
+        return {"instances": plcsim(arguments.action, arguments.name)}
+    if arguments.command == "stage":
+        return project_sync.Folder(arguments.root).stage(arguments.file, arguments.overwrite)
+    from tia import TiaError, session
+    if arguments.command == "config":
+        import tia_project
+        return tia_project.capture(arguments.project, arguments.root, say)
+    if arguments.command == "build":
+        import tia_project
+        return tia_project.build(arguments.root, arguments.into, say)
+    if arguments.command == "download":
+        return download(arguments, say)
+    if arguments.command == "upload":
+        return upload(arguments, say)
+    if arguments.command == "plcdiff":
+        from webmon import version
+        say("Starting TIA Portal and opening the project…")
+        with session(arguments.project) as tia:
+            say(f"Comparing the project with the PLC at {arguments.address}…")
+            differences, why = version.plc_differences(tia, arguments.address)
+        return {"address": arguments.address, "error": why, "differences": differences or []}
+    if arguments.command in ("pull", "compare", "push"):
+        say("Starting TIA Portal and opening the project…")
+        with session(arguments.project) as tia:
+            if arguments.command == "compare" and arguments.address:
+                from webmon import version
+                report = project_sync.compare(tia, arguments.root, arguments.device, say)
+                say(f"Comparing the project with the PLC at {arguments.address}…")
+                differences, why = version.plc_differences(tia, arguments.address)
+                report["rows"] = version.with_plc(report["rows"], differences)
+                report["plc"] = {"address": arguments.address, "error": why,
+                                 "differences": None if differences is None else len(differences)}
+                return report
+            if arguments.command != "push":
+                return getattr(project_sync, arguments.command)(tia, arguments.root, arguments.device, say)
+            import backups
+            return project_sync.push(tia, arguments.root, arguments.files, arguments.project, say, backups.before,
+                                     arguments.overwrite)
+    files = [Path(arguments.file)] if arguments.command == "check" else []
+    say("Starting TIA Portal and opening the project; nothing will be saved…")
+    with tempfile.TemporaryDirectory() as work, session(arguments.project) as tia:
+        plc = tia.plc(arguments.device or None)
+        if files:
+            say(f"Generating blocks from {files[0].name}…")
+            try:
+                plc.import_sources(for_import(files[0], work))
+            except TiaError as error:
+                found = [refused(str(error), files[0])]
+                return {"errors": 1, "warnings": 0, "findings": found}
+        say("Compiling…")
+        result = plc.compile()
+    others = sources_under(arguments.root) if arguments.root else []
+    found = findings(result["messages"], begin_lines(files + others))
+    return {"errors": result["errors"], "warnings": result["warnings"], "findings": found,
+            "messages": result["messages"]}
+
+
+def plcsim(action, name):
+    """The instances of PLCSIM Advanced after the action: [{name, state, addresses}]."""
+    if action != "list" and not name:
+        raise ValueError("name the PLCSIM instance")
+    done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+                           str(Path(__file__).with_name("plcsim.ps1")), action, *([name] if name else [])],
+                          capture_output=True, text=True, timeout=60)
+    if done.returncode:
+        raise ValueError(done.stderr.strip() or "PLCSIM Advanced did not answer")
+    found = json.loads(done.stdout or "[]")
+    return found if isinstance(found, list) else [found]
+
+
+def download(arguments, say):
+    """Compiles and downloads the saved project. Whoever calls this has asked the person."""
+    from tia import session
+    say("Starting TIA Portal…")
+    with session(arguments.project) as tia:
+        plc = tia.plc(arguments.device)
+        compiled, said = [], []
+        for hardware in (True, False):
+            say(f"Compiling the {'hardware' if hardware else 'software'}…")
+            result = plc.compile(hardware=hardware)
+            if result["errors"]:
+                raise ValueError("Not downloaded, the project does not compile: "
+                                 + "; ".join(m["text"] for m in result["messages"] if m["state"] == "Error")[:800])
+            compiled += [f for f in findings(result["messages"], {})
+                         if "Compiling finished (" not in f["message"] and f not in compiled]
+            said += result["messages"]
+        say("Downloading…")
+        result = plc.download("PN/IE", arguments.interface, confirm=True, target=arguments.target, allow_stop=True,
+                              hardware=arguments.hardware, changes=arguments.changes, trust_plc=arguments.trust_plc)
+        return {"state": result["state"], "errors": result["errors"], "warnings": result["warnings"],
+                "messages": result["messages"], "compiled": compiled, "said": said, "notes": str(getattr(tia, "notes", "") or "").splitlines()}
+
+
+def upload(arguments, say):
+    """A new project holding what the PLC at the address has. The PLC is only read."""
+    from tia import session
+    into = Path(arguments.into).resolve()
+    into.mkdir(parents=True, exist_ok=True)
+    name = "Upload_" + time.strftime("%Y%m%d_%H%M%S")
+    say("Starting TIA Portal…")
+    with session(None) as tia:
+        project = tia.create_project(into, name)
+        say(f"Uploading from {arguments.address}…")
+        result = tia.upload(arguments.address, arguments.interface, trust_plc=arguments.trust_plc)
+        if result and not result.get("errors"):
+            if "PLCSIM" in arguments.interface.upper():  # without it this project cannot go back to the simulator
+                tia.set_simulation(True)
+            tia.save_project()
+        return {"project": str(project), "state": result.get("state"), "errors": result.get("errors"),
+                "messages": result.get("messages", [])}
+
+
+JOBS = ("check", "compile", "compare", "pull", "push", "download", "upload", "plcdiff", "config", "build")
+
+
+def web(project):
+    """The web UI for as long as whoever started it is there."""
+    from webmon import server
+    import tia
+    tia.shared = tia.SharedSession(idle=float(os.environ.get("TIA_IDLE_SECONDS") or 180))
+    server.JOB_TOKEN = os.environ.get("TIA_JOB_TOKEN", "")
+    server.job_runner = lambda words, say: run(parser().parse_args(words), say) if words[0] in JOBS else None
+    project = project and str(Path(project).resolve())  # one spelling, so one entry in the recent list
+    def leave():
+        sys.stdin.buffer.read()
+        try:
+            tia.shared.release()
+        finally:
+            os._exit(0)
+
+    threading.Thread(target=leave, daemon=True).start()
+    sys.argv = ["webmon", "--port", "0", *(["--project", project] if project and os.path.exists(project) else [])]
+    server.main()
+    return 0
+
+
+def parser():
+    top = argparse.ArgumentParser(prog="vscode_bridge")
+    commands = top.add_subparsers(dest="command", required=True)
+    commands.add_parser("lsp")
+    commands.add_parser("interfaces")
+    commands.add_parser("scan").add_argument("--interface", required=True)
+    command = commands.add_parser("plc")
+    command.add_argument("action", choices=("list", "start", "stop", "restart"))
+    command.add_argument("--name", default="")
+    command = commands.add_parser("download")
+    command.add_argument("--project", required=True)
+    command.add_argument("--device")
+    command.add_argument("--interface", required=True)
+    command.add_argument("--target", default="1 X1")
+    for name in ("changes", "hardware", "trust-plc"):
+        command.add_argument("--" + name, action="store_true")
+    command = commands.add_parser("plcdiff")
+    command.add_argument("--project", required=True)
+    command.add_argument("--address", required=True)
+    command = commands.add_parser("config")
+    command.add_argument("--project", required=True)
+    command.add_argument("--root", required=True)
+    command = commands.add_parser("build")
+    command.add_argument("--root", required=True)
+    command.add_argument("--into", required=True)
+    command = commands.add_parser("upload")
+    command.add_argument("--address", required=True)
+    command.add_argument("--interface", required=True)
+    command.add_argument("--into", required=True)
+    command.add_argument("--trust-plc", action="store_true")
+    commands.add_parser("web").add_argument("--project")
+    for name in ("check", "compile"):
+        command = commands.add_parser(name)
+        command.add_argument("--project", required=True)
+        command.add_argument("--device")
+        command.add_argument("--root")
+        if name == "check":
+            command.add_argument("file")
+    commands.add_parser("status").add_argument("--root", required=True)
+    commands.add_parser("audit").add_argument("--root", required=True)
+    command = commands.add_parser("resolve")
+    command.add_argument("--root", required=True)
+    command.add_argument("--take", choices=("mine", "tia"), required=True)
+    command.add_argument("file")
+    command = commands.add_parser("stage")
+    command.add_argument("--root", required=True)
+    command.add_argument("--overwrite", action="store_true")
+    command.add_argument("file")
+    for name in ("pull", "compare", "push"):
+        command = commands.add_parser(name)
+        command.add_argument("--project", required=True)
+        command.add_argument("--device")
+        command.add_argument("--root", required=True)
+        if name == "compare":
+            command.add_argument("--address")  # of the PLC: adds how it stands against the project
+        if name == "push":
+            command.add_argument("--overwrite", action="store_true")
+            command.add_argument("files", nargs="*")
+    return top
+
+
+def main(argv):
+    arguments = parser().parse_args(argv)
+    if arguments.command == "lsp":
+        from sclang.lsp import Server
+        return Server(sys.stdin.buffer, sys.stdout.buffer).run()
+
+    if arguments.command == "web":
+        return web(arguments.project)
+
+    def emit(**message):
+        print(json.dumps(message), flush=True)  # ASCII only, so no console code page can spoil it
+
+    try:
+        emit(result=run(arguments, lambda text: emit(log=text)))
+    except Exception as error:
+        text = str(error)
+        if "already been opened" in text:
+            text = ("The project is open somewhere else, probably in a TIA Portal window. Close it there "
+                    "(after a crash TIA holds it for 2 minutes), then try again.\n" + text)
+        emit(error=text)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

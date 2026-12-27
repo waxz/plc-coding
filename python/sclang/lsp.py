@@ -1,0 +1,219 @@
+"""Language server over stdio for SCL, UDT and DB files: the offline check's findings, go to
+definition, hover and the outline.
+
+    python -m sclang.lsp        (set SCLANG_LOG to a file to see what it is asked)
+"""
+import json
+import os
+import re
+import sys
+import time
+from pathlib import Path
+from urllib.parse import urlparse
+from urllib.request import url2pathname
+
+from . import analyse, navigate
+from .project import Workspace
+
+SEVERITY = {"error": 1, "warning": 2}
+WORD = re.compile(r'#"[^"]*"|"[^"]*"|#?\w+|\S')
+
+
+def log(text):
+    if os.environ.get("SCLANG_LOG"):
+        with open(os.environ["SCLANG_LOG"], "a", encoding="utf-8") as out:
+            out.write(f"{time.strftime('%H:%M:%S')} {text}\n")
+
+
+def path_of(uri):
+    path = url2pathname(urlparse(uri).path)
+    if re.match(r"[\\/][A-Za-z]:", path):  # "file:///c%3A/x", as VS Code writes it
+        path = path[1:]
+    return Path(path)
+
+
+def diagnostics(text, symbols=None):
+    """The findings of the check, as LSP diagnostics."""
+    lines = text.replace("\r\n", "\n").lstrip("\ufeff").split("\n")
+
+    def units(part):  # LSP counts characters in UTF-16 units
+        return len(part.encode("utf-16-le")) // 2
+
+    out = []
+    for found in analyse(text, symbols):
+        line = min(found["line"], len(lines)) - 1
+        start = found["column"] - 1
+        word = WORD.match(lines[line], start)
+        begin = units(lines[line][:start])
+        end = begin + max(1, units(word.group()) if word else 1)
+        out.append({"range": {"start": {"line": line, "character": begin}, "end": {"line": line, "character": end}},
+                    "severity": SEVERITY[found["severity"]], "source": "sclang", "message": found["message"]})
+    return out
+
+
+def units(line, column):
+    """A column counted in characters (from 1) as LSP's UTF-16 offset."""
+    return len(line[:column - 1].encode("utf-16-le")) // 2
+
+
+def character(line, offset):
+    """The other way round."""
+    return len(line.encode("utf-16-le")[:offset * 2].decode("utf-16-le", "ignore")) + 1
+
+
+def split(text):
+    return text.replace("\r\n", "\n").lstrip("\ufeff").split("\n")
+
+
+SYMBOL_KINDS = {"FB": 5, "FC": 12, "OB": 24, "DB": 2, "UDT": 23}  # class, function, event, module, struct
+
+
+class Server:
+    def __init__(self, read, write):
+        self.read, self.write = read, write
+        self.workspace = Workspace()
+        self.shut = False
+        self.documents = {}  # uri -> text of an open document
+
+    def send(self, message):
+        data = json.dumps(dict(message, jsonrpc="2.0")).encode("utf-8")
+        self.write.write(b"Content-Length: %d\r\n\r\n" % len(data) + data)
+        self.write.flush()
+
+    def receive(self):
+        """The next message, or None when the client has gone."""
+        length = 0
+        while True:
+            line = self.read.readline()
+            if not line:
+                return None
+            if line in (b"\r\n", b"\n"):
+                break
+            key, _, value = line.partition(b":")
+            if key.strip().lower() == b"content-length":
+                length = int(value)
+        return json.loads(self.read.read(length))
+
+    def publish(self, uri, text):
+        self.documents[uri] = text
+        try:
+            found = diagnostics(text, self.workspace.symbols(path_of(uri)))
+        except Exception as error:  # a fault of ours must not take the server down
+            log(f"check failed for {uri}: {error!r}")
+            return
+        log(f"{len(found)} diagnostics for {uri}")
+        self.send({"method": "textDocument/publishDiagnostics", "params": {"uri": uri, "diagnostics": found}})
+
+    def text_of(self, uri):
+        if uri in self.documents:
+            return self.documents[uri]
+        return path_of(uri).read_text(encoding="utf-8-sig", errors="replace")
+
+    def span(self, path, line, column, length):
+        """An LSP range in any file of the workspace."""
+        uri = Path(path).resolve().as_uri()
+        opened = next((t for u, t in self.documents.items() if path_of(u).resolve() == Path(path).resolve()), None)
+        lines = split(opened if opened is not None else Path(path).read_text(encoding="utf-8-sig", errors="replace"))
+        text = lines[line - 1] if line <= len(lines) else ""
+        return uri, {"start": {"line": line - 1, "character": units(text, column)},
+                     "end": {"line": line - 1, "character": units(text, column + length)}}
+
+    def target(self, params):
+        uri, position = params["textDocument"]["uri"], params["position"]
+        text = self.text_of(uri)
+        lines = split(text)
+        if position["line"] >= len(lines):
+            return None
+        index = navigate.Index(self.workspace, path_of(uri), text)
+        return index.definition(position["line"] + 1, character(lines[position["line"]], position["character"]))
+
+    def definition(self, params):
+        found = self.target(params)
+        if not found:
+            return None
+        uri, where = self.span(found.path, found.line, found.column, found.length)
+        return {"uri": uri, "range": where}
+
+    def hover(self, params):
+        found = self.target(params)
+        return found and {"contents": {"kind": "markdown", "value": f"```scl\n{found.label}\n```"}}
+
+    def document_symbols(self, params):
+        text = self.text_of(params["textDocument"]["uri"])
+        lines = split(text)
+
+        def whole(line, column, end):
+            return {"start": {"line": line - 1, "character": units(lines[line - 1], column)},
+                    "end": {"line": end - 1, "character": units(lines[end - 1], len(lines[end - 1]) + 1)}}
+
+        def one(line, column):
+            return {"start": {"line": line - 1, "character": units(lines[line - 1], column)},
+                    "end": {"line": line - 1, "character": units(lines[line - 1], len(lines[line - 1]) + 1)}}
+
+        return [{"name": block["name"], "kind": SYMBOL_KINDS[block["kind"]], "detail": block["kind"],
+                 "range": whole(block["line"], block["column"], block["end"]),
+                 "selectionRange": one(block["line"], block["column"]),
+                 "children": [{"name": v["name"], "kind": 13, "detail": f"{v['kind']}  {v['section']}",
+                               "range": one(v["line"], v["column"]), "selectionRange": one(v["line"], v["column"])}
+                              for v in block["children"]]}
+                for block in navigate.outline(text)]
+
+    def project_outline(self, params):
+        found = navigate.project(self.workspace)
+        for entry in found["blocks"] + found["tags"]:
+            entry["uri"] = Path(entry.pop("path")).resolve().as_uri()
+            entry["line"] -= 1
+            entry.pop("column")
+        return found
+
+    REQUESTS = {"textDocument/definition": definition, "textDocument/hover": hover,
+                "textDocument/documentSymbol": document_symbols, "sclang/outline": project_outline}
+
+    def initialize(self, params):
+        folders = [f["uri"] for f in params.get("workspaceFolders") or []] or [params.get("rootUri")]
+        self.workspace = Workspace(path_of(f) for f in folders if f)
+        return {"capabilities": {"textDocumentSync": {"openClose": True, "change": 1, "save": {"includeText": True}},
+                                 "definitionProvider": True, "hoverProvider": True, "documentSymbolProvider": True},
+                "serverInfo": {"name": "sclang", "version": "0.1.0"}}
+
+    def handle(self, message):
+        """False when the server should stop."""
+        method, params = message.get("method"), message.get("params") or {}
+        log(method or "reply")
+        if method == "exit":
+            return False
+        if "id" in message and method:
+            if method == "initialize":
+                self.send({"id": message["id"], "result": self.initialize(params)})
+            elif method == "shutdown":
+                self.shut = True
+                self.send({"id": message["id"], "result": None})
+            elif method in self.REQUESTS:
+                try:
+                    self.send({"id": message["id"], "result": self.REQUESTS[method](self, params)})
+                except Exception as error:  # a fault of ours must not take the server down
+                    log(f"{method} failed: {error!r}")
+                    self.send({"id": message["id"], "error": {"code": -32603, "message": str(error)}})
+            else:
+                self.send({"id": message["id"], "error": {"code": -32601, "message": f"not supported: {method}"}})
+        elif method == "textDocument/didOpen":
+            self.publish(params["textDocument"]["uri"], params["textDocument"]["text"])
+        elif method == "textDocument/didChange":
+            self.publish(params["textDocument"]["uri"], params["contentChanges"][-1]["text"])
+        elif method == "textDocument/didSave" and "text" in params:
+            self.publish(params["textDocument"]["uri"], params["text"])
+        elif method == "textDocument/didClose":
+            self.documents.pop(params["textDocument"]["uri"], None)
+            self.send({"method": "textDocument/publishDiagnostics",
+                       "params": {"uri": params["textDocument"]["uri"], "diagnostics": []}})
+        return True
+
+    def run(self):
+        while (message := self.receive()) is not None:
+            if not self.handle(message):
+                break
+        return 0 if self.shut else 1
+
+
+if __name__ == "__main__":
+    sys.exit(Server(sys.stdin.buffer, sys.stdout.buffer).run())

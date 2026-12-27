@@ -1,0 +1,464 @@
+"""A TIA project's blocks, data types and tag tables as files in a folder, and back.
+
+    <root>/tia-source/<PLC>/blocks|types|tags/...   the files you edit and keep in git
+    <root>/.tia-sync/base/...                each file as it was when it last agreed with TIA
+    <root>/.tia-sync/theirs/...              TIA's version, where both sides changed
+
+Only files under tia-source/ are pushed. Code from elsewhere is first staged there (see stage).
+
+Three versions decide what happens: the file, the base, and what TIA holds now.
+
+- Pull never overwrites a file you changed, and never deletes a file.
+- Push takes only files you changed, refuses if TIA changed the same object, and saves the
+  project (after a backup) only if it then compiles without errors.
+
+Text is compared and stored with "\\n" line ends; TIA gets CRLF (see vscode_bridge.for_import).
+The files are the source: a tag table is pushed like a block, and deleting a file deletes the
+object in TIA with the next push.
+"""
+import json
+import re
+import shutil
+import tempfile
+import xml.etree.ElementTree as ElementTree
+from pathlib import Path
+
+PUSHABLE = (".udt", ".scl", ".db", ".awl")
+LANGUAGES = {"SCL": ".scl", "DB": ".db", "STL": ".awl"}
+ORDER = {".udt": 0, ".xml": 1, ".scl": 2, ".awl": 2, ".db": 3}  # types, tags, code, then instance blocks
+STATE = ".tia-sync"
+SOURCE = "tia-source"
+DECLARATION = re.compile(r'^\s*(FUNCTION_BLOCK|FUNCTION|ORGANIZATION_BLOCK|DATA_BLOCK|TYPE)\s+"([^"]+)"', re.M)
+SUFFIX_OF = {"TYPE": ".udt", "DATA_BLOCK": ".db"}  # everything else is .scl
+
+
+def pushable(relative):
+    suffix = Path(relative).suffix.lower()
+    return suffix in PUSHABLE or suffix == ".xml" and "/tags/" in f"/{relative}"
+
+
+def split(text):
+    """[(keyword, name, text of that block)]; a comment above a block goes with it."""
+    found, at = [], 0
+    for match in DECLARATION.finditer(text):
+        if match.start() < at:
+            continue
+        end = re.compile(rf"^\s*END_{match[1]}\b.*(?:\n|$)", re.M).search(text, match.end())
+        stop = end.end() if end else len(text)
+        found.append((match[1], match[2], text[at:stop].strip("\n") + "\n"))
+        at = stop
+    return found
+
+
+def stable(xml):
+    """Without the header that says when and with what it was exported: it differs every time."""
+    return re.sub(r"[ \t]*<DocumentInfo>.*?</DocumentInfo>\n", "", xml, flags=re.S)
+
+
+def safe(name):
+    """A name from TIA as one file or folder name: it cannot leave the folder it is put in."""
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")
+    if re.fullmatch(r"(?i)(con|prn|aux|nul|com\d|lpt\d)(\..*)?", cleaned or "_"):
+        cleaned = "_" + cleaned
+    return cleaned or "_"
+
+
+def read(path):
+    """The text of a file as it is compared, or None if there is no file."""
+    try:
+        return path.read_text(encoding="utf-8-sig", errors="replace")  # universal newlines
+    except OSError:
+        return None
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+class Folder:
+    def __init__(self, root):
+        self.root = Path(root).resolve()
+        self.state = self.root / STATE
+        try:
+            self.manifest = json.loads((self.state / "manifest.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self.manifest = {"device": "", "objects": {}}  # relative path -> {"name", "kind"}
+
+    def save(self):
+        write(self.state / "manifest.json", json.dumps(self.manifest, indent=1, sort_keys=True))
+
+    def inside(self, relative):
+        path = (self.root / relative).resolve()
+        if self.root not in path.parents:
+            raise ValueError(f"{relative} is outside the folder")
+        return path
+
+    def base(self, relative):
+        return self.state / "base" / relative
+
+    def relative(self, file):
+        return Path(file).resolve().relative_to(self.root).as_posix()
+
+    def stage(self, file, overwrite=False):
+        """Copies the blocks of a source file into the TIA source, one file per block.
+
+        Nothing is written if a block there differs and overwrite is false: those are reported as
+        {"source file", "staged file"} pairs, to be compared or overwritten.
+        """
+        device = self.manifest["device"]
+        if not device:
+            raise ValueError("pull the project into this folder first")
+        file = Path(file)
+        text = read(file)
+        if text is None:
+            raise ValueError(f"{file} cannot be read")
+        blocks = split(text)
+        if not blocks:
+            raise ValueError(f"{file.name} declares no block or data type")
+        known = {(o["kind"], o["name"].lower()): relative for relative, o in self.manifest["objects"].items()}
+        plan = []
+        for keyword, name, body in blocks:
+            kind = "type" if keyword == "TYPE" else "block"
+            relative = known.get((kind, name.lower())) or "/".join(
+                (SOURCE, safe(device), kind + "s", safe(name) + SUFFIX_OF.get(keyword, ".scl")))
+            plan.append((relative, body, read(self.inside(relative))))
+        differing = [relative for relative, body, there in plan if there is not None and there != body]
+        if differing and not overwrite:
+            return {"staged": [], "differing": differing}
+        for relative, body, there in plan:
+            if there != body:
+                write(self.inside(relative), body)
+        return {"staged": [relative for relative, _, _ in plan], "differing": []}
+
+    def conflicts(self):
+        theirs = self.state / "theirs"
+        return sorted(p.relative_to(theirs).as_posix() for p in theirs.rglob("*") if p.is_file())
+
+    def resolve(self, file, take_theirs):
+        """Ends a conflict: TIA's version becomes the base, and with take_theirs the file too.
+
+        With take_theirs false the file stays as it is (merged by hand, say) and the next push
+        sends it over TIA's version.
+        """
+        relative = self.relative(file)
+        theirs = read(self.state / "theirs" / relative)
+        if theirs is None:
+            raise ValueError(f"{relative} is not in conflict")
+        if take_theirs:
+            write(self.inside(relative), theirs)
+        write(self.base(relative), theirs)
+        (self.state / "theirs" / relative).unlink()
+
+    def changed(self):
+        """Files that differ from their base, and new ones: what a push would send."""
+        found = []
+        for path in sorted((self.root / SOURCE).rglob("*")):
+            if path.is_file():
+                relative = self.relative(path)
+                if pushable(relative) and not alike(read(path), read(self.base(relative))):
+                    found.append(relative)
+        return found
+
+    def deleted(self):
+        """Files that were pulled and are gone: a push deletes what they held."""
+        return sorted(r for r in self.manifest["objects"] if r.startswith(SOURCE + "/") and pushable(r)
+                      and not (self.root / r).exists() and self.base(r).is_file())
+
+
+def device_name(tia, wanted):
+    names = [p["name"] for p in tia.project_info()["plcs"]]
+    if wanted:
+        if wanted not in names:
+            raise ValueError(f"no PLC {wanted} in the project; it has: {', '.join(names)}")
+        return wanted
+    if len(names) != 1:
+        raise ValueError(f"the project has these PLCs: {', '.join(names) or 'none'}; set tiaScl.device")
+    return names[0]
+
+
+def objects(plc):
+    """(kind, name, folder, suffix or None) of everything a pull looks at."""
+    for block in plc.blocks.list():
+        suffix = None if block.get("protected") else LANGUAGES.get(block.get("language"))
+        yield "block", block["name"], block.get("folder") or "", suffix
+    for data_type in plc.types.list():
+        yield "type", data_type["name"], data_type.get("folder") or "", ".udt"
+
+
+def export_text(plc, name, suffix, work):
+    target = Path(work) / f"object{suffix}"
+    target.unlink(missing_ok=True)
+    plc.export_source(target, name)
+    return read(target)
+
+
+def merge(folder, relative, theirs, report):
+    """Brings one object's TIA text into the folder."""
+    local_path, base_path = folder.inside(relative), folder.base(relative)
+    local, base = read(local_path), read(base_path)
+    if local is None and base is not None and alike(base, theirs):
+        report["kept"].append(relative)  # deleted here only: do not bring it back
+        return
+    if local is None or alike(local, base):
+        if local != theirs:
+            write(local_path, theirs)
+            report["added" if local is None else "updated"].append(relative)
+    elif not alike(local, theirs):
+        if alike(base, theirs):
+            report["kept"].append(relative)  # changed here only
+            return
+        write(folder.state / "theirs" / relative, theirs)
+        report["conflicts"].append(relative)
+        return
+    write(base_path, theirs)
+    (folder.state / "theirs" / relative).unlink(missing_ok=True)
+
+
+def exported(tia, folder, device, say):
+    """(plc name, rows): every object of the PLC as {"file", "name", "kind", "text"} or {"name", "skipped"}."""
+    from tia import TiaError
+    name = device_name(tia, device)
+    plc = tia.plc(name)
+    known = {(o["kind"], o["name"].lower()): relative for relative, o in folder.manifest["objects"].items()
+             if relative.startswith(SOURCE + "/")}
+    used = set()
+
+    def place(kind, object_name, group, suffix):
+        relative = known.get((kind, object_name.lower()))
+        parts = [SOURCE, safe(name), kind + "s", *map(safe, filter(None, group.split("/")))]
+        stem, number = safe(object_name), 1
+        while not relative or relative.lower() in used:
+            relative = "/".join([*parts, stem + (f"~{number}" if number > 1 else "") + suffix])
+            number += 1
+        used.add(relative.lower())
+        return relative
+
+    def rows():
+        with tempfile.TemporaryDirectory() as work:
+            listed = list(objects(plc))
+            for number, (kind, object_name, group, suffix) in enumerate(listed, 1):
+                if not suffix:
+                    yield {"name": object_name, "skipped": "protected, or not SCL, STL or a data block"}
+                    continue
+                say(f"{number}/{len(listed)} {object_name}")
+                relative = place(kind, object_name, group, suffix)
+                try:
+                    text = export_text(plc, object_name, suffix, work)
+                except TiaError as error:
+                    yield {"name": object_name, "file": relative, "skipped": str(error).splitlines()[0]}
+                    continue
+                yield {"file": relative, "name": object_name, "kind": kind, "text": text}
+            say("Tag tables…")
+            for file in plc.tags.export(Path(work) / "tags"):
+                path = Path(file)
+                yield {"file": place("tag", path.stem, "", ".xml"), "name": path.stem, "kind": "tag", "text": stable(read(path))}
+
+    return name, rows()
+
+
+def pull(tia, root, device, say):
+    folder = Folder(root)
+    name, rows = exported(tia, folder, device, say)
+    report = {key: [] for key in ("added", "updated", "kept", "conflicts", "skipped", "gone")}
+    seen = {}
+    for row in rows:
+        if "skipped" in row:
+            report["skipped"].append(f"{row['name']}: {row['skipped']}")
+            if row.get("file") in folder.manifest["objects"]:
+                seen[row["file"]] = folder.manifest["objects"][row["file"]]
+            continue
+        merge(folder, row["file"], row["text"], report)
+        seen[row["file"]] = {"name": row["name"], "kind": row["kind"]}
+
+    # entries outside the TIA source are from version 0.3, which used plc/: nothing to report about them
+    report["gone"] = sorted(r for r in set(folder.manifest["objects"]) - set(seen) if r.startswith(SOURCE + "/"))
+    for relative in report["gone"]:  # no longer in TIA: the file stays, its history does not
+        folder.base(relative).unlink(missing_ok=True)
+    folder.manifest = {"device": name, "objects": seen}
+    folder.save()
+    return report
+
+
+def alike(one, other):
+    """Whether two texts say the same. A tag table lists its tags in no particular order (a station
+    upload sorts them differently), and numbers them by that order."""
+    if one == other:
+        return True
+    if not (one and other and one.lstrip("\ufeff").startswith("<?xml")):
+        return False
+
+    def canonical(element):
+        children = sorted(canonical(child) for child in element)
+        attributes = sorted((k, v) for k, v in element.attrib.items() if k != "ID")
+        return f"{element.tag}{attributes}{(element.text or '').strip()}({''.join(children)})"
+
+    try:
+        first, second = (ElementTree.fromstring(text.lstrip("\ufeff").encode()) for text in (one, other))
+    except ElementTree.ParseError:
+        return False
+    return canonical(first) == canonical(second)
+
+
+def compare(tia, root, device, say):
+    """The files against the project, like TIA's online/offline comparison. Changes nothing you edit.
+
+    Returns {"rows": [{"file", "name", "kind", "status"}]}; what TIA holds is put into
+    .tia-sync/compare/<file> to look at. status: same, here (changed in the files), tia (changed in
+    the project), both, only-here, only-tia, gone (no longer in TIA), skipped.
+    """
+    folder = Folder(root)
+    _, rows = exported(tia, folder, device or folder.manifest["device"] or None, say)
+    shutil.rmtree(folder.state / "compare", ignore_errors=True)
+    found, seen = [], set()
+    for row in rows:
+        relative = row.get("file")
+        seen.add(relative)
+        if "skipped" in row:
+            found.append({"file": relative, "name": row["name"], "kind": "block", "status": "skipped", "why": row["skipped"]})
+            continue
+        write(folder.state / "compare" / relative, row["text"])
+        local, base = read(folder.inside(relative)), read(folder.base(relative))
+        gone_here = local is None and base is not None
+        status = (("deleted" if alike(base, row["text"]) else "both") if gone_here else
+                  "only-tia" if local is None else "same" if alike(local, row["text"]) else
+                  "tia" if alike(local, base) else "here" if alike(row["text"], base) else "both")
+        # a conflict noted earlier may be over: keep the notes in step with what was just seen
+        noted = folder.state / "theirs" / relative
+        if status == "same":
+            write(folder.base(relative), local)  # as the file has it, or it would count as changed
+        if status == "both":
+            write(noted, row["text"])
+        else:
+            noted.unlink(missing_ok=True)
+        found.append({"file": relative, "name": row["name"], "kind": row["kind"], "status": status})
+    for relative in sorted(set(folder.changed()) | {r for r in folder.manifest["objects"] if r.startswith(SOURCE + "/")}):
+        if relative not in seen and folder.inside(relative).is_file():
+            status = "gone" if relative in folder.manifest["objects"] else "only-here"
+            found.append({"file": relative, "name": Path(relative).stem, "kind": "block", "status": status})
+    return {"rows": found}
+
+
+def push(tia, root, files, project, say, backup, overwrite=False):
+    """overwrite: replace what TIA holds even if it changed there (the backup still has it).
+
+    Returns {"saved", "errors", "warnings", "findings", "conflicts"} for the changed files given.
+    """
+    from tia import TiaError
+    from vscode_bridge import begin_lines, findings, for_import, refused
+    folder = Folder(root)
+    if not folder.manifest["device"]:
+        raise ValueError("pull the project into this folder first")
+    changed, deleted = set(folder.changed()), set(folder.deleted())
+    wanted = sorted({folder.relative(f) for f in files} if files else changed | deleted,
+                    key=lambda r: (ORDER.get(Path(r).suffix.lower(), 9), r))
+    removed = [r for r in wanted if r in deleted]
+    wanted = [r for r in wanted if r in changed]
+    if not wanted and not removed:
+        raise ValueError("no changed file to push")
+    plc = tia.plc(folder.manifest["device"])
+    outcome = {"saved": False, "errors": 0, "warnings": 0, "findings": [], "conflicts": []}
+    existing = present(plc)
+
+    with tempfile.TemporaryDirectory() as work:
+        for relative in [*removed, *wanted]:
+            known = folder.manifest["objects"].get(relative)
+            if known:
+                key = (known["kind"], known["name"].lower())
+                theirs = current(plc, known, relative, work) if key in existing else None
+                if not alike(theirs, read(folder.base(relative))):
+                    if theirs is not None:
+                        write(folder.state / "theirs" / relative, theirs)
+                    outcome["conflicts"].append(relative)
+            elif relative.lower().endswith(".xml"):
+                if ("tag", Path(relative).stem.lower()) in existing:
+                    outcome["conflicts"].append(relative)
+            else:  # a new file must not silently replace a block that was not pulled from it
+                declared = [name for _, name, _ in split(read(folder.inside(relative)) or "")]
+                if len(declared) != 1:  # after a push the file is rewritten with its one block
+                    raise ValueError(f"{relative}: one block per file; send it to the TIA source to split it")
+                if any((kind, declared[0].lower()) in existing for kind in ("block", "type")):
+                    outcome["conflicts"].append(relative)
+        if outcome["conflicts"] and not overwrite:
+            return outcome
+        outcome["conflicts"] = []
+
+        with backup(project, say) as guard:
+            _send(tia, plc, folder, wanted, removed, existing, work, say, outcome, guard)
+    return outcome
+
+
+def present(plc):
+    """{(kind, name): suffix} of what the PLC holds."""
+    found = {(kind, n.lower()): suffix for kind, n, _, suffix in objects(plc)}
+    found.update({("tag", t["name"].lower()): ".xml" for t in plc.tags.list()})
+    return found
+
+
+def current(plc, known, relative, work):
+    """The object of a file as TIA holds it now."""
+    if known["kind"] != "tag":
+        return export_text(plc, known["name"], Path(relative).suffix, work)
+    with tempfile.TemporaryDirectory(dir=work) as into:
+        files = plc.tags.export(Path(into), name=known["name"])
+        return stable(read(Path(files[0]))) if files else None
+
+
+def _send(tia, plc, folder, wanted, removed, existing, work, say, outcome, guard):
+    from tia import TiaError
+    from vscode_bridge import begin_lines, findings, for_import, refused
+    copies = []
+    for number, relative in enumerate(wanted):
+        (Path(work) / str(number)).mkdir()
+        copies.append(for_import(folder.inside(relative), Path(work) / str(number)))
+    for relative in removed:
+        known = folder.manifest["objects"][relative]
+        if (known["kind"], known["name"].lower()) in existing:
+            say(f"Deleting {known['name']} from the project…")
+            getattr(plc, {"block": "blocks", "type": "types", "tag": "tags"}[known["kind"]]).delete(known["name"])
+    for relative, copy in zip(wanted, copies):
+        say(f"Generating from {relative}…")
+        try:
+            if relative.lower().endswith(".xml"):
+                plc.tags.import_files(copy)
+            else:
+                plc.import_sources(copy)
+        except TiaError as error:
+            outcome.update(errors=1, findings=[refused(str(error), folder.inside(relative))])
+            return
+    say("Compiling…")
+    result = plc.compile()
+    outcome.update(errors=result["errors"], warnings=result["warnings"], messages=result["messages"],
+                   findings=findings(result["messages"], begin_lines([folder.inside(r) for r in wanted])))
+    if result["errors"]:
+        return
+    guard.saving = True
+    tia.save_project()
+    guard.saved = True
+    outcome["saved"] = True
+    say("Saved. Reading the pushed objects back…")
+    for relative in removed:
+        folder.base(relative).unlink(missing_ok=True)
+        (folder.state / "theirs" / relative).unlink(missing_ok=True)
+        folder.manifest["objects"].pop(relative, None)
+    kinds = present(plc)
+    for relative in wanted:
+        known = folder.manifest["objects"].get(relative)
+        if not known and relative.lower().endswith(".xml"):
+            known = {"name": Path(relative).stem, "kind": "tag"}
+        if not known:
+            word, object_name, _ = split(read(folder.inside(relative)))[0]
+            known = {"name": object_name, "kind": "type" if word == "TYPE" else "block"}
+        if (known["kind"], known["name"].lower()) not in kinds:
+            continue
+        text = current(plc, known, relative, work)  # as TIA formats it
+        write(folder.inside(relative), text)
+        write(folder.base(relative), text)
+        (folder.state / "theirs" / relative).unlink(missing_ok=True)  # an overwritten conflict is over
+        folder.manifest["objects"][relative] = known
+    folder.save()
+    if any(p.lower().endswith(PUSHABLE) for p in [*wanted, *removed]):
+        import tia_project
+        numbers = {b["name"]: b["number"] for b in plc.blocks.list() if "number" in b}
+        if numbers:
+            tia_project.keep_numbers(folder.root, numbers)

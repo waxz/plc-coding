@@ -26,6 +26,8 @@ namespace OpennessCli
         /// <summary>The detail as separate values, for 'serve'.</summary>
         public Dictionary<string, object> Facts = new Dictionary<string, object>();
         public Action<FileInfo> Export;
+        public Action Delete;
+        public Action<int> Number;
         public IGenerateSource Source;
         /// <summary>SimaticSD text export into a folder; null where TIA offers none.</summary>
         public Func<DirectoryInfo, string, DocumentExportResult> ExportDocuments;
@@ -94,6 +96,12 @@ namespace OpennessCli
             if (state == DocumentResultState.Failure) throw new ImportFailedException("document import failed");
         }
 
+        /// <summary>Set by --with-offsets: the XML then carries what TIA computed, e.g. byte offsets.</summary>
+        public static bool WithReadOnly;
+
+        protected static ExportOptions Options =>
+            WithReadOnly ? ExportOptions.WithDefaults | ExportOptions.WithReadOnly : ExportOptions.WithDefaults;
+
         protected static string Sub(string folder, string name) => folder.Length == 0 ? name : folder + "/" + name;
 
         protected static IEnumerable<string> Parts(string folder) =>
@@ -117,7 +125,9 @@ namespace OpennessCli
                         Detail = $"{b.GetType().Name,-12} {b.Number,6}  {b.ProgrammingLanguage,-8}" +
                                  (b.IsConsistent ? "" : " not compiled") +
                                  (b.IsKnowHowProtected ? " protected" : ""),
-                        Export = file => b.Export(file, ExportOptions.WithDefaults),
+                        Export = file => b.Export(file, Options),
+                        Delete = b.Delete,
+                        Number = n => { b.AutoNumber = false; b.Number = n; },
                         Source = b,
                         ExportDocuments = b.ExportAsDocuments
                     })
@@ -147,6 +157,7 @@ namespace OpennessCli
                         Facts = new Dictionary<string, object> { { "consistent", t.IsConsistent } },
                         Detail = t.IsConsistent ? "" : "not compiled",
                         Export = file => t.Export(file, ExportOptions.WithDefaults),
+                        Delete = t.Delete,
                         Source = t,
                         ExportDocuments = t.ExportAsDocuments
                     })
@@ -175,7 +186,8 @@ namespace OpennessCli
                         Name = t.Name,
                         Facts = new Dictionary<string, object> { { "tags", t.Tags.Count } },
                         Detail = $"{t.Tags.Count} tags",
-                        Export = file => t.Export(file, ExportOptions.WithDefaults)
+                        Export = file => t.Export(file, ExportOptions.WithDefaults),
+                        Delete = t.Delete
                     })
                     .Concat(group.Groups.SelectMany(g => Walk(g, Sub(folder, g.Name))));
 

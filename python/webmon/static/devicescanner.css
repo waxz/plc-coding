@@ -1,0 +1,8 @@
+dialog.ds { width:min(94vw, 900px); padding:12px; border:1px solid rgba(128,140,160,.5); border-radius:8px; background:var(--panel, #222a36); color:inherit; box-shadow:0 12px 40px rgba(0,0,0,.4) }
+dialog.ds::backdrop { background:rgba(0,0,0,.45) }
+.ds-bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:8px }
+.ds-bar select { flex:1; min-width:200px }
+.ds-scroll { max-height:55vh; overflow:auto }
+.ds table { width:100%; border-collapse:collapse; font-size:13px }
+.ds th, .ds td { text-align:left; padding:4px 8px; border-bottom:1px solid rgba(128,140,160,.3) }
+.ds-info { margin-top:8px; opacity:.75 }

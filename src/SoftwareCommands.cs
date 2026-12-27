@@ -31,8 +31,33 @@ namespace OpennessCli
                     {
                     var format = args.Get("format", "xml");
                     if (format != "xml" && format != "sd") throw new UsageException("--format is xml or sd");
+                    Kind.WithReadOnly = args.Has("with-offsets");
                     return Export(kind.List(scope), args.Get("name"), Path.GetFullPath(args.Need(2, "directory")),
                         format == "sd");
+                }
+
+                case "number":
+                {
+                    var name = args.Need(2, "name");
+                    if (!int.TryParse(args.Need(3, "number"), out var number)) throw new UsageException("the number is not a number");
+                    var one = kind.List(scope).FirstOrDefault(i => string.Equals(i.Name, name, StringComparison.OrdinalIgnoreCase));
+                    if (one?.Number == null) throw new InvalidOperationException($"No block '{name}'");
+                    one.Number(number);
+                    Console.WriteLine($"{name}: {number}");
+                    session.Changed();
+                    return 0;
+                }
+
+                case "delete":
+                {
+                    var name = args.Need(2, "name");
+                    var doomed = kind.List(scope)
+                        .Where(i => string.Equals(i.Name, name, StringComparison.OrdinalIgnoreCase)).ToList();
+                    if (doomed.Count == 0) throw new InvalidOperationException($"No '{name}' to delete");
+                    foreach (var item in doomed) item.Delete();
+                    Console.WriteLine($"deleted {name}");
+                    session.Changed();
+                    return 0;
                 }
 
                 case "import":

@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using Siemens.Engineering;
 using Siemens.Engineering.HW.Features;
+using Siemens.Engineering.SW;
 
 namespace OpennessCli
 {
@@ -12,6 +13,18 @@ namespace OpennessCli
         {
             switch (args.Need(1, "project action"))
             {
+                case "use":
+                {
+                    // For a long-lived 'serve': the next command opens this project.
+                    session.Use(Path.GetFullPath(args.Need(2, "project file")));
+                    return 0;
+                }
+                case "close":
+                {
+                    // Closes without saving, so what was only imported or compiled is gone.
+                    session.Close();
+                    return 0;
+                }
                 case "info":
                 {
                     var project = session.Project;
@@ -64,8 +77,33 @@ namespace OpennessCli
                     Reply.Data = session.Project.Path.FullName;
                     return 0;
                 }
+                case "save":
+                {
+                    // For callers that open with --no-save and save only once everything worked.
+                    session.Project.Save();
+                    Console.WriteLine("Saved.");
+                    return 0;
+                }
+                case "simulation":
+                {
+                    // PLCSIM only takes blocks compiled with this on.
+                    var settings = session.Project.GetService<PlcSimulationSettingsProvider>()
+                                   ?? throw new InvalidOperationException("This project has no simulation setting");
+                    var state = args[2];
+                    if (state == null)
+                    {
+                        Console.WriteLine(settings.IsSimulationDuringBlockCompilationEnabled ? "on" : "off");
+                        Reply.Data = new { enabled = settings.IsSimulationDuringBlockCompilationEnabled };
+                        return 0;
+                    }
+                    if (state != "on" && state != "off") throw new UsageException("project simulation [on|off]");
+                    settings.IsSimulationDuringBlockCompilationEnabled = state == "on";
+                    Console.WriteLine($"Simulation during block compilation: {state}");
+                    session.Changed();
+                    return 0;
+                }
                 default:
-                    throw new UsageException("project info|new|archive|retrieve");
+                    throw new UsageException("project info|new|archive|retrieve|save|simulation");
             }
         }
 
@@ -82,9 +120,38 @@ namespace OpennessCli
                 name = d.Name,
                 type_identifier = d.TypeIdentifier,
                 items = Plc.Items(d.DeviceItems).Where(i => !string.IsNullOrEmpty(i.TypeIdentifier))
-                    .Select(i => new { name = i.Name, type_identifier = i.TypeIdentifier }).ToList()
+                    .Select(i => new
+                    {
+                        name = i.Name, type_identifier = i.TypeIdentifier, slot = i.PositionNumber,
+                        addresses = Addresses(i)
+                    }).ToList()
             }).ToList();
             return 0;
+        }
+
+        /// <summary>The IP addresses of a module's own interfaces (those of its sub-modules).</summary>
+        private static object Addresses(Siemens.Engineering.HW.DeviceItem module)
+        {
+            var found = new System.Collections.Generic.List<object>();
+            foreach (var item in Plc.Items(module.DeviceItems))
+            {
+                var network = item.GetService<NetworkInterface>();
+                if (network == null) continue;
+                foreach (var node in network.Nodes)
+                {
+                    try
+                    {
+                        found.Add(new
+                        {
+                            port = item.Name,
+                            address = Convert.ToString(node.GetAttribute("Address")),
+                            mask = Convert.ToString(node.GetAttribute("SubnetMask"))
+                        });
+                    }
+                    catch (EngineeringException) { }  // a node without IP, such as PROFIBUS
+                }
+            }
+            return found;
         }
 
         public static int Catalog(Session session, Args args)
@@ -143,9 +210,54 @@ namespace OpennessCli
                     session.Changed();
                     return 0;
                 }
+                case "attribute":
+                    return Attribute(session, args);
                 default:
-                    throw new UsageException("device add|plug|ip");
+                    throw new UsageException("device add|plug|ip|attribute");
             }
+        }
+
+        /// <summary>Lists the settings of the PLC station whose name contains a text, or sets one.</summary>
+        private static int Attribute(Session session, Args args)
+        {
+            var wanted = args[2] ?? "";
+            var value = args[3];
+            var plc = Plc.Find(session.Project, args.Get("device"));
+            var found = 0;
+            var listed = new System.Collections.Generic.List<object>();
+            foreach (var item in Plc.Items(plc.Device.DeviceItems))
+            foreach (var info in ((IEngineeringObject)item).GetAttributeInfos())
+            {
+                var match = value == null
+                    ? info.Name.IndexOf(wanted, StringComparison.OrdinalIgnoreCase) >= 0
+                    : info.Name.Equals(wanted, StringComparison.OrdinalIgnoreCase);
+                if (!match) continue;
+                object current;
+                try { current = item.GetAttribute(info.Name); }
+                catch (EngineeringException) { continue; }
+                if (value != null)
+                {
+                    var type = current?.GetType() ?? typeof(string);
+                    item.SetAttribute(info.Name, type.IsEnum
+                        ? Enum.Parse(type, value, true)
+                        : Convert.ChangeType(value, type, System.Globalization.CultureInfo.InvariantCulture));
+                    current = item.GetAttribute(info.Name);
+                    session.Changed();
+                }
+                Console.WriteLine($"{item.Name,-24} {info.Name} = {current}");
+                if (current == null || current is string || current is bool || current is Enum || current is int
+                    || current is uint || current is long || current is ulong || current is double)
+                    listed.Add(new
+                    {
+                        item = item.Name, name = info.Name, value = Convert.ToString(current, System.Globalization.CultureInfo.InvariantCulture),
+                        boolean = current is bool,
+                        writable = (info.AccessMode & EngineeringAttributeAccessMode.Write) != 0
+                    });
+                found++;
+            }
+            if (found == 0) throw new InvalidOperationException($"No setting matches '{wanted}'");
+            Reply.Data = listed;
+            return 0;
         }
     }
 }

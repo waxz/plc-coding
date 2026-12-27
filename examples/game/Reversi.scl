@@ -1,0 +1,201 @@
+FUNCTION "ReversiFlips" : Int
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+// How many discs a move of "who" on "square" turns over; with "apply" it also makes the move.
+   VAR_INPUT
+      square : Int;
+      who : Int;
+      apply : Bool;
+   END_VAR
+   VAR_IN_OUT
+      board : Array[0..63] of Int;
+   END_VAR
+   VAR_TEMP
+      dx : Int;
+      dy : Int;
+      x : Int;
+      y : Int;
+      run : Int;
+      k : Int;
+      total : Int;
+      closed : Bool;
+      open : Bool;
+   END_VAR
+BEGIN
+   #total := 0;
+   IF #board[#square] = 0 THEN
+      FOR #dx := -1 TO 1 DO
+         FOR #dy := -1 TO 1 DO
+            IF #dx <> 0 OR #dy <> 0 THEN
+               #x := #square MOD 8;
+               #y := #square / 8;
+               #run := 0;
+               #closed := FALSE;
+               #open := TRUE;
+               FOR #k := 1 TO 7 DO
+                  IF #open THEN
+                     #x := #x + #dx;
+                     #y := #y + #dy;
+                     IF #x < 0 OR #x > 7 OR #y < 0 OR #y > 7 THEN
+                        #open := FALSE;
+                     ELSIF #board[#y * 8 + #x] = 0 THEN
+                        #open := FALSE;
+                     ELSIF #board[#y * 8 + #x] = #who THEN
+                        #open := FALSE;
+                        #closed := TRUE;
+                     ELSE
+                        #run := #run + 1;
+                     END_IF;
+                  END_IF;
+               END_FOR;
+               IF #closed AND #run > 0 THEN
+                  #total := #total + #run;
+                  IF #apply THEN
+                     FOR #k := 1 TO #run DO
+                        #board[(#square / 8 + #dy * #k) * 8 + (#square MOD 8) + #dx * #k] := #who;
+                     END_FOR;
+                  END_IF;
+               END_IF;
+            END_IF;
+         END_FOR;
+      END_FOR;
+      IF #apply AND #total > 0 THEN
+         #board[#square] := #who;
+      END_IF;
+   END_IF;
+   #ReversiFlips := #total;
+END_FUNCTION
+
+FUNCTION_BLOCK "Reversi"
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+// Reversi against the PLC. You have the dark discs and begin.
+   VAR_OUTPUT
+      phase : Int;                      // 0 ready, 1 your turn, 2 the PLC thinks, 5 over
+      board : Array[0..63] of Int;      // 0 empty, 1 yours, 2 the PLC's
+      legal : Array[0..63] of Bool;     // where you may go
+      lastMove : Int := -1;
+      yours : Int;
+      plcs : Int;
+   END_VAR
+   VAR
+      think : TON_TIME;
+      i : Int;
+      flips : Int;
+      score : Int;
+      best : Int;
+      bestSquare : Int;
+      x : Int;
+      y : Int;
+      edgeX : Bool;
+      edgeY : Bool;
+      nearX : Bool;
+      nearY : Bool;
+      yourMoves : Int;
+      plcMoves : Int;
+      update : Bool;
+   END_VAR
+BEGIN
+   IF "GameIn".active <> 3 THEN
+      RETURN;
+   END_IF;
+
+   IF "GameIn".start THEN
+      "GameIn".start := FALSE;
+      FOR #i := 0 TO 63 DO
+         #board[#i] := 0;
+      END_FOR;
+      #board[27] := 2; #board[36] := 2;
+      #board[28] := 1; #board[35] := 1;
+      #phase := 1;
+      #lastMove := -1;
+      #update := TRUE;
+   END_IF;
+
+   IF "GameIn".cell >= 0 THEN
+      IF #phase = 1 AND "GameIn".cell < 64 THEN
+         IF "ReversiFlips"(square := "GameIn".cell, who := 1, apply := TRUE, board := #board) > 0 THEN
+            #lastMove := "GameIn".cell;
+            #phase := 2;
+            #update := TRUE;
+         END_IF;
+      END_IF;
+      "GameIn".cell := -1;
+   END_IF;
+
+   // a pause before the answer, so that your move can be seen
+   #think(IN := #phase = 2 AND NOT "GameIn".paused, PT := T#700MS);
+   IF #think.Q THEN
+      // corners are worth most, the squares next to them invite the other side in
+      #best := -32000;
+      #bestSquare := -1;
+      FOR #i := 0 TO 63 DO
+         #flips := "ReversiFlips"(square := #i, who := 2, apply := FALSE, board := #board);
+         IF #flips > 0 THEN
+            #x := #i MOD 8;
+            #y := #i / 8;
+            #edgeX := #x = 0 OR #x = 7;
+            #edgeY := #y = 0 OR #y = 7;
+            #nearX := #x = 1 OR #x = 6;
+            #nearY := #y = 1 OR #y = 6;
+            #score := #flips;
+            IF #edgeX AND #edgeY THEN
+               #score := #score + 100;
+            ELSIF (#nearX AND (#nearY OR #edgeY)) OR (#nearY AND #edgeX) THEN
+               #score := #score - 30;
+            ELSIF #edgeX OR #edgeY THEN
+               #score := #score + 10;
+            END_IF;
+            IF #score > #best THEN
+               #best := #score;
+               #bestSquare := #i;
+            END_IF;
+         END_IF;
+      END_FOR;
+      IF #bestSquare >= 0 THEN
+         #flips := "ReversiFlips"(square := #bestSquare, who := 2, apply := TRUE, board := #board);
+         #lastMove := #bestSquare;
+      END_IF;
+      #phase := 1;
+      #update := TRUE;
+      #think(IN := FALSE, PT := T#700MS);
+   END_IF;
+
+   // after every change: who can move, and the score
+   IF #update THEN
+      #update := FALSE;
+      #yours := 0;
+      #plcs := 0;
+      #yourMoves := 0;
+      #plcMoves := 0;
+      FOR #i := 0 TO 63 DO
+         IF #board[#i] = 1 THEN
+            #yours := #yours + 1;
+         ELSIF #board[#i] = 2 THEN
+            #plcs := #plcs + 1;
+         END_IF;
+         #legal[#i] := "ReversiFlips"(square := #i, who := 1, apply := FALSE, board := #board) > 0;
+         IF #legal[#i] THEN
+            #yourMoves := #yourMoves + 1;
+         END_IF;
+         IF "ReversiFlips"(square := #i, who := 2, apply := FALSE, board := #board) > 0 THEN
+            #plcMoves := #plcMoves + 1;
+         END_IF;
+      END_FOR;
+      // a side with no move passes; with none for either, the game is over
+      IF #yourMoves = 0 AND #plcMoves = 0 THEN
+         #phase := 5;
+      ELSIF #phase = 1 AND #yourMoves = 0 THEN
+         #phase := 2;
+      ELSIF #phase = 2 AND #plcMoves = 0 THEN
+         #phase := 1;
+      END_IF;
+   END_IF;
+END_FUNCTION_BLOCK
+
+DATA_BLOCK "Reversi_DB"
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+"Reversi"
+BEGIN
+END_DATA_BLOCK

@@ -1,0 +1,10 @@
+ORGANIZATION_BLOCK "Main"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// Every game runs here; each one only acts while it is the one on the screen.
+BEGIN
+   "PageWatch_DB"();
+   "BoltRally_DB"();
+   "NightShift_DB"();
+   "Reversi_DB"();
+END_ORGANIZATION_BLOCK

@@ -1,0 +1,233 @@
+# TIA SCL for VS Code
+
+Works in editors built on VS Code; tried in AX Code (1.101) and Antigravity IDE (1.107).
+
+| | Needs TIA Portal |
+|---|---|
+| SCL colouring, brackets and comments | no |
+| Go to definition (Ctrl+click or F12), hover, file outline | no |
+| **TIA SCL** side bar: blocks, data types and tags of the open folder | no |
+| Findings while you type (`sclang`, in Problems) | no |
+| **TIA SCL: Check File with TIA Portal** | yes: imports the file into the project and compiles |
+| **TIA SCL: Compile TIA Project** | yes: compiles the project as it is |
+
+Neither of these two saves the project, and nothing here downloads to a PLC. Errors appear in Problems, on the line
+TIA names, when the block's source is in the open folder; otherwise on the project file.
+
+Each command starts TIA Portal and opens the project anew, so it takes a while.
+
+## The side bar
+
+One tree:
+
+| Section | What it holds |
+|---|---|
+| **Online** | the target PLC, scan, download, upload, start / stop / restart |
+| **TIA Project** | the chosen project; viewer, tags, watch table, trends, compile |
+| **TIA Source** | what was pulled, under `tia-source/`, marked *changed* or *conflict*; pull and push on its row |
+| **Library** | reusable blocks (`library/` of the tools: TCP client, MQTT publisher) |
+| **Workspace Files** | the other SCL files of the open folder |
+
+**Only the TIA source and the library are pushed.** A workspace file is first sent to the TIA source
+(arrow button); if the block there differs you compare and merge, or overwrite. A library entry has
+both buttons: send to the TIA source, or push.
+
+## One way to change things
+
+| What | Where you change it | Then |
+|---|---|---|
+| SCL, STL, data blocks, data types | the files under `tia-source/` | **Push** |
+| Tags, hardware | the project viewer (**Save to project**) | the files are pulled for you |
+
+**Each thing has one place.** Code is shown only in its file: a block clicked in the viewer's tree
+opens that file (the cloud-up button above the editor pushes it). The project and the PLC address are
+the extension's: the viewer shows them, and a click on either changes them in VS Code. (Run as a web page on its own, `webmon` still
+has its own editor and settings.)
+
+## One TIA Portal
+
+The extension and the viewer share one TIA Portal, run by a local server. It starts with the first
+job, stays for the next ones, and closes after 3 idle minutes (`TIA_IDLE_SECONDS`) or with **Release
+project**. While it runs, the project cannot be opened in the TIA Portal window.
+
+## The project viewer
+
+**Open project viewer** shows the web UI of these tools in an editor tab: device scan, project tree,
+hardware, block, type and tag editors, watch tables and trends. It does
+not have everything TIA Portal has: no LAD or FBD editing, no download of your project, no library or
+project settings beyond the CPU and interface.
+
+## Tags, watch table and trends
+
+They are pages of the project viewer: open them from **TIA Project** in the side bar, or from the
+viewer's top bar. **PLC tags** lists every tag, to filter, watch, or open its table and edit it.
+**Watch table** and **Trends** have a page each; **Online & monitor** shows both together.
+
+## Online
+
+| Section | What it does |
+|---|---|
+| **Online** | scan for devices, pick the target PLC, download, upload, start / stop / restart |
+
+- **Download** compiles the saved project and replaces what the PLC runs; it asks first. The address
+  used is the one configured in the project.
+- **Upload** reads the station into a *new* project in a folder you choose. The PLC is only read.
+- **Start / stop / restart** work on **PLCSIM Advanced instances only**, not on a real PLC.
+- **Watch and modify** need PUT/GET enabled on the CPU and reach tags and data blocks with standard
+  (non-optimized) access.
+
+What TIA Portal does that this does not: [TIA workflow coverage](../docs/tia-coverage.md).
+
+## The folder is the source
+
+Keep the folder in git; a TIA project is made from it.
+
+    tia-project.json        the PLC: type, name, IP, modules, changed settings, simulation
+    tia-source/<PLC>/       blocks, data types, tag tables
+    .tia-sync/, tia-project/   local, ignored by git
+
+- **Import a TIA project into this folder** reads an existing project once: hardware and sources.
+- **Make a TIA project from these files** creates a new one in `tia-project/` and works on it from then on.
+- A push sends changed blocks, types and **tag tables**, and **deletes** in TIA what you deleted here (it asks).
+- Backups: one is reused for 30 minutes unless something else saved the project; a failed save leaves
+  none; five per project are kept.
+
+Not held in the files: LAD/FBD/GRAPH and protected blocks, block folders when a project is made,
+HMI devices, technology objects, watch tables, more than one PLC.
+
+## One chain: your files -> TIA project -> PLC
+
+**Deploy to PLC** (top of the side bar, and the rocket button) pushes your changed files into the
+project, downloads the changes to the PLC and compares again. It asks once, before the PLC is touched;
+the project is saved (after a backup) by then. It stops if the TIA project holds changes your files do
+not have, or if the PLC cannot be compared. Its row shows where the chain stands: files to push, PLC
+differs, or in sync.
+
+**Compare** is one table: each object with *your file*, the *TIA project* and the *PLC*. TIA says only
+whether an object differs from the PLC, not how.
+
+**Compare PLC \u2194 project** (side bar, and the first button of TIA Source) lists the objects that differ,
+and lets you pick a side: *Download* the project to the PLC, or *Upload* the PLC into a new project
+(`<project folder>_from_plc`) that you then work on. Once they agree it goes on to your files.
+
+Push, compile, check, download, upload and Deploy report on a **TIA Result** page: the steps while they
+run, then every error and warning (click one with a file to go there) and everything TIA said.
+
+**Scan accessible devices** opens a page: choose the interface, scan, press *Connect* on a device.
+
+The PLC can be compared only at the address the project holds for it: TIA ignores any other.
+
+## Going online needs the same version
+
+**Connect** first compares: the files under TIA Source are pushed to the project, and TIA compares the
+project with the program in the PLC at the address typed. Only when both match does the viewer go
+online. The top bar shows the result; click it to check again. The first check takes about a minute
+while TIA Portal starts, later ones about a second. It compares the PLC program, not the hardware
+configuration, and is made when connecting: a change made in TIA Portal or a download from elsewhere
+is noticed at the next connect.
+
+## Tag conflicts
+
+The tag editor marks names used twice (not case-sensitive, also across tables and block names) and
+addresses that share memory, while you type. **Save** offers to overwrite where that is possible: a
+later row replaces an earlier one of the same name, and a shared address is kept.
+
+## Offline checks
+
+Open files are checked as you type. **Check all files** (under TIA Project, or
+`python -m sclang.audit <folder>` from `python/`) checks every source in the folder without TIA, and
+also what only shows across files.
+
+Beyond names and types:
+
+| Check | Where | TIA V21 itself |
+|---|---|---|
+| constant array index outside the bounds (error) | as you type | refuses it |
+| `FOR` loop that runs past an array's bounds | as you type | compiles it |
+| temporary read before anything writes it | as you type | compiles it |
+| unused temporary, constant, input or in-out | as you type | — |
+| tags sharing memory (`%MW10` and `%M11.0`) | Check all files | accepts it |
+
+They stay quiet where they cannot be sure: a guarded loop, a temporary passed to a call, a block with a
+statement that could not be read. Deliberate overlays (a word and its bits) are reported too.
+
+Names, as measured with TIA V21:
+
+- a tag or local named like a type or an instruction (`Counter`, `Int`, `Max`, `MOVE`) only works as
+  `"Counter"` or `#Max`;
+- reserved words (`Name`, `Type`, `Timer`, `Version`, …) are refused as variable names without quotes;
+- `DTL`, `R_TRIG`, `IEC_TIMER` and `IEC_COUNTER` are refused as tag names;
+- names are not case-sensitive: two blocks or tags of one PLC cannot differ by case only.
+
+## Compare, then pull or push
+
+**Compare** (and Pull and Push, which open it first) lists every object against the TIA project:
+*changed here*, *changed in TIA*, *changed on both sides*, *only here*, *only in TIA*. Click a row for
+the two versions side by side, then press **Pull from TIA** or **Push checked to TIA**. It compares
+with the project, not with what the PLC runs. Changed files are highlighted under TIA Source.
+
+## Pull and push
+
+Open a folder and pull. Blocks (SCL, STL, data blocks), data types and tag tables arrive under
+`tia-source/<PLC>/`. **Push** shows each difference, asks, backs the project up, and saves only if the
+result compiles.
+
+- Pull never overwrites a file you changed and never deletes one. Changed on both sides: your file
+  stays and the two are opened side by side. Copy over what you want, then run **TIA SCL: Resolve Sync
+  Conflict…**. Push refuses such a file unless you choose **Overwrite TIA**.
+- Not pushed: tag tables, and deleted files (delete the block in TIA). LAD, FBD, GRAPH and protected
+  blocks are not pulled.
+- Keep `.tia-sync/` with the folder: without it, pull and push cannot tell who changed what.
+- A project that is open in the TIA Portal window cannot be opened a second time.
+- Folders pulled with version 0.3 used `plc/`: pull again.
+
+## Install it
+
+From the `openness` folder; the second line is for Antigravity IDE (for AX Code use
+`...\Programs\AX Code\bin\axcode.cmd`). Reload the window afterwards. Install again after a change
+to the extension, or after moving the repository.
+
+```powershell
+python vscode\package.py
+```
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Antigravity IDE\bin\antigravity-ide.cmd" --install-extension vscode\tia-scl-0.17.0.vsix
+```
+
+## Run it without installing
+
+It then shows only in the new window that opens. No build and no `npm install`. From the `openness` folder, with a copy of the tools ready
+(`bin\Release\net48\tia.exe` built, `.venv` or `python` on the path):
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\AX Code\bin\axcode.cmd" --extensionDevelopmentPath="$PWD\vscode" <folder with your .scl files>
+```
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Antigravity IDE\bin\antigravity-ide.cmd" --extensionDevelopmentPath="$PWD\vscode" <folder with your .scl files>
+```
+
+The first TIA command asks for the project (`.ap21`); **TIA SCL: Select TIA Project…** changes it.
+Settings: `tiaScl.project`, `tiaScl.device`, and, machine-wide only, `tiaScl.toolsPath` and
+`tiaScl.python`.
+
+It stays off in an untrusted folder, and a workspace cannot choose the programs it runs.
+
+## What go to definition follows
+
+Variables, members of structures, data blocks and instances, block and data type names, call
+parameters and tags. Open the folder that holds the exported sources and tag tables: it looks only
+there. Standard instructions such as `TON` or `SIN` have no source to jump to.
+
+## Test
+
+`test/run.js` runs inside the editor on a folder that holds a `probe.scl` with an undeclared
+`#nothing`:
+
+```powershell
+& "<editor>.exe" --user-data-dir=<temp> --extensions-dir=<temp> --disable-workspace-trust --extensionDevelopmentPath="$PWD\vscode" --extensionTestsPath="$PWD\vscode\test\run.js" <folder>
+```
+
+`SCL_TEST_PROJECT` (a copy of a project) adds the TIA commands, `SCL_TEST_REPORT` names a file for
+the result.

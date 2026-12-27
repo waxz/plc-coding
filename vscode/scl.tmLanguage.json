@@ -1,0 +1,23 @@
+{
+  "name": "SCL",
+  "scopeName": "source.scl",
+  "patterns": [
+    { "name": "comment.line.double-slash.scl", "match": "//.*$" },
+    { "name": "comment.block.scl", "begin": "\\(\\*", "end": "\\*\\)" },
+    { "name": "comment.block.scl", "begin": "/\\*", "end": "\\*/" },
+    { "name": "meta.attribute.scl", "match": "\\{[^}]*\\}" },
+    { "name": "string.quoted.single.scl", "match": "'(\\$.|[^'$])*'" },
+    { "match": "\\b(?i:(FUNCTION_BLOCK|FUNCTION|ORGANIZATION_BLOCK|DATA_BLOCK|TYPE))\\s+(\"[^\"]*\")",
+      "captures": { "1": { "name": "keyword.declaration.scl" }, "2": { "name": "entity.name.function.scl" } } },
+    { "name": "constant.other.scl", "match": "(?i)\\b(T|TIME|LT|LTIME|D|DATE|TOD|LTOD|DTL|DT|LDT|S5T|W?CHAR|W?STRING|[BWDL]?(WORD|BYTE)|U?[SDL]?INT|L?REAL|BOOL)#[\\w.:#+\\-']+" },
+    { "name": "constant.numeric.scl", "match": "\\b\\d[\\d_]*(#[\\w_]+|\\.\\d+)?([eE][+-]?\\d+)?" },
+    { "name": "variable.parameter.local.scl", "match": "#(\"[^\"]*\"|\\w+)" },
+    { "name": "variable.other.global.scl", "match": "\"[^\"]*\"" },
+    { "name": "constant.language.scl", "match": "(?i)\\b(TRUE|FALSE|NULL)\\b" },
+    { "name": "keyword.control.scl", "match": "(?i)\\b(IF|THEN|ELSIF|ELSE|END_IF|CASE|OF|END_CASE|FOR|TO|BY|DO|END_FOR|WHILE|END_WHILE|REPEAT|UNTIL|END_REPEAT|CONTINUE|EXIT|RETURN|GOTO|REGION|END_REGION|BEGIN)\\b" },
+    { "name": "keyword.operator.word.scl", "match": "(?i)\\b(AND|OR|XOR|NOT|MOD)\\b" },
+    { "name": "storage.modifier.scl", "match": "(?i)\\b(VAR|VAR_INPUT|VAR_OUTPUT|VAR_IN_OUT|VAR_TEMP|END_VAR|CONSTANT|RETAIN|NON_RETAIN|DB_SPECIFIC|AT|REF_TO|VERSION|TITLE|AUTHOR|FAMILY|NAME|END_FUNCTION|END_FUNCTION_BLOCK|END_ORGANIZATION_BLOCK|END_DATA_BLOCK|END_TYPE)\\b" },
+    { "name": "storage.type.scl", "match": "(?i)\\b(BOOL|BYTE|WORD|DWORD|LWORD|SINT|INT|DINT|LINT|USINT|UINT|UDINT|ULINT|REAL|LREAL|CHAR|WCHAR|STRING|WSTRING|TIME|LTIME|DATE|TOD|LTOD|DT|LDT|DTL|ARRAY|STRUCT|END_STRUCT|VOID|VARIANT|TON|TOF|TP|TONR|TON_TIME|TOF_TIME|TP_TIME|R_TRIG|F_TRIG|CTU|CTD|CTUD)\\b" },
+    { "name": "keyword.operator.scl", "match": ":=|=>|\\+=|-=|\\*=|/=|<>|<=|>=|\\*\\*|[-+*/=<>&]" }
+  ]
+}

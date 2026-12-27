@@ -7,7 +7,7 @@ Assessed 2026-12-24. `s7-lsp` was installed and run; for the other projects only
 - **No SCL language server is ready.** `s7-lsp`, the one candidate, rejects real TIA exports (trial below).
 - **Do not write a compiler.** TIA Portal is the compiler, and `tia` already drives it.
 - **`SCLV4_e.pdf` is not the right grammar reference** for S7-1500 SCL.
-- **Recommended:** use TIA as the check; fix `s7-lsp` upstream if editor features are wanted.
+- **Recommended:** our own small server with TIA as the check: see *A real language server* below.
 
 ## Existing language servers
 
@@ -125,13 +125,172 @@ with Tia(r"C:\Temp\check\Check.ap21") as tia:
 A compiler of our own would have to reproduce TIA's type rules and instruction set, and its
 "no errors" would still need TIA to confirm it. Not worth building.
 
-## Language server, if `s7-lsp` falls short
+## A real language server: what is missing
 
-1. **Diagnostics from TIA** (days): on save, import into a scratch project, compile, map the
-   messages back to lines. Accurate, but slow, and Windows with a TIA licence only.
-2. **Syntax and symbols** (weeks): a `pygls` server over the level 2 parser: diagnostics,
-   outline, go to definition.
-3. **Semantics** (months): level 3. Contributing to `s7-lsp` is likely cheaper than starting over.
+Assessed 2026-12-24 for two users: Claude Code, and the web UI's SCL editor.
+
+### What exists
+
+`python/webmon/sclcheck.py`: a token scan that reports structure and unknown names, called over
+HTTP by the web editor, which also colours the text. It speaks no LSP, reads one text at a time,
+and takes the project's names from the web UI's export.
+
+### What Claude Code needs
+
+From the [plugin reference](https://code.claude.com/docs/en/plugins-reference) (not yet tried here):
+
+- A plugin with an `lspServers` entry: `command` (found on `PATH`), `extensionToLanguage`, and
+  optionally `args`. Stdio only; logs must go to stderr. Load it with `--plugin-dir` or a marketplace.
+- Diagnostics: after Claude edits a matching file, the server's errors and warnings reach Claude.
+- Navigation, through the `LSP` tool: go to definition, find references, hover, document and
+  workspace symbols, implementations, call hierarchy. It has no completion or rename.
+- Files on disk. The sources must be exported from TIA into a folder (`.scl`, `.udt`, `.db`, and
+  the tag tables), and edits must go back with an import.
+
+### Measured: our check against TIA
+
+Sixteen single mistakes in one function block, each imported and compiled in a TIA session that
+stayed open:
+
+| | Mistakes |
+|---|---|
+| Both report (4) | missing `;`, undeclared `#name`, unknown global name, unknown DB member |
+| Only TIA reports (9) | type mismatch (both directions), unknown FB parameter, unknown data type, unknown function, wrong argument count, operator on a wrong type, `EXIT` outside a loop, member of a non-structure |
+| Neither reports (3) | local written without `#`, assignment to an input, a variable declared twice |
+
+**An open session answers in 0.4 to 1.5 s** (8 s for the first compile). The 30 to 40 s of the web
+UI's "Check with TIA" is mostly starting TIA Portal. TIA gives a line counted from `BEGIN` and no
+column.
+
+### Measured: s7-lsp on the same code
+
+On 54 SCL, DB and UDT files (our exports, examples and the LMQTT client), driven over LSP:
+**35 stop at a syntax error**, so nothing after it is checked. Our scan reports nothing on them,
+though that mostly shows it is permissive: it does not parse statements.
+
+### The gaps
+
+| Part | Today | Needed | Size |
+|---|---|---|---|
+| Protocol: stdio, open/change/save, published diagnostics | none | a server around the checker | small |
+| Claude Code plugin | none | manifest and `lspServers` entry | small |
+| Workspace: all files and tag tables of an export, kept current | one text, names from the web export | an index of blocks, types, tags, members | small to medium |
+| Declarations and references with positions | names only, discarded after each check | a symbol table; gives definition, references, hover, symbols, call hierarchy, and completion for the web UI. No expression parser needed | medium |
+| Types, signatures of instructions and blocks | none | offline: see *Offline, without TIA* | large |
+| TIA diagnostics | on request, starts TIA each time, nothing kept open | a worker with an open session on a scratch copy of the project | medium |
+| Checks TIA does not make | none | local without `#`, duplicate declaration, assignment to an input | small |
+
+### Design
+
+One analysis package, two fronts:
+
+```
+sclang  (scan, symbol table, quick checks)
+  |-- stdio LSP server   -> Claude Code, other editors
+  |-- webmon (in process) -> the web editor
+  '-- TIA worker          -> real diagnostics, about 1 s when warm
+```
+
+The web UI imports the package directly; it has no need to speak LSP over HTTP. The TIA worker
+should be one process that both fronts call, so that only one TIA Portal is started.
+
+Build our own rather than fork `s7-lsp`: it has the protocol and navigation, but its grammar
+rejects most of our files, and its MIT code remains usable as a reference.
+
+### Step 1 is built
+
+`python/sclang/` (checker and stdio server) and the plugin `.claude/skills/scl-lsp/`. Tried with
+Claude Code 2.1.337 in short headless runs:
+
+| Question | Result |
+|---|---|
+| Do diagnostics reach Claude? | Yes, after an edit, loaded with `--plugin-dir` |
+| Late ones (server answer delayed 3 s) | Yes, with a later step. Delayed 1.5 s or 8 s in a run that ended right after: not seen |
+| First edit of a session | The server starts then; a run that ended at once missed the answer |
+| Files in Claude's own scratch folders | Claude Code starts no language server for them |
+| Loading from `.claude/skills` without a flag | Not loaded in `openness`, a folder never trusted in the CLI. The same layout loads in the trusted `ax_dev`; trust as the cause is not confirmed |
+
+### Offline, without TIA
+
+The server already is offline: 2,151 lines in 18 ms, first answer 0.22 s including the scan of this
+folder. The `st-lsp` plugin of `ax_dev` is a router in front of Siemens' own `st-ls.exe`; Siemens
+ships no such program for TIA SCL, so the analysis has to be ours. `ax_dev/tools` shows it can be
+done in Python: `st_sim.py` has its own tokenizer and parser for AX ST, and `st_check.py` reports
+names and type mismatches offline. The dialects differ, so this is precedent more than shared code.
+
+To catch offline what only TIA caught above:
+
+| Needs | Catches | Size |
+|---|---|---|
+| Statement and expression parser | `EXIT` outside a loop, syntax | medium |
+| Declared types from the workspace | unknown type, member of a non-structure, assignment and operator types | medium |
+| Interfaces of the project's blocks | wrong parameter and argument count for own blocks | small once types exist |
+| A hand-written table of standard instructions | the same for `TON`, conversions, math | grows with use; anything not listed must stay silent |
+
+TIA then stays the final compile at save or download, not the source of editor diagnostics.
+
+### Parser and types are built
+
+`sclang/parser.py`, `symbols.py` and `semantics.py`. The assignment, operator and constant rules are
+TIA's own answers: one block with every pair of 25 types was compiled and the failing lines recorded
+(`sclang/tia_rules.json`; TIA V21, IEC check off).
+
+| Compared with TIA on 46 single changes to one block | |
+|---|---|
+| TIA reports an error | 30 |
+| Also caught offline | 27 before the last two fixes, 29 expected after them (covered by unit tests, not re-compared) |
+| Left to TIA | a call of a function that does not exist: the list of instructions is incomplete |
+| Reported offline on lines TIA accepts, as errors | 0 |
+
+No findings on 51 real files; 3,068 lines checked in 50 ms. Not covered: most standard
+instructions, multi-dimensional index counts, `VARIANT` and references, the IEC check setting.
+
+### Sources the rules are checked against
+
+| Source | Used for | Result |
+|---|---|---|
+| TIA V21 help, `Help\en-US\ProgDatentypenenUS.zip`, "Implicit conversion of ..." | assignment rules | all 576 cells of the 24 tables match `tia_rules.json` (IEC check off) |
+| TIA V21 help, `ProgBlockSCLenUS.zip`, "Operators and operator precedence", "Arithmetic expressions" | parser and result types | fixed: a sign binds tighter than `**`, `**` runs left to right and gives a floating-point number, `+=` is now type-checked |
+| TIA V21 help, `ProgSCL2MenUS.zip`, instruction pages | parameters of timers, counters, edge triggers | `TONR`, `CTU`, `CTD`, `CTUD` added |
+| [Siemens: IEC 61131-3 compliance, 3rd edition, 2015](https://cache.industry.siemens.com/dl/files/748/109476748/att_845621/v1/IEC_61131_compliance_en_US.pdf) | which parts of the standard STEP 7 supports | not used for rules: it is for V13 SP1 |
+
+The IEC 61131-3 standard itself is a paid document and was not consulted; where SCL and the standard
+differ, TIA is what compiles.
+
+Not yet applied: the same tables say that **with the IEC check on** (TIA's default for new blocks) 221
+of those conversions are refused. The checker uses the permissive column, so on such blocks it stays
+quiet where TIA reports an error. SimaticML exports carry the setting (`IsIECCheckEnabled`).
+
+Other projects: [rung](https://github.com/sa1ntsinner/rung) (language server with its own type
+rules, and TIA compile errors through Openness; core under BUSL-1.1, grammar MIT),
+[s7-lsp](https://github.com/Czarnak/s7-lsp) (offline, MIT; stopped at a syntax error in 35 of 54 files here).
+
+### Tried on outside code
+
+Two MIT projects (20 `.scl` files, 5,090 lines):
+[OpenPID-TIA-SCL](https://github.com/LCC-Automation/OpenPID-TIA-SCL) and
+[Siemens-SCL-Source-Files](https://github.com/lopez-dev/Siemens-SCL-Source-Files). The first run gave
+212 findings. 66 were our faults, now fixed: `NAME := x` at the start of a line was read as a header
+line; `0` and `1` are Bool values (measured with TIA on 23 lines; `2` is refused, as are
+`Int = TRUE` and `Char = 1`); `LDT` was missing; `#timer.TON(...)` is a call. The 146 left are
+warnings for local names written without `#`.
+
+### Order of work
+
+1. ~~Stdio server and plugin.~~ Done.
+2. ~~Parser and types, offline.~~ Done.
+3. Navigation and hover from the symbol table, in both fronts.
+4. Completion in the web editor; more instructions.
+5. Optional: TIA worker with an open session, for what no offline rule covers.
+
+### Risks
+
+- **Late diagnostics** reach Claude only if it is still working when they are published.
+- **TIA tier limits:** Windows with a TIA licence; an Openness approval for a new program; about
+  30 s to start; memory; the scratch copy drifts if the project changes elsewhere.
+- **Import order:** a changed UDT or interface must be imported before its users.
+- **A clean result is not proof.** TIA reported nothing for a duplicate declaration here; whether
+  it dropped or merged the line was not examined.
 
 ## Running without "Yes to all"
 

@@ -1,0 +1,12 @@
+/* Follows the page's text colour; set --sp-back where the default dropdown background does not fit. */
+.sp { position:relative; flex:1 1 220px; min-width:0; max-width:640px }
+.sp-summary { display:flex; align-items:center; gap:8px; width:100%; font:inherit; color:inherit; background:transparent; border:1px solid rgba(128,140,160,.45); border-radius:5px; padding:3px 10px; cursor:pointer; text-align:left }
+.sp-dot { flex:none; width:10px; height:10px; border-radius:50%; background:#8a94a6 }
+.sp-dot[data-state=working] { background:#0a84ff; animation:sp-pulse 1s infinite alternate }
+.sp-dot[data-state=done] { background:#2fb457 } .sp-dot[data-state=failed] { background:#ff5a5a } .sp-dot[data-state=warn] { background:#f0a020 }
+@keyframes sp-pulse { to { opacity:.25 } }
+.sp-text { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.sp-time { flex:none; opacity:.7; font-variant-numeric:tabular-nums }
+.sp-summary:not(:has([data-state=working])) .sp-time { display:none }
+.sp-log { position:absolute; z-index:20; top:calc(100% + 4px); left:0; width:max(100%, min(90vw, 560px)); max-height:50vh; overflow:auto; padding:8px 10px; background:var(--sp-back, var(--panel, #222a36)); border:1px solid rgba(128,140,160,.45); border-radius:6px; box-shadow:0 8px 24px rgba(0,0,0,.35); font:12px/1.5 Consolas,monospace; white-space:pre-wrap; text-align:left }
+.sp-bad { color:#ff5a5a } .sp-link { cursor:pointer; text-decoration:underline }

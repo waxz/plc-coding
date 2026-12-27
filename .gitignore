@@ -1,3 +1,9 @@
 bin/
 obj/
 __pycache__/
+.venv/
+layouts/
+game_workspace/
+project_cache/
+backups/
+*.vsix

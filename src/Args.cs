@@ -15,7 +15,7 @@ namespace OpennessCli
     {
         // Options that take no value. Everything else that starts with "-" consumes the next word.
         private static readonly HashSet<string> Flags = new HashSet<string>
-        {
+        { "with-offsets",
             "ui", "save", "no-save", "yes", "allow-stop", "no-start", "hardware", "software", "changes",
             "keep", "with-deps", "upgrade", "trust-plc", "list-answers", "help"
         };

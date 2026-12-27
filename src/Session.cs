@@ -12,7 +12,7 @@ namespace OpennessCli
     /// </summary>
     internal sealed class Session : IDisposable
     {
-        private readonly string projectPath;
+        private string projectPath;
         private readonly string attachTo;
         private readonly bool withUi;
         private readonly bool upgrade;
@@ -101,6 +101,13 @@ namespace OpennessCli
             {
                 Console.Error.WriteLine("Project changed but not saved (pass --save to save).");
             }
+        }
+
+        /// <summary>Makes another project the session's one; TIA Portal keeps running.</summary>
+        public void Use(string path)
+        {
+            Close();
+            projectPath = path;
         }
 
         public void Close()

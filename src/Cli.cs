@@ -22,17 +22,22 @@ Project
   project new <directory> <name>         create an empty project
   project archive <directory> <name>     write a compressed archive (.zap21)
   project retrieve <archive> <directory> unpack an archive into a project
+  project simulation [on|off]            compile blocks so that PLCSIM accepts them
   devices                                stations and their modules
   catalog <text>                         search the hardware catalog for type identifiers
   device add <typeIdentifier> <name> [station]
   device plug <typeIdentifier> <name> <slot> [--device <plc>]   add a module to the PLC's rack
   device ip <address> [--mask <mask>] [--device <plc>]          address of the PLC's first interface
+  device attribute [<text>] | <name> <value> [--device <plc>]   list or set CPU and module settings
 
 PLC software (--device <plc> when the project has more than one; --unit <name> for a software unit)
   units list
   blocks|types|tags list
+  blocks|types|tags delete <name>
+  blocks number <name> <number>
   blocks|types|tags export <directory> [--name <wildcard>]     one file per object
       [--format xml|sd]                   SimaticML XML (default) or SimaticSD text (blocks, types)
+      [--with-offsets]                    XML with what TIA computed, such as byte offsets
   blocks|types|tags import <file or directory>... [--folder <group>]
   source import <file.scl|.stl|.db|.udt>... [--keep]           generate blocks from text sources
   source export <file.scl> <name>... [--with-deps]             text source of blocks or types
@@ -44,6 +49,8 @@ Target (changes a PLC)
            [--allow-stop] [--no-start] [--hardware] [--changes] [--trust-plc]
            [--answer <question>=<choice>]...   reply to a question TIA asks during the download
   download --list-answers                every question and its choices; connects to nothing
+  compare-online --interface <i> [--address <ip>] [--number <n>] [--trust-plc]   project against what the PLC runs
+  upload --address <ip> --interface <i> [--number <n>] [--trust-plc]   station at <ip> into the project
            the PLC password is read from the TIA_PLC_PASSWORD environment variable
 
 Options
@@ -138,6 +145,8 @@ Exit code: 0 done, 1 failed, 2 wrong usage.";
                 case "compile": return SoftwareCommands.Compile(session, args);
                 case "interfaces": return TargetCommands.Interfaces(session, args);
                 case "download": return TargetCommands.Download(session, args);
+                case "compare-online": return TargetCommands.CompareOnline(session, args);
+                case "upload": return TargetCommands.Upload(session, args);
                 default: throw new UsageException($"unknown command '{args[0]}' (see 'tia help')");
             }
         }
