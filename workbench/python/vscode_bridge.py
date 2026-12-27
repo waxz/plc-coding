@@ -177,6 +177,8 @@ def run(arguments, say):
         return tia_project.push_settings(arguments.project, arguments.root, arguments.device, say)
     if arguments.command == "softplc":
         return softplc(arguments, say)
+    if arguments.command == "tagtable":
+        return tag_table(arguments)
     if arguments.command == "ladder":  # offline: the drawing of a LAD block, for the ladder view
         from sclang.ladder_draw import drawing
         return drawing(Path(arguments.file).read_bytes())
@@ -235,6 +237,50 @@ def run(arguments, say):
     found = findings(result["messages"], begin_lines(files + others))
     return {"errors": result["errors"], "warnings": result["warnings"], "findings": found,
             "messages": result["messages"]}
+
+
+def tag_table(arguments):
+    """The editor's tag table page: read, check against the PLC's other tables, save as TIA's XML, import CSV
+    or Excel, export CSV. Changes nothing but the file it is asked to save."""
+    import tagtable
+    from sclang.parser import ELEMENTARY
+
+    def others(path):
+        """The rows of the other tag tables beside it (one PLC's tags folder)."""
+        found = []
+        for sibling in sorted(Path(path).parent.glob("*.xml")) if path else []:
+            if Path(sibling).resolve() == Path(path).resolve():
+                continue
+            try:
+                found += tagtable.read(sibling)[1]
+            except (ValueError, OSError, Exception):  # noqa: BLE001 - not a tag table
+                continue
+        return found
+
+    def rows_given():
+        return json.loads(Path(arguments.rows).read_text(encoding="utf-8")) if arguments.rows else []
+
+    if arguments.action == "import":
+        tables = tagtable.import_file(arguments.source, arguments.sheet)
+        return {"tables": [{"name": name or Path(arguments.source).stem, "rows": rows,
+                            "findings": tagtable.check(rows)} for name, rows in tables.items()]}
+    path = Path(arguments.file) if arguments.file else None
+    if arguments.action == "read":
+        name, rows = tagtable.read(path) if path and path.is_file() else (path.stem if path else "Tag table", [])
+        return {"name": name, "rows": rows, "findings": tagtable.check(rows, others(path)),
+                "types": sorted(set(ELEMENTARY.values()) - {"Void"})}
+    if arguments.action == "export":
+        name, rows = tagtable.read(path)
+        Path(arguments.to).write_text(tagtable.export_csv(name, rows), encoding="utf-8-sig")
+        return {"written": arguments.to, "count": len(rows)}
+    rows = rows_given()
+    findings = tagtable.check(rows, others(path))
+    if arguments.action == "check":
+        return {"findings": findings}
+    name = arguments.name or (tagtable.read(path)[0] if path.is_file() else path.stem)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(tagtable.write(name, rows), encoding="utf-8", newline="\n")
+    return {"saved": str(path), "name": name, "count": len(rows), "findings": findings}
 
 
 def softplc_package():
@@ -492,6 +538,14 @@ def parser():
         command.add_argument("--project", required=True)
         command.add_argument("--root", required=True)
         command.add_argument("--device")
+    command = commands.add_parser("tagtable")
+    command.add_argument("action", choices=("read", "check", "save", "import", "export"))
+    command.add_argument("--file", help="the tag table's .xml")
+    command.add_argument("--rows", help="a JSON file with the rows (check, save)")
+    command.add_argument("--name", help="the table's name (save; default: the one in the file, or the file's name)")
+    command.add_argument("--source", help="a .csv or .xlsx (import)")
+    command.add_argument("--sheet")
+    command.add_argument("--to", help="the .csv to write (export)")
     command = commands.add_parser("softplc")
     command.add_argument("action", choices=("check", "test", "serve"))
     command.add_argument("--root", required=True)

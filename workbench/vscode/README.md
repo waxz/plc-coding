@@ -57,6 +57,20 @@ hardware, block, type and tag editors, watch tables and trends. It does
 not have everything TIA Portal has: no LAD or FBD editing, no download of your project, no library or
 project settings beyond the CPU and interface.
 
+## Tag tables: edit them, or make them from CSV or Excel
+
+- **Edit Tag Table** (in the title bar of a tag table's `.xml` under `tags/`, or on right-click) opens it as a table: name, data type, address or value (for constants), comment, and the HMI flags (visible, accessible, writable). It's checked as you type:
+  - the address and its width against the data type (`DInt` at `%MW10`, `%M0.8`);
+  - names unique in the PLC, not case-sensitive, together with the other tag tables in the same folder;
+  - addresses sharing memory;
+  - names TIA reserves.
+
+  **Save** (or Ctrl+S) writes the XML in exactly the shape TIA exports, so a pull afterwards shows no difference. **Add from CSV/Excel…** appends rows; **Export CSV…** writes TIA's Excel columns.
+- **Make Tag Tables from CSV/Excel…** (command palette, or right-click a `.csv`/`.xlsx`) makes one tag table per `Path` column value, in `tia-source/<PLC>/tags/`. It understands the columns of TIA's own Excel export (Name, Path, Data Type, Logical Address, Comment, Hmi Visible, Hmi Accessible, Hmi Writeable) and simpler ones (Tag, Type, Address, Description). A row with a Value and no address becomes a user constant; `I0.0` without the `%` is accepted.
+- **New Tag Table…** makes an empty one.
+- **Without the editor:** `python -m tagtable import tags.xlsx -o tia-source/PLC_1/tags`, `python -m tagtable export tags/IO.xml -o io.csv`, `python -m tagtable check tags/*.xml`.
+- **Tested against TIA V21** (2026-12-28): a written table (comments, flags, a constant) imported into a project and exported again came back identical, and TIA's export is written back byte for byte.
+
 ## The ladder view
 
 Open a LAD block's `.xml` (under `blocks/`) and press **Show Ladder** in the editor's title bar, or right-click the file in the Explorer. The networks are drawn beside the XML: contacts, coils, OR branches, timers and calls with their parameters.

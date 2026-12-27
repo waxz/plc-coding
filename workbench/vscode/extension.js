@@ -14,6 +14,7 @@ const reports = require("./report");
 const online = require("./online");
 const ladder = require("./ladder");
 const softplc = require("./softplc");
+const tagtable = require("./tagtable");
 
 let audited, output, live, tiaProblems, server, refresh = () => {}, busy = false;
 
@@ -827,6 +828,7 @@ function views(context) {
     vscode.commands.registerCommand("tiaScl.refreshProjects", () => projects.refresh()),
     vscode.commands.registerCommand("tiaScl.refreshStatus", () => plcStatus.refresh()));
   const soft = softplc.register(context, { start, bridge, output });
+  tagtable.register(context, { bridge, output });
   context.subscriptions.push(vscode.window.registerTreeDataProvider("tiaScl.main", new Sections([
     { id: "status", label: "PLC Status", icon: "pulse", open: true, provider: plcStatus },
     { id: "online", label: "Online", icon: "plug", open: true, provider: connection },

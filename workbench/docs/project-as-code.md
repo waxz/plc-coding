@@ -97,7 +97,7 @@ Run automatically on the test projects, it is the proof that the folder really i
 |---|---|---|---|
 | SCL, DB, UDT | text | text | language server (exists) |
 | LAD/FBD `.xml` | **rendered ladder** (done 2026-12-28: Show Ladder; FBD as text for now), next to the XML | first: read only, with "open in TIA Portal" for changes; later: editing simple networks | language server (exists), shown on the rendered network |
-| Tag tables `.xml` | table: name, type, address, comment | table editing that writes the XML | addresses, overlaps, type and width (exist) |
+| Tag tables `.xml` | table: name, type, address, comment, HMI flags (done 2026-12-28) | table editing that writes the XML as TIA exports it; import from CSV/Excel (done) | addresses, overlaps, type and width, names across the PLC's tables (done) |
 | `hardware/*.json` | stations, modules, settings as a form | form; unknown settings refused | the setting names TIA listed |
 | Watch tables | table with live values (through the bridge) | add, remove rows | names against the project |
 | `tests/*.plctest` | text, with ▶ per file | text | syntax; live results inline |

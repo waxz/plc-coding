@@ -2,7 +2,7 @@
   "name": "tia-scl",
   "displayName": "TIA SCL",
   "description": "SCL colouring, go to definition, offline checks, and check and compile with TIA Portal",
-  "version": "0.22.0",
+  "version": "0.23.0",
   "publisher": "local",
   "private": true,
   "engines": {
@@ -310,6 +310,24 @@
         "title": "softplc: Stop",
         "category": "TIA SCL",
         "icon": "$(debug-stop)"
+      },
+      {
+        "command": "tiaScl.editTagTable",
+        "title": "Edit Tag Table",
+        "category": "TIA SCL",
+        "icon": "$(table)"
+      },
+      {
+        "command": "tiaScl.newTagTable",
+        "title": "New Tag Table…",
+        "category": "TIA SCL",
+        "icon": "$(new-file)"
+      },
+      {
+        "command": "tiaScl.importTagTable",
+        "title": "Make Tag Tables from CSV/Excel…",
+        "category": "TIA SCL",
+        "icon": "$(cloud-download)"
       }
     ],
     "menus": {
@@ -337,6 +355,11 @@
         {
           "command": "tiaScl.softplcTest",
           "when": "resourceExtname == .plctest || resourceExtname == .txt && resourcePath =~ /[\\\\/]tests[\\\\/]/",
+          "group": "navigation"
+        },
+        {
+          "command": "tiaScl.editTagTable",
+          "when": "resourceExtname == .xml && resourcePath =~ /[\\\\/]tags[\\\\/]/",
           "group": "navigation"
         }
       ],
@@ -437,6 +460,16 @@
         {
           "command": "tiaScl.softplcTest",
           "when": "resourceExtname == .plctest || resourceExtname == .txt && resourcePath =~ /[\\\\/]tests[\\\\/]/",
+          "group": "navigation"
+        },
+        {
+          "command": "tiaScl.editTagTable",
+          "when": "resourceExtname == .xml && resourcePath =~ /[\\\\/]tags[\\\\/]/",
+          "group": "navigation"
+        },
+        {
+          "command": "tiaScl.importTagTable",
+          "when": "resourceExtname == .csv || resourceExtname == .xlsx",
           "group": "navigation"
         }
       ]
