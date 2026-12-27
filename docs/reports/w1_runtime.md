@@ -105,7 +105,7 @@ Following the research workflow (audit, survey, plan, proof of concept), run the
 
 ## Result of proof of concept B (2026-12-28)
 
-Built as `softplc` (`workbench/docs/softplc.md`). LAD is translated to SCL (`sclang/lad2scl.py`), so one interpreter runs both. plcforge was checked for that step and not used: it reads only PLCopen XML, not SimaticML, and its licence is PolyForm Noncommercial.
+Built as `softplc` (`softplc/README.md`). LAD is translated to SCL (`sclang/lad2scl.py`), so one interpreter runs both. plcforge was checked for that step and not used: it reads only PLCopen XML, not SimaticML, and its licence is PolyForm Noncommercial.
 
 | Check | Result |
 |---|---|
