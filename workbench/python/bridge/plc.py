@@ -18,6 +18,8 @@ Scripts (one step per line, # comment):
     wait 0.5
 """
 import json
+import sys
+from pathlib import Path
 import operator
 import re
 import secrets
@@ -53,53 +55,44 @@ class NoPerson:
 
 class DesktopApprover:
     """A window on the PC's screen: what will be done, exactly, and Allow or Deny. Deny has the focus;
-    Esc, closing the window, or no answer within the time deny."""
+    Esc, closing the window, or no answer within the time deny.
+
+    The window runs in a process of its own (bridge/approve_window.py): Tk objects that a garbage
+    collection frees in another thread abort the whole process ("Tcl_AsyncDelete: async handler deleted
+    by the wrong thread"), and that took the bridge down on 2026-12-28. Now the worst a failing window
+    can do is deny one request."""
+
+    def __init__(self, command=None):
+        self.command = command or [sys.executable, "-I", str(Path(__file__).with_name("approve_window.py"))]
 
     def ask(self, request, timeout=APPROVAL_SECONDS, answered=lambda: False):
         """answered: whether the request was decided elsewhere (the editor); the window then closes."""
-        import tkinter as tk
-        decision = {"allow": False, "scope": "once", "minutes": 0}
-        root = tk.Tk()
-        root.title("plc-coding: confirm a change to a real PLC")
-        root.attributes("-topmost", True)
-        verb = "Download to" if request.get("action") == "download" else "Write to"
-        tk.Label(root, text=f"{verb} the {request.get('target', 'real PLC')} at {request['address']}?",
-                 font=("Segoe UI", 12, "bold")).pack(padx=16, pady=(16, 8), anchor="w")
-        lines = request.get("command") or "\n".join(f"{k}: {v}" for k, v in request.items())
-        height = min(max(lines.count("\n") + 1, 3), 20)
-        text = tk.Text(root, width=96, height=height, font=("Consolas", 10), wrap="word", relief="solid", borderwidth=1)
-        text.insert("1.0", lines)
-        text.configure(state="disabled")
-        text.pack(padx=16, pady=4, fill="both", expand=True)
-        session = tk.BooleanVar(value=False)
-        if request.get("action") == "write":
-            tk.Checkbutton(root, text="also allow further writes on this connection for 10 minutes",
-                           variable=session).pack(padx=16, pady=(4, 0), anchor="w")
-        tk.Label(root, text=f"No answer within {timeout // 60} minutes denies.", fg="#666").pack(padx=16, anchor="w")
-
-        def allow():
-            decision.update(allow=True, scope="session" if session.get() else "once", minutes=10 if session.get() else 0)
-            root.destroy()
-
-        buttons = tk.Frame(root)
-        buttons.pack(padx=16, pady=12, anchor="e")
-        deny_button = tk.Button(buttons, text="Deny", width=12, command=root.destroy)
-        deny_button.pack(side="right", padx=4)
-        tk.Button(buttons, text="Allow", width=12, command=allow).pack(side="right", padx=4)
-        root.bind("<Escape>", lambda event: root.destroy())
-        root.after(int(timeout * 1000), root.destroy)
-        root.after(100, lambda: (root.lift(), root.focus_force(), deny_button.focus_set()))
-
-        def elsewhere():
-            if answered():
-                root.destroy()
-            else:
-                root.after(300, elsewhere)
-        root.after(300, elsewhere)
-        root.mainloop()
-        if not decision["allow"]:
+        import subprocess
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # Windows: no console window beside it
+        child = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True, creationflags=flags)
+        try:
+            child.stdin.write(json.dumps({"request": request, "timeout": timeout}))
+            child.stdin.close()
+        except OSError:
+            pass
+        deadline = time.monotonic() + timeout + 5
+        while child.poll() is None:
+            if answered() or time.monotonic() > deadline:
+                child.kill()
+                child.wait()
+                raise Denied("decided elsewhere, or no answer in time")
+            time.sleep(0.2)
+        said = child.stdout.read().strip()
+        try:
+            decision = json.loads(said.splitlines()[-1]) if said else {}
+        except ValueError:
+            decision = {}
+        if child.returncode != 0 and not said:
+            raise RuntimeError(f"the approval window did not open: {child.stderr.read().strip()[-300:]}")
+        if not decision.get("allow"):
             raise Denied(f"not confirmed at the PC (denied, closed, or no answer within {timeout} s)")
-        return decision
+        return {"allow": True, "scope": decision.get("scope", "once"), "minutes": int(decision.get("minutes", 0))}
 
 
 class ApprovalBoard:

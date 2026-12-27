@@ -218,5 +218,46 @@ class MonitorTests(unittest.TestCase):
         raise AssertionError(f"no {key} within {seconds} s")
 
 
+class WindowProcessTests(unittest.TestCase):
+    """DesktopApprover runs its window in a process of its own: Tk never lives in the bridge's process
+    (a Tk object freed in the wrong thread once aborted the whole bridge)."""
+
+    def approver(self, code):
+        import sys
+        from bridge.plc import DesktopApprover
+        return DesktopApprover([sys.executable, "-c", code])
+
+    def test_allow_comes_back_from_the_window(self):
+        code = "import json,sys; asked=json.load(sys.stdin); print(json.dumps({'allow': asked['request']['address'] == '10.0.0.1'}))"
+        self.assertTrue(self.approver(code).ask({"address": "10.0.0.1"}, timeout=10)["allow"])
+
+    def test_deny_and_a_closed_window_deny(self):
+        from bridge.plc import Denied
+        for code in ("print('{\"allow\": false}')", "pass"):
+            with self.assertRaises(Denied):
+                self.approver(code).ask({"address": "x"}, timeout=10)
+
+    def test_an_answer_elsewhere_closes_the_window(self):
+        import time
+        from bridge.plc import Denied
+        started = time.monotonic()
+        with self.assertRaises(Denied):
+            self.approver("import time; time.sleep(30)").ask({"address": "x"}, timeout=60,
+                                                              answered=lambda: time.monotonic() - started > 0.5)
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_a_window_that_cannot_open_is_an_error_not_a_crash(self):
+        with self.assertRaises(RuntimeError):
+            self.approver("import sys; sys.exit('no display')").ask({"address": "x"}, timeout=10)
+
+    def test_the_real_window_script_reads_its_request(self):
+        import ast
+        from pathlib import Path
+        source = (Path(__file__).with_name("bridge") / "approve_window.py").read_text()
+        tree = ast.parse(source)
+        imported = {n.names[0].name.split(".")[0] for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom)) and n.names}
+        self.assertLessEqual(imported, {"json", "sys", "tkinter"})  # standard library only: it runs with -I
+
+
 if __name__ == "__main__":
     unittest.main()
