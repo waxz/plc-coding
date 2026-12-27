@@ -1,12 +1,18 @@
-# cloudflared on the Windows PC with TIA Portal: only SSH, only through Cloudflare Access.
+# cloudflared on the Windows PC with TIA Portal: only the bridge, only through Cloudflare Access.
 # Copy to C:\Windows\System32\config\systemprofile\.cloudflared\config.yml for the Windows service,
-# and fill in the tunnel id and hostname from `cloudflared tunnel create tia-pc`. See docs/remote.md.
+# and fill in the tunnel id, hostname, team name and the Access application's AUD tag. See docs/remote.md.
 tunnel: 00000000-0000-0000-0000-000000000000
 credentials-file: C:\Windows\System32\config\systemprofile\.cloudflared\00000000-0000-0000-0000-000000000000.json
 
 ingress:
-  # sshd listens on 127.0.0.1 only; its key may only start `tia.exe serve --remote` (forced command)
+  # python -m bridge.server listens on 127.0.0.1:8765 and needs its own bearer token as well
   - hostname: tia-pc.example.com
-    service: ssh://localhost:22
+    service: http://127.0.0.1:8765
+    originRequest:
+      access:                     # cloudflared checks the Access JWT before anything reaches the bridge
+        required: true
+        teamName: your-team-name
+        audTag:
+          - your-access-application-aud-tag
   # nothing else on this machine is published: not tia serve, not the web monitor, not RDP
   - service: http_status:404

@@ -1,0 +1,132 @@
+"""Stands in for 'tia.exe serve --remote --root <dir>' in tests: a small project in memory, files inside
+the root, download refused, paths outside the root or with ".." refused, as in src/Remote.cs.
+
+    python fake_serve.py --remote --root <dir> serve [--no-save]
+
+Every request is logged to <root>/requests.log. FAKE_COMPILE_ERRORS=n makes compile report n errors.
+"""
+import base64
+import json
+import os
+import shutil
+import sys
+
+argv = sys.argv[1:]
+root = os.path.abspath(argv[argv.index("--root") + 1].split(";")[0]) if "--root" in argv else os.getcwd()
+os.makedirs(root, exist_ok=True)
+log = open(os.path.join(root, "requests.log"), "a", encoding="utf-8")
+
+PROJECT = {"name": "Line1", "path": r"C:\Projects\Line1\Line1.ap21", "modified": False,
+           "plcs": [{"name": "PLC_1", "station": "S1", "type_identifier": "OrderNumber:6ES7 511-1AK02-0AB0/V3.0"}]}
+DEVICES = [{"name": "S1", "type_identifier": "System:Device.S71500", "items": [
+    {"name": "PLC_1", "type_identifier": "OrderNumber:6ES7 511-1AK02-0AB0/V3.0", "slot": 1,
+     "addresses": [{"port": "PROFINET interface_1", "address": "192.168.0.1", "mask": "255.255.255.0"}]}]}]
+ATTRIBUTES = [{"item": "PLC_1", "name": "ProtectionEnablePutGetCommunication", "value": "False", "boolean": True, "writable": True}]
+BLOCKS = [{"name": "Motor", "folder": "", "type": "FB", "number": 1, "language": "SCL", "consistent": True, "protected": False},
+          {"name": "Conveyor", "folder": "Lines", "type": "FB", "number": 2, "language": "LAD", "consistent": True, "protected": False},
+          {"name": "Motor_DB", "folder": "", "type": "InstanceDB", "number": 1, "language": "DB", "consistent": True, "protected": False}]
+TYPES = [{"name": "MotorStatus", "folder": "", "consistent": True}]
+TAGS = [{"name": "IO", "folder": "", "tags": 2}]
+SOURCES = {"Motor": 'FUNCTION_BLOCK "Motor"\nVERSION : 0.1\n   VAR_INPUT\n      start : Bool;\n   END_VAR\nBEGIN\nEND_FUNCTION_BLOCK\n',
+           "Motor_DB": 'DATA_BLOCK "Motor_DB"\nVERSION : 0.1\n"Motor"\nBEGIN\nEND_DATA_BLOCK\n',
+           "MotorStatus": 'TYPE "MotorStatus"\nVERSION : 0.1\n   STRUCT\n      running : Bool;\n   END_STRUCT;\nEND_TYPE\n'}
+LISTS = {"blocks": BLOCKS, "types": TYPES, "tags": TAGS}
+
+
+def inside(word):
+    if ".." in word.replace("\\", "/").split("/"):
+        raise ValueError(f"'{word}': '..' is not allowed in a remote session")
+    full = os.path.abspath(os.path.join(root, word))
+    if not (full + os.sep).startswith(root + os.sep):
+        raise ValueError(f"'{word}' is outside the folders this remote session may use")
+    return full
+
+
+def positional(words):
+    out, skip = [], False
+    for w in words:
+        if skip:
+            skip = False
+        elif w.startswith("--"):
+            skip = w not in ("--keep", "--with-deps", "--hardware", "--with-offsets")
+        else:
+            out.append(w)
+    return out
+
+
+def handle(words):
+    if words[0] == "download":
+        raise ValueError("download is not available in a remote session: a person downloads at this machine")
+    for w in words:
+        if w.startswith("/") or ".." in w.replace("\\", "/").split("/"):
+            inside(w)
+    plain = positional(words)
+    if words[0] == "file":
+        path = inside(words[2])
+        if words[1] == "put":
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as out:
+                out.write(base64.b64decode(words[3]))
+            return {"path": path, "bytes": os.path.getsize(path)}
+        if words[1] == "get":
+            with open(path, "rb") as file:
+                return {"path": path, "base64": base64.b64encode(file.read()).decode()}
+        if words[1] == "list":
+            return [os.path.relpath(os.path.join(d, f), path) for d, _, fs in os.walk(path) for f in fs] \
+                if os.path.isdir(path) else []
+        if words[1] == "delete":
+            if os.path.isdir(path):
+                shutil.rmtree(path)
+            elif os.path.exists(path):
+                os.remove(path)
+            return None
+    if words[0] == "info":
+        return {"api": "V21", "fake": True}
+    if words[0] == "project":
+        return PROJECT if words[1] == "info" else None
+    if words[0] == "devices":
+        return DEVICES
+    if words[0] == "device":
+        return ATTRIBUTES if words[1] == "attribute" and len(plain) <= 3 else None
+    if words[0] in LISTS and words[1] == "list":
+        return LISTS[words[0]]
+    if words[0] in LISTS and words[1] == "export":
+        folder = inside(plain[2])
+        os.makedirs(folder, exist_ok=True)
+        written = []
+        for item in LISTS[words[0]]:
+            out = os.path.join(folder, item["name"] + ".xml")
+            with open(out, "w", encoding="utf-8") as file:
+                file.write(f"<Document><!-- {words[0]} {item['name']} --></Document>")
+            written.append(out)
+        return written
+    if words[0] in LISTS and words[1] == "import":
+        return {"imported": [os.path.basename(inside(w)) for w in plain[2:]], "failed": []}
+    if words[:2] == ["source", "export"]:
+        out = inside(plain[2])
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        with open(out, "w", encoding="utf-8") as file:
+            file.write("".join(SOURCES.get(name, "") for name in plain[3:]))
+        return None
+    if words[:2] == ["source", "import"]:
+        return {"read": [open(inside(w), encoding="utf-8").read() for w in plain[2:]]}
+    if words[0] == "compile":
+        errors = int(os.environ.get("FAKE_COMPILE_ERRORS", "0"))
+        messages = [{"state": "Error", "text": f'PLC_1 Program blocks Motor Line {n + 3}: "x" is not defined', "depth": 2}
+                    for n in range(errors)]
+        return {"state": "Error" if errors else "Success", "errors": errors, "warnings": 0, "messages": messages}
+    raise ValueError(f"the stand-in does not know '{' '.join(words[:2])}'")
+
+
+for line in sys.stdin:
+    words = json.loads(line)
+    log.write(json.dumps(words[:3]) + "\n")
+    log.flush()
+    code, data, err = 0, None, ""
+    try:
+        data = handle(words)
+        if words[0] == "compile" and data["errors"]:
+            code = 1
+    except (ValueError, OSError, IndexError) as error:
+        code, err = 2, str(error)
+    print("\x1e" + json.dumps({"code": code, "out": "", "err": err, "data": data}), flush=True)

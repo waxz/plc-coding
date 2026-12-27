@@ -33,7 +33,7 @@ Anything that changes a real PLC is for a person: a **download**, and **writing 
 2. **In Claude Code.** `.claude/settings.json` denies those commands and the monitor's write endpoints.
 3. **In the UI.** The VS Code extension asks before every download and names the PLC's address; TIA Portal asks its own questions.
 
-**Remote sessions** (`tia.exe serve --remote` over SSH, so the tools run on Linux or macOS; see [`workbench/docs/remote.md`](workbench/docs/remote.md)) refuse download outright, and only use paths inside their configured folders.
+**Remote sessions** (the HTTP bridge on the Windows PC, reached over HTTPS through a Cloudflare Tunnel, so the tools run on Linux or macOS; see [`workbench/docs/remote.md`](workbench/docs/remote.md)) refuse download outright, and only use paths inside their configured folders. The workflow (`python -m plcc pull | verify | status | push | compile`) and its vendor adapters are described in [`workbench/docs/architecture.md`](workbench/docs/architecture.md).
 
 The AI may read, check, compile, export and import, and start or stop **PLCSIM Advanced** simulators: these are the evidence environment. Changing the TIA project is allowed, since the programmer reviews the result before any download. Safety (F) programs are out of scope.
 
