@@ -59,6 +59,7 @@ class HybridLink:
     def __init__(self, address, rack=0, slot=1, port=102, s7=_MAKE, opcua=_MAKE, session=None):
         """s7, opcua: a link to use, None for none, or left out to connect."""
         self.address, self.problems, self.s7_refused = address, {}, False
+        self.used = set()  # which protocols the last read took: "S7", "OPC UA"
         self.session = None
         if s7 is _MAKE or opcua is _MAKE:
             if _remote():
@@ -115,6 +116,7 @@ class HybridLink:
             self.problems["s7"] = next(iter(errors.values()))
             errors = {}
         later = [v for v in variables if v not in by_s7 or (self.s7_refused and v.absolute)]
+        self.used = ({"S7"} if values else set()) | ({"OPC UA"} if later else set())
         more, failed = self._opcua_read(later)
         values.update(more)
         errors.update(failed)
@@ -130,8 +132,8 @@ class HybridLink:
         self.opcua.write({variable.symbol: value})
 
     def cpu(self):
-        via = "S7" if self.s7 is not None and not self.s7_refused else "OPC UA"
-        if via == "S7":
+        via = " + ".join(sorted(self.used)) or ("S7" if self.s7 is not None and not self.s7_refused else "OPC UA")
+        if "S7" in self.used or (not self.used and via == "S7"):
             try:
                 return dict(self.s7.cpu(), via=via)
             except Exception:

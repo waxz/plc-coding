@@ -256,7 +256,7 @@ class HybridLinkTests(unittest.TestCase):
         link.write(self.fast, bytes(4))  # 0.0 as a Real
         self.assertEqual(["Data.speed"], s7.written)
         self.assertEqual([{'"Fast".x': 0.0}], opcua.written)
-        self.assertEqual("S7", link.cpu()["via"])
+        self.assertEqual("OPC UA + S7", link.cpu()["via"])
 
     def test_opc_ua_takes_over_when_s7_is_refused(self):
         s7, opcua = self.S7(refuse=True), self.OpcUa()
