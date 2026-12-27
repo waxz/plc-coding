@@ -183,17 +183,34 @@ result compiles.
 
 ## Install it
 
-From the `openness` folder; the second line is for Antigravity IDE (for AX Code use
-`...\Programs\AX Code\bin\axcode.cmd`). Reload the window afterwards. Install again after a change
-to the extension, or after moving the repository.
+One command builds the package and installs it into every VS Code-family editor it finds on the machine. Run it from the `workbench` folder. Nothing is downloaded; npm and vsce are not needed:
 
-```powershell
-python vscode\package.py
+```bash
+python vscode/install.py            # Linux, macOS; on Windows: python vscode\install.py
 ```
 
-```powershell
-& "$env:LOCALAPPDATA\Programs\Antigravity IDE\bin\antigravity-ide.cmd" --install-extension vscode\tia-scl-0.17.0.vsix
-```
+Then reload the editor window: **Developer: Reload Window**.
+
+| Option | Does |
+|---|---|
+| `--list` | only shows the editors found |
+| `--only <name>` | installs into that one (a name from `--list`) |
+
+**What it finds:**
+- **editor servers that a remote (SSH) window started on this machine:** `~/.antigravity-ide-server`, `~/.antigravity-server`, `~/.vscode-server`, `~/.cursor-server`, `~/.windsurf-server`. It uses the newest build's server binary of each;
+- **editor commands on the PATH:** `code`, `antigravity`, `antigravity-ide`, `cursor`, `windsurf`, `axcode`;
+- **on Windows,** also the usual install folders under `%LOCALAPPDATA%\Programs`.
+
+**Remote windows (Antigravity or VS Code over SSH):**
+- Run the script **on the remote machine**, in the remote window's terminal. The extension runs there, next to the Python tools.
+- Open a remote window once before running it, so the editor server exists.
+- Antigravity's server exits with an error about an analytics service even after a successful install; the script goes by the "successfully installed" line.
+
+**Again after any change:**
+- **Run it again after changing the extension, or after moving the repository.** The package records where the tools are (`installed.json`), so the installed extension needs no settings.
+- **By hand,** for any editor: `python vscode/package.py` writes `vscode/tia-scl-<version>.vsix`, then `<editor command> --install-extension vscode/tia-scl-<version>.vsix --force`.
+
+**First seen working,** on 2026-12-27: Antigravity IDE 2.0.3 over SSH on Linux. The language server (findings, definition, hover, outline) works there. The TIA commands still need TIA Portal on the same machine, until the extension can use the HTTP bridge.
 
 ## Run it without installing
 

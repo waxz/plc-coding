@@ -22,6 +22,8 @@ and prepare the HTTP bridge's folders and token (see [docs/deploy.md](docs/deplo
 .\remote\start-bridge.ps1               # then: the bridge on 127.0.0.1:8765, in this desktop session
 ```
 
+The VS Code extension (any VS Code-family editor, also over SSH): `python vscode/install.py`, then reload the window; see [vscode/README.md](vscode/README.md#install-it).
+
 The result is `bin\Release\net48\tia.exe` and, with the code, `tia.core.dll`. Siemens assemblies are not copied; they are
 loaded from the TIA installation (`TIA_OPENNESS_API` overrides the folder).
 

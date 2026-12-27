@@ -127,7 +127,7 @@ python -m plcc pull ~/plc/line1 --project 'C:\Projects\Line1\Line1.ap21' --via h
 - **The client reads the file** whenever `PLC_BRIDGE_TOKEN`, `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` are not set; those variables win when they are. A credentials file that others can read is refused.
 - **Never in the repository** or a shared shell history; keep a copy in a password manager.
 - **For Claude Code,** load the language-server plugin with `--plugin-dir workbench/.claude/skills/scl-lsp`. It needs only the files and no connection.
-- **VS Code:** the extension in `workbench/vscode`, from its README.
+- **VS Code, Antigravity, Cursor** (locally, or over SSH on this machine): run `python vscode/install.py` from `workbench`, then **Developer: Reload Window**. It builds the extension and installs it into every editor it finds, including the editor server of a remote window; see `vscode/README.md`. Open a pulled project folder: SCL, LAD/FBD XML and tag tables get the offline checker's findings as you type.
 
 ## E. Acceptance
 
