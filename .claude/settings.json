@@ -15,7 +15,10 @@
       "PowerShell(*/api/force*)",
       "PowerShell(*/api/test/run*)",
       "PowerShell(*/api/game/load*)",
-      "PowerShell(*vscode_bridge.py* download*)"
+      "PowerShell(*vscode_bridge.py* download*)",
+      "Bash(*/v1/approvals*)",
+      "Bash(*.answer(*)",
+      "PowerShell(*/v1/approvals*)"
     ]
   }
 }

@@ -310,6 +310,15 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(409, {"error": "another client holds the lease"})
         if parts == ["lease"] and self.command == "DELETE":
             return self.reply(200 if self.bridge.release(self.headers.get("X-Lease")) else 409, {})
+        if parts[:1] == ["approvals"]:
+            return self.approvals_route(parts[1:], url)
+        if parts == ["plc", "state"] and self.command == "GET" and self.bridge.plc is not None:
+            query = parse_qs(url.query)  # read only, and without the lease: a status display must not wait for a job
+            address = query.get("address", [""])[0]
+            if not address:
+                return self.reply(400, {"error": "address"})
+            return self.reply(200, self.bridge.plc.state(address, int(query.get("rack", ["0"])[0]),
+                                                         int(query.get("slot", ["1"])[0])))
         if not self.bridge.holds(self.headers.get("X-Lease")):
             return self.reply(409, {"error": "take the lease first (POST /v1/lease)"})
         if parts == ["commands"] and self.command == "POST":
@@ -329,6 +338,25 @@ class Handler(BaseHTTPRequestHandler):
             found = self.bridge.wait(parts[1], wait)
             return self.reply(200, found) if found else self.reply(404, {"error": "no such job"})
         return self.reply(404, {"error": "not found"})
+
+    def approvals_route(self, parts, url):
+        """Requests waiting for a person, for the editor: without the lease (the job waiting holds it)."""
+        board = getattr(self.bridge.plc, "approver", None)
+        if not hasattr(board, "open_requests") or board.mode == "off":
+            return self.reply(404, {"error": "approval from the editor is off on this bridge"})
+        if not parts and self.command == "GET":
+            wait = float(parse_qs(url.query).get("wait", ["0"])[0])
+            return self.reply(200, {"mode": board.mode, "pending": board.open_requests(wait)})
+        if len(parts) == 1 and self.command == "POST":
+            body = self.body()
+            try:
+                return self.reply(200, board.answer(parts[0], bool(body.get("allow")), body.get("scope", "once"),
+                                                    body.get("code")))
+            except KeyError as error:
+                return self.reply(404, {"error": str(error.args[0])})
+            except PermissionError as error:
+                return self.reply(403, {"error": str(error)})
+        return self.reply(404, {"error": "approvals: GET, or POST /v1/approvals/<id>"})
 
     def plc_route(self, parts):
         bridge = self.bridge
@@ -397,6 +425,12 @@ def main(argv=None):
     parser.add_argument("--downloads", action="store_true",
                         help="allow downloads: to PLCSIM directly, to a real PLC only after a person confirms here")
     parser.add_argument("--no-plc", action="store_true", help="no tag access (OPC UA, S7) through the bridge")
+    parser.add_argument("--remote-approval", choices=("off", "totp", "open"), default="off",
+                        help="whether the editor may answer a confirmation for a real PLC: off (only this PC's window), "
+                             "totp (with the code of an authenticator app on the person's phone: an AI agent on the "
+                             "editor's machine cannot), open (anyone with the bridge's tokens, AI agents included)")
+    parser.add_argument("--totp-file", default=str(Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "plc-coding" / "approval.totp"),
+                        help="the authenticator secret for --remote-approval totp (python -m bridge.totp new <file>)")
     arguments = parser.parse_args(argv)
     if arguments.new_token:
         token = secrets.token_urlsafe(32)
@@ -410,9 +444,21 @@ def main(argv=None):
         parser.error("the token is too short: create one with --new-token")
     plc = None
     if not arguments.no_plc:
-        from .plc import PlcService, default_approver
-        plc = PlcService(approver=default_approver())
-        print(f"tag access on; a person confirms here with: {type(plc.approver).__name__}", file=sys.stderr)
+        from .plc import ApprovalBoard, PlcService, default_approver
+        secret = None
+        if arguments.remote_approval == "totp":
+            try:
+                secret = Path(arguments.totp_file).read_text(encoding="utf-8").strip()
+            except OSError:
+                parser.error(f"--remote-approval totp: no secret in {arguments.totp_file}; "
+                             f"create it with: python -m bridge.totp new {arguments.totp_file}")
+        board = ApprovalBoard(default_approver(), arguments.remote_approval, secret,
+                              log=lambda text: print(time.strftime("%H:%M:%S ") + text, file=sys.stderr, flush=True))
+        plc = PlcService(approver=board)
+        print(f"tag access on; confirmation for a real PLC: this PC's window"
+              + {"off": "", "totp": ", or the editor with the code from the authenticator app",
+                 "open": ", or the editor WITHOUT a code (anyone with the bridge's tokens, AI agents included)"}[arguments.remote_approval],
+              file=sys.stderr)
     bridge = Bridge(tia_starter(arguments.exe, arguments.root, downloads=arguments.downloads), token,
                     arguments.idle, plc=plc, downloads=arguments.downloads,
                     roots=[r.strip() for r in arguments.root.split(";") if r.strip()])

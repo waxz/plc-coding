@@ -3,6 +3,7 @@
     python -I vscode_bridge.py lsp
     python -I vscode_bridge.py interfaces                       (network adapters of this PC)
     python -I vscode_bridge.py projects                         (TIA projects on the bridge's PC; with PLC_BRIDGE_URL)
+    python -I vscode_bridge.py monitor [--address IP]           (PLC state and confirmations, until stdin closes)
 
 With PLC_BRIDGE_URL set, TIA Portal, PLCSIM and the network scan are those of the bridge's Windows PC: the
 project is a path there, files go back and forth through the bridge, and a download to a real PLC waits
@@ -275,6 +276,88 @@ def upload(arguments, say):
                 "messages": result.get("messages", [])}
 
 
+def monitor(address, every=3.0, stop=None, read=None, write=None):
+    """For the editor's status panel and confirmations, until stdin closes. Prints one JSON line each:
+    {"state": {...}} when the PLC's state changes (and every 15 s), {"approval": {...}} for a request that
+    waits for a person, {"answered": ...} or {"error": ...} for an answer. Reads lines: {"address": ip} to
+    watch another PLC, {"answer": {"id", "allow", "scope", "code"}} to answer a request."""
+    read = read or sys.stdin.readline
+    write = write or (lambda message: print(json.dumps(message), flush=True))
+    stop = stop or threading.Event()
+    lock = threading.Lock()
+    target = {"address": address}
+    url = os.environ.get("PLC_BRIDGE_URL", "").strip()
+    client = None
+    if url:
+        from bridge.client import HttpTia
+        client = HttpTia(url, keep_lease=False, lease=False)  # status and approvals take no lease
+
+    def say(message):
+        with lock:
+            write(message)
+
+    def state_of(where):
+        if client is not None:
+            return client.plc_state(where)
+        from bridge.plc import PlcService  # TIA PC itself: PLCSIM's list, or an S7 state query
+        return PlcService().state(where)
+
+    def states():
+        last, sent = None, 0.0
+        while not stop.is_set():
+            where = target["address"]
+            if where:
+                try:
+                    now = state_of(where)
+                except Exception as error:
+                    now = {"address": where, "state": "?", "error": str(error)[:200]}
+                if now != last or time.monotonic() - sent > 15:
+                    say({"state": now})
+                    last, sent = now, time.monotonic()
+            stop.wait(every)
+
+    def approvals():
+        seen = set()
+        while client is not None and not stop.is_set():
+            try:
+                found = client.approvals(wait=20)
+            except Exception as error:
+                if "404" in str(error):
+                    say({"approvals": "off"})
+                    return
+                stop.wait(5)
+                continue
+            for entry in found.get("pending", []):
+                if entry["id"] not in seen:
+                    seen.add(entry["id"])
+                    say({"approval": entry})
+
+    threads = [threading.Thread(target=states, daemon=True), threading.Thread(target=approvals, daemon=True)]
+    for thread in threads:
+        thread.start()
+    try:
+        while not stop.is_set():
+            line = read()
+            if not line:
+                break
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue
+            if "address" in message:
+                target["address"] = message["address"] or None
+            if "answer" in message and client is not None:
+                answer = message["answer"]
+                try:
+                    said = client.answer(answer["id"], answer.get("allow"), answer.get("scope", "once"), answer.get("code"))
+                    say({"answered": {"id": answer["id"], **said}})
+                except Exception as error:
+                    say({"error": str(error), "id": answer.get("id")})
+    finally:
+        stop.set()
+    return 0
+
+
 JOBS = ("check", "compile", "compare", "pull", "push", "download", "upload", "plcdiff", "config", "build")
 
 
@@ -332,6 +415,7 @@ def parser():
     command.add_argument("--into", required=True)
     command.add_argument("--trust-plc", action="store_true")
     commands.add_parser("web").add_argument("--project")
+    commands.add_parser("monitor").add_argument("--address")
     for name in ("check", "compile"):
         command = commands.add_parser(name)
         command.add_argument("--project", required=True)
@@ -370,6 +454,8 @@ def main(argv):
 
     if arguments.command == "web":
         return web(arguments.project)
+    if arguments.command == "monitor":
+        return monitor(arguments.address)
 
     def emit(**message):
         print(json.dumps(message), flush=True)  # ASCII only, so no console code page can spoil it

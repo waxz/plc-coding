@@ -6,7 +6,8 @@ const { spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 const readline = require("readline");
-const { Sections, Project, Files, filesUnder, SOURCE, CODE, SKIP } = require("./views");
+const { Sections, Project, BridgeProjects, Files, filesUnder, SOURCE, CODE, SKIP } = require("./views");
+const { Status } = require("./status");
 const viewer = require("./viewer");
 const compareView = require("./compare");
 const reports = require("./report");
@@ -756,10 +757,24 @@ function views(context) {
     // the one status of the chain, shown on the Deploy row
     status: () => chain.waiting ? `${chain.waiting} file(s) to push` : chain.plc ? "\u2713 PLC runs this version"
       : chain.plc === false ? "PLC differs" : "PLC not checked",
-    targetChanged: ip => viewer.tell({ ip }), projectChanged: file => useProject(context, file) });
+    targetChanged: ip => { viewer.tell({ ip }); plcStatus.watch(ip); },
+    downloaded: () => plcStatus.refresh(),
+    projectChanged: file => useProject(context, file) });
+  const chainText = () => chain.waiting ? `${chain.waiting} file(s) to push` : chain.plc ? "\u2713 PLC runs this version"
+    : chain.plc === false ? "PLC differs" : "";
+  const plcStatus = new Status({ start, output, bridgeUrl, chain: chainText,
+    target: () => context.workspaceState.get("ip"), lastDownload: () => context.workspaceState.get("lastDownload") });
+  plcStatus.start(context);
+  const projects = new BridgeProjects(async () => (await bridge(["projects"], () => {})).projects, chosenProject, bridgeUrl);
+  context.subscriptions.push(
+    vscode.commands.registerCommand("tiaScl.openProject", async file => { await useProject(context, file); projects.refresh(); }),
+    vscode.commands.registerCommand("tiaScl.refreshProjects", () => projects.refresh()),
+    vscode.commands.registerCommand("tiaScl.refreshStatus", () => plcStatus.refresh()));
   context.subscriptions.push(vscode.window.registerTreeDataProvider("tiaScl.main", new Sections([
+    { id: "status", label: "PLC Status", icon: "pulse", open: true, provider: plcStatus },
     { id: "online", label: "Online", icon: "plug", open: true, provider: connection },
     { id: "project", label: "TIA Project", icon: "server-environment", open: true, provider: project },
+    { id: "projects", label: "Projects on TIA PC", icon: "cloud", open: false, provider: projects, context: "projectsSection" },
     { id: "source", label: "TIA Source", icon: "repo", open: true, provider: source, context: "sourceSection" },
     { id: "library", label: "Library", icon: "library", open: false, provider: library },
     { id: "files", label: "Workspace Files", icon: "files", open: false, provider: files }])));

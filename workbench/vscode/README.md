@@ -238,6 +238,11 @@ Through the bridge, every button works on the PC:
 | Select project, Import a TIA project | pick from the projects under the bridge's folders, or type a path on the PC |
 | PLC tags, Watch table, Trends | read and write through the bridge's S7 access (PUT/GET on, DBs not optimized, as over S7 directly) |
 
+**The sidebar, through the bridge:**
+- **PLC Status:** RUN or STOP, read every few seconds without disturbing anything; whether the target is a simulator or a real PLC; the bridge; how confirmations work; the last download.
+- **Projects on TIA PC:** the projects under the bridge's folders. A click opens one, and the current one is marked.
+- **Confirmations:** when a download or write to a real PLC waits for a person, and the bridge allows answers from the editor (`-RemoteApproval totp` or `open`), the extension shows the same details as the PC's window, in a modal dialog. In `totp` mode, Allow then asks for the 6-digit code from your authenticator app.
+
 The editor's processes share one bridge lease, so they don't block each other. The lease is stored beside the credentials and taken again when it expires.
 
 **First seen working,** on 2026-12-27: Antigravity IDE 2.0.3 over SSH on Linux. The language server (findings, definition, hover, outline) works there. The TIA commands still need TIA Portal on the same machine, until the extension can use the HTTP bridge.

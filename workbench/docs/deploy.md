@@ -184,6 +184,13 @@ python -m bridge test  $B --address 192.168.0.130 tests/start_stop.txt          
 - **First download to an instance that ran something else:** `--answer ResetModule=DeleteAll --answer OverwriteSystemData=Overwrite --trust-plc`.
 - **Ladder as SimaticML:** V21 refuses a block without `<Namespace />` in its attributes.
 
+**Confirming from the editor, optionally:**
+1. **Start the bridge** with `.\remote\start-bridge.ps1 -Downloads -RemoteApproval totp`. The first start writes an authenticator secret to `%LOCALAPPDATA%\plc-coding\approval.totp`, readable by you only and outside the bridge's folders, and prints the key.
+2. **Add the key to an authenticator app on your phone:** Google Authenticator, Microsoft Authenticator or Authy, time-based, 6 digits.
+3. **In the editor,** a real-PLC request then appears as a dialog. Allow asks for the code. The PC's window still appears too, and the first answer decides.
+
+`-RemoteApproval open` takes answers without a code. Anyone with the bridge's tokens can then allow, an AI agent on the editor's machine included.
+
 **Check the safety:**
 - a write or download to an address that **no** PLCSIM instance owns must bring up the window on the PC;
 - **Deny** must give `denied: ...` here, with nothing changed.

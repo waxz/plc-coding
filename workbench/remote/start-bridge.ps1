@@ -13,11 +13,15 @@
   .\remote\start-bridge.ps1 -Settings D:\other\bridge.json -Idle 900
 .EXAMPLE
   .\remote\start-bridge.ps1 -Downloads     # also downloads: PLCSIM directly, a real PLC after you confirm here
+.EXAMPLE
+  .\remote\start-bridge.ps1 -Downloads -RemoteApproval totp
+  # a real PLC may also be allowed from the editor, with the code from an authenticator app on your phone
 #>
 param(
     [string] $Settings = (Join-Path $env:LOCALAPPDATA 'plc-coding\bridge.json'),
     [int] $Idle = 600,
-    [switch] $Downloads
+    [switch] $Downloads,
+    [ValidateSet('off', 'totp', 'open')] [string] $RemoteApproval = 'off'
 )
 $ErrorActionPreference = 'Stop'
 if (-not (Test-Path $Settings)) { throw "$Settings not found: run build-windows.ps1 first." }
@@ -36,7 +40,22 @@ Push-Location (Join-Path (Split-Path $PSScriptRoot -Parent) 'python')
 try {
     Write-Host "bridge: http://127.0.0.1:$($config.port)  tia: $($config.exe)  roots: $($config.root)"
     Write-Host "Ctrl+C stops it. Writes to a real PLC wait for you to confirm in a window on this screen."
-    $extra = @()
+    $extra = @('--remote-approval', $RemoteApproval)
+    if ($RemoteApproval -eq 'totp') {
+        $totp = Join-Path $env:LOCALAPPDATA 'plc-coding\approval.totp'
+        if (-not (Test-Path $totp)) {
+            Write-Host "First start with -RemoteApproval totp: a new authenticator secret, kept on this PC only." -ForegroundColor Yellow
+            & $config.python @pythonArgs -m bridge.totp new $totp
+            & icacls $totp /inheritance:r /grant:r "$($env:USERNAME):(R,W,D)" "*S-1-5-18:(F)" "*S-1-5-32-544:(F)" | Out-Null
+            Read-Host "Add the key to the authenticator app on your phone, then press Enter"
+        }
+        $extra += @('--totp-file', $totp)
+        Write-Host "Confirmations for a real PLC: here, or in the editor with the code from your phone." -ForegroundColor Yellow
+    }
+    elseif ($RemoteApproval -eq 'open') {
+        Write-Host "WARNING: the editor may allow changes to a real PLC WITHOUT a code: anyone with the bridge's tokens," -ForegroundColor Red
+        Write-Host "         an AI agent on the editor's machine included. Prefer -RemoteApproval totp." -ForegroundColor Red
+    }
     if ($Downloads) {
         $extra += '--downloads'
         Write-Host "Downloads ON: PLCSIM directly; a real PLC only after you type its address in the window that appears here." -ForegroundColor Yellow

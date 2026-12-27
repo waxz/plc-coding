@@ -55,7 +55,8 @@ class DesktopApprover:
     """A window on the PC's screen: what will be done, exactly, and Allow or Deny. Deny has the focus;
     Esc, closing the window, or no answer within the time deny."""
 
-    def ask(self, request, timeout=APPROVAL_SECONDS):
+    def ask(self, request, timeout=APPROVAL_SECONDS, answered=lambda: False):
+        """answered: whether the request was decided elsewhere (the editor); the window then closes."""
         import tkinter as tk
         decision = {"allow": False, "scope": "once", "minutes": 0}
         root = tk.Tk()
@@ -88,10 +89,119 @@ class DesktopApprover:
         root.bind("<Escape>", lambda event: root.destroy())
         root.after(int(timeout * 1000), root.destroy)
         root.after(100, lambda: (root.lift(), root.focus_force(), deny_button.focus_set()))
+
+        def elsewhere():
+            if answered():
+                root.destroy()
+            else:
+                root.after(300, elsewhere)
+        root.after(300, elsewhere)
         root.mainloop()
         if not decision["allow"]:
             raise Denied(f"not confirmed at the PC (denied, closed, or no answer within {timeout} s)")
         return decision
+
+
+class ApprovalBoard:
+    """Requests waiting for a person, answered at the PC's window or, if allowed, from the editor.
+
+    mode "off":  only the PC's window.
+    mode "totp": the editor may answer; allowing needs the current code of the authenticator app on the
+                 person's phone (the secret stays on this PC), so an AI agent on the editor's machine,
+                 which can read everything the editor can, still cannot allow by itself.
+    mode "open": the editor may answer with nothing more: anyone holding the bridge's tokens, an AI
+                 agent on the editor's machine included, can allow.
+    Denying never needs a code. Whichever answer comes first decides; the PC's window then closes.
+    """
+
+    MAX_WRONG, LOCK_SECONDS = 5, 300
+
+    def __init__(self, desktop=None, mode="off", secret=None, log=print):
+        if mode not in ("off", "totp", "open"):
+            raise ValueError("remote approval: off, totp or open")
+        if mode == "totp" and not secret:
+            raise ValueError("remote approval with totp needs a secret (python -m bridge.totp new <file>)")
+        self.desktop, self.mode, self.secret, self.log = desktop, mode, secret, log
+        self.pending = {}
+        self._changed = threading.Condition()
+        self._used_steps = set()
+        self._wrong, self._locked_until = 0, 0.0
+
+    # the approver PlcService calls
+    def ask(self, request, timeout=APPROVAL_SECONDS):
+        key = secrets.token_hex(8)
+        entry = {"id": key, "request": request, "created": time.time(), "decision": None, "by": None,
+                 "event": threading.Event()}
+        with self._changed:
+            self.pending[key] = entry
+            self._changed.notify_all()
+        if self.desktop is not None:
+            def window():
+                try:
+                    decision = self.desktop.ask(request, timeout, answered=entry["event"].is_set)
+                    self._decide(entry, decision, "the PC")
+                except Denied as error:
+                    if not entry["event"].is_set():
+                        self._decide(entry, None, "the PC", why=str(error))
+                except Exception as error:  # no desktop after all: the editor may still answer
+                    self.log(f"approval window could not open: {error}")
+            threading.Thread(target=window, daemon=True).start()
+        entry["event"].wait(timeout)
+        with self._changed:
+            self.pending.pop(key, None)
+            self._changed.notify_all()
+        if entry["decision"] is None:
+            raise Denied(entry.get("why") or f"not confirmed (denied, closed, or no answer within {timeout} s)")
+        return entry["decision"]
+
+    def _decide(self, entry, decision, by, why=None):
+        if entry["event"].is_set():
+            return False
+        entry.update(decision=decision, by=by, why=why or f"denied in {by}")
+        entry["event"].set()
+        verdict = "ALLOWED" if decision else "denied"
+        self.log(f"approval {entry['id']}: {verdict} in {by}: {entry['request'].get('action')} "
+                 f"{entry['request'].get('address')}")
+        return True
+
+    # what the editor sees and answers
+    def open_requests(self, wait=0):
+        if self.mode == "off":
+            return []
+        with self._changed:
+            if not self.pending and wait:
+                self._changed.wait(min(wait, 25))
+            return [{"id": e["id"], "request": {k: v for k, v in e["request"].items()},
+                     "needs_code": self.mode == "totp", "created": e["created"]} for e in self.pending.values()]
+
+    def answer(self, key, allow, scope="once", code=None, by="the editor"):
+        if self.mode == "off":
+            raise PermissionError("approval from the editor is off on this bridge")
+        entry = self.pending.get(key)
+        if entry is None:
+            raise KeyError("no such request (answered already, or timed out)")
+        if not allow:
+            self._decide(entry, None, by)
+            return {"decided": "denied"}
+        if self.mode == "totp":
+            from . import totp
+            now = time.monotonic()
+            if now < self._locked_until:
+                raise PermissionError(f"too many wrong codes: approval from the editor is locked for "
+                                      f"{int(self._locked_until - now)} s")
+            step = totp.matches(self.secret, code)
+            if step is None or step in self._used_steps:
+                self._wrong += 1
+                if self._wrong >= self.MAX_WRONG:
+                    self._wrong, self._locked_until = 0, now + self.LOCK_SECONDS
+                    self.log("approval: too many wrong codes, approval from the editor locked for 5 minutes")
+                raise PermissionError("wrong or already used code")
+            self._wrong = 0
+            self._used_steps.add(step)
+        decision = {"allow": True, "scope": scope if scope in ("once", "session") else "once",
+                    "minutes": 10 if scope == "session" else 0}
+        self._decide(entry, decision, by)
+        return {"decided": "allowed"}
 
 
 def default_approver():
@@ -402,6 +512,27 @@ class PlcService:
 
     def instances(self):
         return self.targets._instances() if hasattr(self.targets, "_instances") else []
+
+    def state(self, address, rack=0, slot=1):
+        """{state: RUN | STOP | ?, kind, instance?, error?} of the PLC at the address. Read only."""
+        kind = self.targets.kind(address)
+        found = {"address": address, "kind": kind}
+        instance = next((i for i in self.instances() if address in i.get("addresses", [])), None)
+        if kind == "plcsim" and instance:
+            found.update(state=str(instance.get("state", "?")).upper(), instance=instance.get("name"))
+            return found
+        try:  # an S7 state query: reads the CPU's operating state, changes nothing
+            from snap7.client import Client
+            client = Client()
+            client.connect(address, int(rack), int(slot))
+            try:
+                said = str(client.get_cpu_state())
+            finally:
+                client.disconnect()
+            found["state"] = "RUN" if said.endswith("Run") else "STOP" if said.endswith("Stop") else "?"
+        except Exception as error:
+            found.update(state="?", error=str(error)[:200])
+        return found
 
     def plcsim(self, action, name=None):
         """PLCSIM Advanced instances after list | start | stop | restart. Its API reaches simulators only,

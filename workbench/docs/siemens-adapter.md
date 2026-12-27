@@ -203,6 +203,15 @@ For a real PLC, a script that writes asks once, and the grant then covers the sc
 
 The person types the PLC's address and presses Allow. Deny, closing the window, or 5 minutes without an answer refuses. If the bridge has no desktop, nothing real can be changed (`NoPerson`).
 
+**Confirming from the editor** (`--remote-approval off|totp|open`, `ApprovalBoard`):
+- **Where a request waits:** on the board, while the PC's window is open. The first answer decides, and the window closes itself.
+- **Endpoints,** with the bridge token but without the lease, because the job that waits holds it: `GET /v1/approvals?wait=` lists open requests (long poll), `POST /v1/approvals/<id> {allow, scope, code}` answers one.
+- **`totp`:** allowing needs a current RFC 6238 code. The secret file is on the PC, outside the roots, and never sent. Each time step works once, and 5 wrong codes lock remote approval for 5 minutes.
+- **`open`:** no code. An AI agent with the tokens can allow.
+- **Off by default.** Every decision is logged on the bridge's console.
+
+**PLC state:** `GET /v1/plc/state?address=` needs no lease. For PLCSIM it reads the instance list; for a real PLC, an S7 state query (read only).
+
 **Requirements on the PC:**
 - `asyncua` and `python-snap7` (`build-windows.ps1` installs them);
 - **OPC UA:** the PLC's OPC UA server enabled in its properties. A real S7-1500 also needs its OPC UA runtime licence. PLCSIM Advanced offers OPC UA in TCP/IP mode only;

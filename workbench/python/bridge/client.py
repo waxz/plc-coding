@@ -24,7 +24,7 @@ from tia.remote import RemoteTia
 
 
 class HttpTia(RemoteTia):
-    def __init__(self, url, *, token=None, timeout=1800, poll=20, keep_lease=False):
+    def __init__(self, url, *, token=None, timeout=1800, poll=20, keep_lease=False, lease=True):
         """keep_lease: share one lease with this user's other processes (the editor runs several), kept in a
         file beside the credentials; it is not given back on close, and is taken again when it expired."""
         # no process here: the bridge on the other machine runs tia.exe
@@ -45,7 +45,8 @@ class HttpTia(RemoteTia):
         self.dirty, self.output, self.notes = False, "", ""
         self.lease = None
         self.keep_lease = keep_lease
-        self.lease = self._take_lease()
+        # lease=False: for what needs none (status, approvals); TIA commands and PLC jobs then refuse
+        self.lease = self._take_lease() if lease else None
 
     # ---- the lease ----
     def _lease_file(self):
@@ -182,7 +183,7 @@ class HttpTia(RemoteTia):
         if self.lease is None:
             return
         try:
-            self.run("file", "delete", str(self.job))
+            self.run("file", "delete", str(self.job))  # what this session sent there
         except TiaError:
             pass
         if not self.keep_lease:
@@ -191,6 +192,20 @@ class HttpTia(RemoteTia):
             except TiaError:
                 pass
         self.lease = None
+
+    def plc_state(self, address, rack=0, slot=1):
+        """{state: RUN | STOP | ?, kind, instance?, error?}: read only, needs no lease."""
+        from urllib.parse import quote
+        return self._call("GET", f"/v1/plc/state?address={quote(address)}&rack={rack}&slot={slot}", retry=False)
+
+    def approvals(self, wait=0):
+        """{mode, pending: [{id, request, needs_code}]} of requests waiting for a person (404 when off)."""
+        return self._call("GET", f"/v1/approvals?wait={wait}", retry=False)
+
+    def answer(self, key, allow, scope="once", code=None):
+        """Answers a waiting request. Allowing needs the authenticator code when the bridge says needs_code."""
+        return self._call("POST", f"/v1/approvals/{key}", {"allow": bool(allow), "scope": scope,
+                                                           **({"code": code} if code else {})}, retry=False)
 
     def plcsim(self, action, name=None):
         """PLCSIM Advanced instances on the PC after list | start | stop | restart."""

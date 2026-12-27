@@ -103,6 +103,40 @@ class Project {
   }
 }
 
+// The TIA projects on the bridge's PC (under its folders), newest first; a click opens one.
+class BridgeProjects {
+  constructor(list, current, bridgeUrl) {
+    this.list = list;  // async () => [paths]
+    this.current = current;  // () => the chosen project
+    this.bridgeUrl = bridgeUrl;
+    this.changed = new vscode.EventEmitter();
+    this.onDidChangeTreeData = this.changed.event;
+  }
+
+  refresh() { this.changed.fire(); }
+  getTreeItem(item) { return item; }
+
+  async getChildren(node) {
+    if (node) return [];
+    if (!this.bridgeUrl()) {
+      return [Object.assign(new vscode.TreeItem("Only through a bridge"), { iconPath: new vscode.ThemeIcon("info"),
+        description: "set the bridge URL", command: { command: "tiaScl.setBridge", title: "Set" } })];
+    }
+    let found;
+    try { found = await this.list(); }
+    catch (error) {
+      return [Object.assign(new vscode.TreeItem("Could not list the projects"), { iconPath: new vscode.ThemeIcon("warning"),
+        description: error.message.split("\n")[0].slice(0, 80), command: { command: "tiaScl.refreshProjects", title: "Again" } })];
+    }
+    const chosen = (this.current() || "").toLowerCase();
+    if (!found.length) return [new vscode.TreeItem("No projects under the bridge's folders")];
+    return found.map(file => Object.assign(new vscode.TreeItem(path.win32.basename(file)), {
+      description: path.win32.dirname(file), tooltip: file,
+      iconPath: new vscode.ThemeIcon(file.toLowerCase() === chosen ? "pass-filled" : "file"),
+      command: { command: "tiaScl.openProject", title: "Open", arguments: [file] } }));
+  }
+}
+
 // The sections in one tree: separate views would leave their closed headers at the bottom of the side bar.
 class Sections {
   // sections: [{id, label, icon, open, provider, context}]
@@ -129,4 +163,4 @@ class Sections {
   }
 }
 
-module.exports = { Sections, Project, Files, filesUnder, SOURCE, CODE, SKIP };
+module.exports = { Sections, Project, BridgeProjects, Files, filesUnder, SOURCE, CODE, SKIP };

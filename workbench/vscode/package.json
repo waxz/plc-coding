@@ -2,7 +2,7 @@
   "name": "tia-scl",
   "displayName": "TIA SCL",
   "description": "SCL colouring, go to definition, offline checks, and check and compile with TIA Portal",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "publisher": "local",
   "private": true,
   "engines": {
@@ -238,6 +238,24 @@
         "title": "Check Bridge Connection",
         "category": "TIA SCL",
         "icon": "$(pulse)"
+      },
+      {
+        "command": "tiaScl.openProject",
+        "title": "Open Project on TIA PC",
+        "category": "TIA SCL",
+        "icon": "$(file)"
+      },
+      {
+        "command": "tiaScl.refreshProjects",
+        "title": "Refresh Projects on TIA PC",
+        "category": "TIA SCL",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "tiaScl.refreshStatus",
+        "title": "Refresh PLC Status",
+        "category": "TIA SCL",
+        "icon": "$(refresh)"
       }
     ],
     "menus": {
@@ -325,6 +343,11 @@
           "command": "tiaScl.comparePlc",
           "when": "viewItem == sourceSection",
           "group": "inline@0"
+        },
+        {
+          "command": "tiaScl.refreshProjects",
+          "when": "view == tiaScl.main && viewItem == projectsSection",
+          "group": "inline"
         }
       ],
       "commandPalette": [

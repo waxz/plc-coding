@@ -206,6 +206,9 @@ function register(context, deps) {
     page.section({ title: "Download", summary: `${result.state}: ${reports.tally(result.errors, result.warnings)}`, rows: said_,
       messages: [...result.messages, ...result.notes.map(text => ({ text }))] });
     page.verdict(!result.errors, result.errors ? `Download failed: ${result.state}` : `Downloaded to the PLC at ${to.ip}: ${result.state}`);
+    await state.update("lastDownload", { when: new Date().toLocaleString(), state: result.errors ? `failed: ${result.state}` : result.state,
+      target: `${to.ip} through ${to.interface}` });
+    deps.downloaded?.();
     await runState().catch(() => {});
     online.refresh();
     return result;
