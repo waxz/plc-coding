@@ -26,6 +26,18 @@ claude plugin install scl-language-server@plc-coding
 
 For one session only, without installing: `claude --plugin-dir plugins/scl-language-server`.
 
+**In the VS Code extension** (`/plugin` isn't offered there): use the `claude` command line in a terminal. The extension ships one, and plugins installed with it are the extension's too:
+
+```
+C=~/.vscode/extensions/anthropic.claude-code-*/resources/native-binary/claude   # or ~/.vscode-server/... over SSH;
+                                                                                # Antigravity: ~/.antigravity-ide-server/...
+$C plugin marketplace add ~/dev/plc-coding
+$C plugin install scl-language-server@plc-coding --scope user
+$C plugin list
+```
+
+Then start a new Claude conversation in the extension, with the project folder open. Plugins load when a session starts.
+
 `python` (3.10 or later) must be on `PATH`. The server uses only Python's standard library. It starts the first time Claude edits one of these files. Open Claude Code in the project folder, so the server sees the UDTs, DBs, FB interfaces and tag tables of the whole project.
 
 ## For developers

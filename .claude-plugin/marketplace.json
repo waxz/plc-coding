@@ -1,6 +1,9 @@
 {
   "name": "plc-coding",
-  "owner": { "name": "waxz" },
+  "description": "plc-coding: Claude Code plugins for Siemens TIA Portal work (offline SCL/LAD checks).",
+  "owner": {
+    "name": "waxz"
+  },
   "plugins": [
     {
       "name": "scl-language-server",
