@@ -271,7 +271,7 @@ class Server:
         self.workspace = Workspace(path_of(f) for f in folders if f)
         return {"capabilities": {"textDocumentSync": {"openClose": True, "change": 1, "save": {"includeText": True}},
                                  "definitionProvider": True, "hoverProvider": True, "documentSymbolProvider": True},
-                "serverInfo": {"name": "sclang", "version": "0.3.0"}}
+                "serverInfo": {"name": "sclang", "version": "0.4.0"}}
 
     def handle(self, message):
         """False when the server should stop."""

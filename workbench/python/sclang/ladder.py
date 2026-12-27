@@ -59,6 +59,7 @@ class Network:
     parts: dict = field(default_factory=dict)  # uid -> Part
     inputs: dict = field(default_factory=dict)  # (part uid, pin) -> source: ("rail",) | ("operand", uid) | ("pin", uid, pin) | ("open",)
     outputs: dict = field(default_factory=dict)  # (part uid, pin) -> [operand uid] it writes
+    structure: list = field(default_factory=list)  # (line, column, message): UIds used twice, wires to nothing
 
 
 def _members(section, owner):
@@ -137,6 +138,29 @@ def _network(unit, number):
             if instance is not None:
                 part.instance = _operand(instance)
             network.parts[uid] = part
+    # SimaticML: every UId is unique in the network, and a wire connects UIds that exist (TIA refuses the import)
+    first_seen = {}
+    for node in (parts.children if parts is not None else []):
+        uid = node.attrs.get("UId", "")
+        if uid in first_seen:
+            network.structure.append((node.line, node.column, f"UId {uid} is used twice (first on line {first_seen[uid]})"))
+        first_seen.setdefault(uid, node.line)
+    known = set(first_seen)
+    wires_node = flg.find("Wires")
+    for wire in (wires_node.children if wires_node is not None else []):
+        uid = wire.attrs.get("UId", "")
+        if uid in first_seen:
+            network.structure.append((wire.line, wire.column, f"UId {uid} is used twice (first on line {first_seen[uid]})"))
+        first_seen.setdefault(uid, wire.line)
+        for end in wire.children:
+            if end.tag in ("IdentCon", "NameCon") and end.attrs.get("UId") not in known:
+                network.structure.append((end.line, end.column, f"wire {uid} goes to UId {end.attrs.get('UId')}, "
+                                                                f"which no part or operand of this network has"))
+            elif end.tag == "OpenCon":
+                open_uid = end.attrs.get("UId", "")
+                if open_uid in first_seen:
+                    network.structure.append((end.line, end.column, f"UId {open_uid} is used twice"))
+                first_seen.setdefault(open_uid, end.line)
     wires = flg.find("Wires")
     for wire in (wires.children if wires is not None else []):
         ends = [c for c in wire.children if c.tag in ("Powerrail", "IdentCon", "NameCon", "OpenCon")]
@@ -266,6 +290,8 @@ class LadderChecker:
         return self.found
 
     def check_network(self, block, network):
+        for line, column, message in network.structure:
+            self.report(network, line, column, message)
         wired_operands = set()
         for (uid, pin), origin in network.inputs.items():
             if origin[0] == "operand":

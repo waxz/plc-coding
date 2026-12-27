@@ -61,6 +61,7 @@ class Block:
     result: object = None  # of a function
     type: object = None  # of a data block or data type
     start: list = field(default_factory=list)  # a data block's start values: assignments after BEGIN
+    mistakes: list = field(default_factory=list)  # (pos, message) the parser recognised: "#a = 1;" for ":="
 
     def of(self, *sections):
         return [v for v in self.vars.values() if v.section in sections]
@@ -152,8 +153,10 @@ class Parser:
                 if self.accept("BEGIN"):
                     if kind != "DB":
                         self.partial = False
+                        self.mistakes = []
                         block.body = self.statements({end})
                         block.partial = self.partial
+                        block.mistakes = self.mistakes
                     else:  # a data block's body only sets start values
                         block.start = self.statements({end})
                     while not self.done() and self.word() != end:
@@ -366,6 +369,10 @@ class Parser:
             raise Skip
         target = self.reference()
         operator = self.word()
+        if operator == "=":  # "#a = 1;": a comparison that does nothing, where ":=" was meant
+            getattr(self, "mistakes", []).append((pos, "= compares: write := to assign"))
+            self.skip_past(";")
+            return None
         if operator in ASSIGN:
             targets = [target]
             self.take()

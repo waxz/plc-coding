@@ -35,6 +35,7 @@ REFUSED_TAG = set("DTL R_TRIG IEC_TIMER IEC_COUNTER".split())
 
 # name -> (inputs, required inputs, outputs {name: type})
 TIMER = (("IN", "PT"), ("IN", "PT"), {"Q": "Bool", "ET": "Time"})
+TIMER_TYPES = ("TON", "TOF", "TP")
 INSTANCES = {
     "TON": TIMER, "TOF": TIMER, "TP": TIMER, "TON_TIME": TIMER, "TOF_TIME": TIMER, "TP_TIME": TIMER,
     "R_TRIG": (("CLK",), ("CLK",), {"Q": "Bool"}), "F_TRIG": (("CLK",), ("CLK",), {"Q": "Bool"}),
@@ -44,15 +45,63 @@ INSTANCES = {
     "CTD": (("CD", "LD", "PV"), (), {"Q": "Bool", "CV": "Int"}),
     "CTUD": (("CU", "CD", "R", "LD", "PV"), (), {"QU": "Bool", "QD": "Bool", "CV": "Int"}),
 }
+# open user communication (S7-1500): parameters and outputs as TIA V21 compiled them in library/tcpframe
+# (TCON, TSEND, TRCV, TDISCON), the others from the TIA help; none is required, as that was not measured
+OUC = {
+    "TCON": (("REQ", "ID", "CONNECT"), (), {"DONE": "Bool", "BUSY": "Bool", "ERROR": "Bool", "STATUS": "Word"}),
+    "TDISCON": (("REQ", "ID"), (), {"DONE": "Bool", "BUSY": "Bool", "ERROR": "Bool", "STATUS": "Word"}),
+    "TSEND": (("REQ", "ID", "LEN", "DATA", "ADDR"), (), {"DONE": "Bool", "BUSY": "Bool", "ERROR": "Bool", "STATUS": "Word"}),
+    "TRCV": (("EN_R", "ID", "LEN", "ADHOC", "DATA", "ADDR"), (),
+             {"NDR": "Bool", "BUSY": "Bool", "ERROR": "Bool", "STATUS": "Word", "RCVD_LEN": "UDInt"}),
+    "TSEND_C": (("REQ", "CONT", "LEN", "CONNECT", "DATA", "ADDR", "COM_RST"), (),
+                {"DONE": "Bool", "BUSY": "Bool", "ERROR": "Bool", "STATUS": "Word"}),
+    "TRCV_C": (("EN_R", "CONT", "LEN", "ADHOC", "CONNECT", "DATA", "ADDR", "COM_RST"), (),
+               {"DONE": "Bool", "BUSY": "Bool", "ERROR": "Bool", "STATUS": "Word", "RCVD_LEN": "UDInt"}),
+}
+INSTANCES.update(OUC)
+# function blocks of TIA that need an instance, besides the ones above whose parameters are known
+INSTANCE_ONLY = set(INSTANCES) | set("""PUT GET MB_CLIENT MB_SERVER MB_MASTER MB_SLAVE TUSEND TURCV RDREC WRREC RALRM
+    TMAIL_C PID_COMPACT PID_3STEP PID_TEMP TCONSETTINGS IP_CONF""".split())
+
+# system data types that are structs: members as TIA V21 compiled them in library/tcpframe
+SYSTEM_STRUCTS = {
+    "IP_V4": {"ADDR": ("array", "Byte", [(1, 4)])},
+    "TCON_IP_V4": {"INTERFACEID": "Word", "ID": "Word", "CONNECTIONTYPE": "Byte", "ACTIVEESTABLISHED": "Bool",
+                   "REMOTEADDRESS": ("named", "IP_V4", False), "REMOTEPORT": "UInt", "LOCALPORT": "UInt"},
+}
+SYSTEM_STRUCT_NAMES = {"INTERFACEID": "InterfaceId", "ID": "ID", "CONNECTIONTYPE": "ConnectionType",
+                       "ACTIVEESTABLISHED": "ActiveEstablished", "REMOTEADDRESS": "RemoteAddress",
+                       "REMOTEPORT": "RemotePort", "LOCALPORT": "LocalPort", "ADDR": "ADDR"}
+
+# functions with named parameters: name -> (parameters, required, result type); compiled in library/tcpframe
+NAMED = {
+    "SERIALIZE": (("SRC_VARIABLE", "DEST_ARRAY", "POS"), ("SRC_VARIABLE", "DEST_ARRAY", "POS"), "Int"),
+    "DESERIALIZE": (("SRC_ARRAY", "DEST_VARIABLE", "POS"), ("SRC_ARRAY", "DEST_VARIABLE", "POS"), "Int"),
+}
+
+# other TIA instructions a call may name; a name in none of these tables is reported as a warning only
+KNOWN = set("""MOVE MOVE_BLK MOVE_BLK_VARIANT UMOVE_BLK FILL_BLK UFILL_BLK SWAP SCALE_X NORM_X ROUND TRUNC CEIL FLOOR
+    CONCAT LEFT RIGHT MID DELETE INSERT REPLACE FIND S_CONV STRG_VAL VAL_STRG CHARS_TO_STRG STRG_TO_CHARS ATH HTA
+    DECO ENCO MUX DEMUX EXPT NEG RD_SYS_T WR_SYS_T RD_LOC_T WR_LOC_T SET_TIMEZONE T_ADD T_SUB T_DIFF T_COMBINE T_CONV
+    GET_ERROR GET_ERR_ID RUNTIME PEEK POKE PEEK_BOOL POKE_BOOL POKE_BLK READ_DBL WRIT_DBL CREATE_DB DELETE_DB ATTR_DB
+    TYPEOF TYPEOFELEMENTS IS_ARRAY COUNTOFELEMENTS LOWER_BOUND UPPER_BOUND VARIANTGET VARIANTPUT REF GEN_DIAG GET_DIAG
+    DEVICESTATES MODULESTATES LED GET_IM_DATA DPRD_DAT DPWR_DAT D_ACT_DP LOG2GEO GEO2LOG IO2MOD RD_ADDR GETIO SETIO
+    GETIO_PART SETIO_PART SRT_DINT ATTACH DETACH DIS_AIRT EN_AIRT QRY_CINT SET_CINT SRT_DINT CAN_DINT QRY_DINT
+    GETSMCINFO RE_TRIGR STP SET_CLKS INIT_RD RD_DPAR RD_DPARA RD_DPARM WR_DPARM GET_NAME GETSTATIONINFO
+    TRUNC_DINT TRUNC_SINT TRUNC_INT""".split())
+
 ONE_NUMBER = ("SIN", "COS", "TAN", "ASIN", "ACOS", "ATAN", "SQRT", "SQR", "LN", "EXP", "FRAC")
 FIXED = {**{n: (1, 1) for n in ONE_NUMBER}, "ABS": (1, 1), "LIMIT": (3, 3), "SEL": (3, 3), "SHL": (2, 2),
          "SHR": (2, 2), "ROL": (2, 2), "ROR": (2, 2), "MIN": (2, 32), "MAX": (2, 32), "LEN": (1, 1)}
+KNOWN |= set(FIXED) | set(ONE_NUMBER) | set(NAMED)
 
 
 def check_types(text, symbols):
     """[{line, column, severity, message}] for the blocks in text, knowing what symbols knows."""
     blocks = parse(text)
     checker = Checker(symbols.with_blocks(blocks))
+    own = {b.name.upper() for b in blocks}
+    checker.folder = bool(set(symbols.blocks) - own) or bool(symbols.types)  # other files are known
     for block in blocks:
         checker.block_of(block)
     check_flow(checker, blocks, text)
@@ -81,6 +130,7 @@ class Checker:
         self.current = None
         self.loops = 0
         self.ranges = {}  # FOR counters whose every value is known here: name -> (low, high)
+        self.folder = False  # whether blocks of other files are known (a project folder, not one file alone)
 
     def report(self, pos, message, severity="error"):
         self.found.append({"line": pos[0], "column": pos[1], "severity": severity, "message": message})
@@ -106,6 +156,10 @@ class Checker:
             return ("fb", block)
         if not quoted and key in INSTANCES:
             return ("instance", key)
+        if not quoted and key in SYSTEM_STRUCTS:
+            from .parser import Var
+            return ("struct", {k: Var(SYSTEM_STRUCT_NAMES.get(k, k), t, "MEMBER", (0, 0))
+                               for k, t in SYSTEM_STRUCTS[key].items()})
         return None
 
     def declared_types(self, block):
@@ -126,6 +180,8 @@ class Checker:
         for name, pos in block.duplicates:
             self.report(pos, f"{name} is declared twice", "warning")
         self.declared_types(block)
+        for pos, message in getattr(block, "mistakes", []):
+            self.report(pos, message)
         if block.kind in ("OB", "FB", "FC"):
             for name, pos in block.unquoted:
                 if name.upper() in REFUSED_DECLARATION:
@@ -228,7 +284,15 @@ class Checker:
         if source[0] == "elem":
             if f"{wanted}|{source[1]}" in NOT_ASSIGNABLE["assign"]:
                 self.report(pos, f"{source[1]} cannot be converted implicitly to {wanted}")
+            elif source[1] in REALS and wanted in INTEGERS:  # TIA accepts it (measured); the fraction goes
+                self.report(pos, f"{source[1]} into {wanted}: TIA converts it implicitly and the fraction is lost; "
+                                 f"write ROUND, TRUNC or {source[1].upper()}_TO_{wanted.upper()} to show it is meant", "warning")
+            return
         elif source[0] == "lit":
+            length = getattr(wanted, "length", None)
+            if source[1] == "string" and length is not None and int(source[2]) > length:
+                self.report(pos, f"the text has {int(source[2])} characters; {wanted}[{length}] holds {length}", "warning")
+                return
             sample = representative(source[1], source[2])
             if wanted == "Bool" and source[1] == "Integer" and source[2] not in (0, 1):  # 0 and 1 are Bool values
                 self.report(pos, f"{source[2]} does not fit Bool")
@@ -344,7 +408,19 @@ class Checker:
                     self.call(shown, other, steps[0], required=("VAR_INPUT", "VAR_OUTPUT", "VAR_IN_OUT"))
                     found, rest = self.resolve(other.result), steps[1:]
                 else:
+                    if other.kind == "FB":
+                        self.report(pos, f'{shown} is an FB: call it through an instance, its instance DB '
+                                         f'("{name}_DB"(...)) or a multi-instance (#{name.lower()}(...))')
                     self.arguments(steps[0])
+                    return None
+            elif other is None and not self.symbols.complete and self.folder:
+                # without a tag table the structural check says nothing about quoted names; blocks are known
+                if steps and steps[0][0] == "call":
+                    self.report(pos, f"{shown} is not a block of this folder", "warning")
+                    self.arguments(steps[0])
+                    return None
+                if steps and steps[0][0] == "member":
+                    self.report(pos, f"{shown} is not a DB of this folder (and there is no tag table here)", "warning")
                     return None
         elif steps and steps[0][0] == "call":
             found, rest = self.instruction(key, pos, steps[0]), steps[1:]
@@ -410,7 +486,7 @@ class Checker:
             outputs = INSTANCES[found[1]][2]
             if key in outputs:
                 return ("elem", outputs[key]), member
-            if INSTANCES[found[1]] is TIMER and key not in TIMER[0]:
+            if key not in INSTANCES[found[1]][0]:
                 self.report(pos, f"{shown} has no member {name}")
         elif found[0] == "elem" and found[1] not in ("DTL", "Date_And_Time", "String", "WString", "Void"):
             self.report(pos, f"{shown} is a {found[1]}: it has no member {name}")
@@ -467,7 +543,28 @@ class Checker:
             self.report(step[2], f"the call of {name} needs {', '.join(missing)}")
 
     def instruction(self, key, pos, step):
-        """A standard function; one that is not listed here is left alone."""
+        """A standard function. One not listed is a warning (TIA has more instructions than these tables);
+        a function block called without an instance, or a conversion of no data type, is an error."""
+        if key in INSTANCE_ONLY:
+            self.arguments(step)
+            self.report(pos, f"{key} is a function block: declare an instance (#t : {key if key not in TIMER_TYPES else key + '_TIME'};) "
+                             f"and call #t(...)")
+            return None
+        if key in NAMED:
+            parameters, required, result = NAMED[key]
+            given = set()
+            for name, operator, expression, at in step[1]:
+                self.expression(expression, writing=operator == "=>")
+                if name is None:
+                    self.report(at, f"name the parameters of {key}: {', '.join(parameters)}")
+                    return ("elem", result)
+                if name.upper() not in parameters:
+                    self.report(at, f"{key} has no parameter {name} (it has {', '.join(parameters)})")
+                given.add(name.upper())
+            missing = [p for p in required if p not in given]
+            if missing:
+                self.report(pos, f"the call of {key} needs {', '.join(missing)}")
+            return ("elem", result)
         actual = self.arguments(step)
         kinds = [a[1] if a and a[0] == "elem" else None for a in actual]
         if key in FIXED:
@@ -487,6 +584,15 @@ class Checker:
             if len(actual) != 1:
                 self.report(pos, f"{key} takes 1 parameter, not {len(actual)}")
             return ("elem", ELEMENTARY[target])
+        if target and source and not key.startswith(("CHARS_", "STRG_")):
+            wrong = [part for part in (source, target) if part not in ELEMENTARY]
+            close = difflib.get_close_matches(wrong[0], ELEMENTARY, 1, 0.7) if wrong else []
+            self.report(pos, f"{key}: {wrong[0]} is not a data type" + (f" (did you mean {ELEMENTARY[close[0]]}?)" if close else ""))
+            return None
+        if key not in KNOWN:
+            close = difflib.get_close_matches(key, sorted(KNOWN), 1, 0.8)
+            self.report(pos, f"{key} is not a block of the project nor an instruction this checker knows"
+                             + (f" (did you mean {close[0]}?)" if close else ""), "warning")
         return None
 
 

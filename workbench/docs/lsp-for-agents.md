@@ -66,6 +66,31 @@ Each mistake was made once in real code: the TcpFrame library, its demo, and the
 | a duplicate `UId` in a LAD block | import error | SimaticML structure: unique UIds, wires to existing UIds |
 | any unknown name, when the folder has no tag table | — | name checks are switched off without a tag table. Block and DB names don't need one; only bare tag names do |
 
+## Step 2 done (2026-12-28): 35 of 35 as expected
+
+**Two of the "misses" above were wrong.** TIA's measured rules (`tia_rules.json` lists what TIA refuses) **accept**:
+- Real assigned to an integer (the IEC check is off): now a **warning**, "the fraction is lost; write ROUND, TRUNC or REAL_TO_…";
+- `IF #bool = 1`: 0 and 1 are Bool values to TIA, so no finding is right.
+
+The others now give the severity TIA-like checking should give (`test_agent_probe`, every case and its expected severity):
+
+| Mistake | Now |
+|---|---|
+| `#a = 1;` | error: "= compares: write := to assign" (the parser records it instead of skipping the statement) |
+| unknown conversion (`UDINT_TO_REALX`) | error: "REALX is not a data type (did you mean Real?)" |
+| unknown function otherwise | warning: "not a block of the project nor an instruction this checker knows". A warning, because TIA has more instructions than the catalog |
+| `TON(...)`, `PUT(...)` and other function blocks without an instance | error, with the declaration to write |
+| an FB called by its name | error: "call it through an instance" |
+| a call of a block that doesn't exist, in a folder with a tag table | error (was a warning) |
+| a string literal longer than `String[n]` | warning |
+| TCON, TDISCON, TSEND, TRCV, TSEND_C, TRCV_C | parameters and outputs known: a wrong parameter or member is an error. TCON, TSEND, TRCV and TDISCON were confirmed by the TIA V21 compile of `library/tcpframe` |
+| `TCON_IP_v4`, `IP_V4` | members known (confirmed by the same compile) |
+| Serialize, Deserialize | parameter names checked, all three required |
+| LAD: a UId used twice; a wire to a UId no part has | error |
+| unknown block or DB in a folder without a tag table (a library) | warning: "not a block of this folder" (only when other files are known: a lone file stays quiet) |
+
+The real sources (library, demo, TIA's own `Lamp.xml` and `Main.xml`) give no errors. All 299 tests pass. Plugin 0.4.0.
+
 ## What else an agent needs
 
 1. **Diagnostics for the files an edit breaks.** When Claude renames a UDT member or an FB parameter, the files that use it break. Today the server re-checks only the edited file, so Claude doesn't hear about the others. After a declaration changes, the server should re-check the files that reference it and publish their diagnostics too. Claude Code reports diagnostics across files.
@@ -93,7 +118,7 @@ Each mistake was made once in real code: the TcpFrame library, its demo, and the
 ## Proposed order
 
 1. **Install path and dependent-file diagnostics.** Without these Claude never sees the findings, or sees only some. **Done 2026-12-28** (`test_lsp_dependents`, `test_plugin_copy`).
-2. **The 11 misses,** with the probe turned into a test that must catch all 35. The system-instruction catalog is the largest piece.
+2. **The 11 misses,** with the probe turned into a test that must catch all 35. The system-instruction catalog is the largest piece. **Done 2026-12-28:** 9 real misses fixed, 2 turned out to be accepted by TIA.
 3. **References, workspace symbols, call hierarchy.**
 4. **The verification skill** (the table above), written as a Claude Code skill in the plugin.
 

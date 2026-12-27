@@ -95,7 +95,6 @@ cases = [
 # Not caught, on purpose or until TIA has answered:
 NOT_CAUGHT = {
     "syntax: missing ;": "only before END_FOR; whether TIA accepts that was not measured",
-    "type: Int := Real": "TIA converts implicitly with the IEC check off, as these sources are",
     "type: Time to Int param": "PT := 5: whether TIA accepts an integer for a Time was not measured",
     "rule: output written in two places": "the second write is a constant FALSE in the same block: a reset",
     "db: absolute access into optimized DB": "%DB1: the number of a DB is not in its .db source",
@@ -116,6 +115,12 @@ class FaultTests(unittest.TestCase):
             return {f"{Path(f['file']).name}:{f['line']}: {f['message']}" for f in audit([root])["findings"]}
         finally:
             shutil.rmtree(root)
+
+    def test_int_from_real_is_a_warning_not_an_error(self):
+        # TIA converts implicitly with the IEC check off, as these sources are (measured): so a warning only
+        change = dict((n, c) for n, _, c in cases)["type: Int := Real"]
+        found = self.findings(change) - self.findings()
+        self.assertTrue(found and all("fraction is lost" in f for f in found), found)
 
     def test_each_fault(self):
         clean = self.findings()

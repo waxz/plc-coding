@@ -166,7 +166,10 @@ def check(text, names=None, members=None):
         if body and kind == "quoted" and names and previous != ".":
             name = value[1:-1]
             if name.lower() not in names:
-                report(line, column, f'"{name}" is not in the project', "warning")
+                if following == "(":  # a call: no tag can be called, so with the whole project known it is no block
+                    report(line, column, f'"{name}" is not a block of the project')
+                else:
+                    report(line, column, f'"{name}" is not in the project', "warning")
             elif (following == "." and i + 2 < len(stream) and (members or {}).get(name.lower())
                   and stream[i + 2][1].strip('"').lower() not in members[name.lower()]):
                 report(stream[i + 2][2], stream[i + 2][3], f'"{name}" has no member {stream[i + 2][1]}', "warning")
