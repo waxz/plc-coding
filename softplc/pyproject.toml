@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "softplc"
+version = "0.1.0"
+description = "Run Siemens S7-1500 programs (SCL, LAD from TIA Portal) on any machine: test scripts in simulated time, tags over OPC UA"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "to be decided before release" }
+dependencies = []  # sclang (the SCL/LAD front end) comes from plc-coding's workbench/python until it is released
+
+[project.optional-dependencies]
+opcua = ["asyncua>=1.1"]
+
+[project.scripts]
+softplc = "softplc.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["softplc*"]

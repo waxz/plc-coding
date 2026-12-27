@@ -2,7 +2,7 @@
   "name": "tia-scl",
   "displayName": "TIA SCL",
   "description": "SCL colouring, go to definition, offline checks, and check and compile with TIA Portal",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "publisher": "local",
   "private": true,
   "engines": {
@@ -286,6 +286,30 @@
         "title": "Show Ladder",
         "category": "TIA SCL",
         "icon": "$(type-hierarchy)"
+      },
+      {
+        "command": "tiaScl.softplcCheck",
+        "title": "softplc: Check Program",
+        "category": "TIA SCL",
+        "icon": "$(checklist)"
+      },
+      {
+        "command": "tiaScl.softplcTest",
+        "title": "softplc: Run Tests",
+        "category": "TIA SCL",
+        "icon": "$(run-all)"
+      },
+      {
+        "command": "tiaScl.softplcStart",
+        "title": "softplc: Start",
+        "category": "TIA SCL",
+        "icon": "$(debug-start)"
+      },
+      {
+        "command": "tiaScl.softplcStop",
+        "title": "softplc: Stop",
+        "category": "TIA SCL",
+        "icon": "$(debug-stop)"
       }
     ],
     "menus": {
@@ -308,6 +332,11 @@
         {
           "command": "tiaScl.showLadder",
           "when": "resourceExtname == .xml && resourcePath =~ /[\\\\/]blocks[\\\\/]/",
+          "group": "navigation"
+        },
+        {
+          "command": "tiaScl.softplcTest",
+          "when": "resourceExtname == .plctest || resourceExtname == .txt && resourcePath =~ /[\\\\/]tests[\\\\/]/",
           "group": "navigation"
         }
       ],
@@ -404,6 +433,11 @@
           "command": "tiaScl.showLadder",
           "when": "resourceExtname == .xml && resourcePath =~ /[\\\\/]blocks[\\\\/]/",
           "group": "navigation"
+        },
+        {
+          "command": "tiaScl.softplcTest",
+          "when": "resourceExtname == .plctest || resourceExtname == .txt && resourcePath =~ /[\\\\/]tests[\\\\/]/",
+          "group": "navigation"
         }
       ]
     },
@@ -445,6 +479,11 @@
           "scope": "machine",
           "default": "",
           "description": "Folder of reusable SCL blocks. Empty: library/ of the tools folder."
+        },
+        "tiaScl.softplcPort": {
+          "type": "number",
+          "default": 4841,
+          "description": "Port of softplc's OPC UA server (Start softplc): the program runs on this machine, its tags named as on PLCSIM."
         }
       }
     },

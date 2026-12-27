@@ -1,12 +1,12 @@
 """The bridge's test scripts (set / expect / wait) run in the soft CPU, in simulated time: a "wait 10" takes
 as long as 1000 cycles take to compute, not 10 seconds, and every run gives the same result.
 
-Same script, same result format as PlcService.run (bridge/plc.py), so a script that passes here is then
+Same script, same result format as plc-coding's bridge (PlcService.run), so a script that passes here is then
 run unchanged on PLCSIM and on a real PLC through the bridge.
 """
 import time
 
-from bridge.plc import OPERATORS, _same, parse_script
+from .scripts import OPERATORS, parse_script, same
 
 from .values import Fault, Unsupported
 
@@ -34,7 +34,7 @@ def run(cpu, script):
                     if step["kind"] == "near":
                         ok = isinstance(actual, (int, float)) and abs(actual - step["value"]) <= step["tolerance"]
                     else:
-                        a, e = _same(actual, step["value"])
+                        a, e = same(actual, step["value"])
                         ok = OPERATORS[step["operator"]](a, e)
                     if ok or cpu.now_ms >= end or cpu.state != "RUN":
                         break

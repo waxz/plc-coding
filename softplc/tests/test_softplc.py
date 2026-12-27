@@ -1,20 +1,47 @@
 """softplc: SCL and LAD (through sclang/lad2scl) run on this machine, test scripts in simulated time,
 extensions, and the OPC UA server as PLCSIM names its tags.
 
-    python -m unittest test_softplc
+    python -m unittest discover -s tests       (from the softplc folder)
 """
 import shutil
 import socket
 import tempfile
 import unittest
+import sys
 from pathlib import Path
 
-from softplc import program, script
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from softplc import program, script  # noqa: E402
 from softplc.cpu import Cpu
 from softplc.extensions import Extension
 from softplc.instructions import Block
 
-EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+
+
+def lad_block(parts, wires):
+    """A one-network LAD FC in the shape of a TIA export. wires: [(source, sinks)] with "rail", "@uid"
+    (an operand), "uid.pin" (a part's pin)."""
+    def end(text):
+        if text == "rail":
+            return "<Powerrail />"
+        if text.startswith("@"):
+            return f'<IdentCon UId="{text[1:]}" />'
+        uid, pin = text.split(".")
+        return f'<NameCon UId="{uid}" Name="{pin}" />'
+    body = "".join(f'<Wire UId="{500 + n}">{end(source)}{"".join(end(s) for s in sinks)}</Wire>'
+                   for n, (source, sinks) in enumerate(wires))
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+<Document><SW.Blocks.FC ID="0"><AttributeList><Name>T</Name><ProgrammingLanguage>LAD</ProgrammingLanguage></AttributeList>
+<ObjectList><SW.Blocks.CompileUnit ID="1" CompositionName="CompileUnits"><AttributeList><NetworkSource>
+<FlgNet><Parts>{parts}</Parts><Wires>{body}</Wires></FlgNet></NetworkSource>
+<ProgrammingLanguage>LAD</ProgrammingLanguage></AttributeList></SW.Blocks.CompileUnit></ObjectList>
+</SW.Blocks.FC></Document>"""
+
+
+def member(uid, db, name):
+    return (f'<Access Scope="GlobalVariable" UId="{uid}"><Symbol><Component Name="{db}" />'
+            f'<Component Name="{name}" /></Symbol></Access>')
 
 try:
     import asyncua  # noqa: F401
@@ -163,18 +190,14 @@ class LadderTests(unittest.TestCase):
         self.assertEqual('"Status".lamp := "Motor_DB".running;', loaded.blocks["LAMP"].scl.splitlines()[-1])
 
     def test_a_latch_a_fork_and_an_edge(self):
-        import test_ladder_draw as t
-        xml = t.block(t.tag(1, "start") + t.tag(2, "stop") + t.tag(3, "run") + t.tag(4, "pulse") + t.tag(5, "mem") +
-                      t.tag(6, "run") +
+        text = lad_block(member(1, "L", "start") + member(2, "L", "stop") + member(3, "L", "run") +
+                         member(4, "L", "pulse") + member(5, "L", "mem") + member(6, "L", "run") +
                       '<Part Name="Contact" UId="10" /><Part Name="Contact" UId="11" /><Part Name="O" UId="12">'
                       '<TemplateValue Name="Card">2</TemplateValue></Part><Part Name="Contact" UId="13"><Negated Name="operand" />'
                       '</Part><Part Name="Coil" UId="14" /><Part Name="PCoil" UId="15" />',
                       [("rail", ["10.in", "11.in"]), ("@1", ["10.operand"]), ("@6", ["11.operand"]),
                        ("10.out", ["12.in1"]), ("11.out", ["12.in2"]), ("12.out", ["13.in"]), ("@2", ["13.operand"]),
                        ("13.out", ["14.in", "15.in"]), ("@3", ["14.operand"]), ("@4", ["15.operand"]), ("@5", ["15.bit"])])
-        text = xml.decode().replace('Scope="GlobalVariable"', 'Scope="GlobalVariable"')
-        # the tags are members of DB "L": the LAD block names them "L".x
-        text = text.replace('<Component Name="', '<Component Name="L" /><Component Name="')
         files = {"L.db": 'DATA_BLOCK "L"\nNON_RETAIN\n VAR start : Bool; stop : Bool; run : Bool; pulse : Bool; mem : Bool; END_VAR\n'
                          'BEGIN\nEND_DATA_BLOCK\n',
                  "T.xml": text, "Main.scl": 'ORGANIZATION_BLOCK "Main"\nBEGIN\n"T"();\nEND_ORGANIZATION_BLOCK\n'}
@@ -253,25 +276,29 @@ class ExtensionTests(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_OPCUA, "asyncua is not installed")
 class OpcUaTests(unittest.TestCase):
-    def test_the_bridges_client_reads_and_writes_as_on_plcsim(self):
-        from bridge.plc import OpcUaLink
-        from softplc.opcua import Server
+    def test_a_client_reads_and_writes_by_plcsim_names(self):
+        from asyncua import ua
+        from asyncua.sync import Client
+        from softplc.opcua import SIEMENS_URI, Server
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
         cpu = Cpu(program.load(EXAMPLES / "bridge-test")).start()
         server = Server(cpu, port=port, say=lambda text: None).start()
-        link = OpcUaLink("127.0.0.1", port=port)
+        client = Client(f"opc.tcp://127.0.0.1:{port}")
+        client.connect()
         try:
-            self.assertEqual(600, link.read(['"Cmd".setpoint'])['"Cmd".setpoint'])
-            link.write({'"Cmd".start': True})
+            index = client.get_namespace_index(SIEMENS_URI)
+            node = lambda name: client.get_node(ua.NodeId(name, index))  # noqa: E731
+            self.assertEqual(600, node('"Cmd"."setpoint"').read_value())
+            node('"Cmd"."start"').write_data_value(ua.DataValue(ua.Variant(True, ua.VariantType.Boolean)))
             import time
             deadline = time.monotonic() + 5
-            while time.monotonic() < deadline and not link.read(['"Motor_DB".running'])['"Motor_DB".running']:
+            while time.monotonic() < deadline and not node('"Motor_DB"."running"').read_value():
                 time.sleep(0.05)
-            self.assertTrue(link.read(['"Status".lamp'])['"Status".lamp'])
+            self.assertTrue(node('"Status"."lamp"').read_value())
         finally:
-            link.close()
+            client.disconnect()
             server.stop()
 
 

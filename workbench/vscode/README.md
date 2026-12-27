@@ -65,6 +65,15 @@ Open a LAD block's `.xml` (under `blocks/`) and press **Show Ladder** in the edi
 - **Click** an element or a finding to go to its line in the XML.
 - Redrawn when the file is saved. FBD networks are shown as text only for now.
 
+## softplc: run the program on this machine
+
+The side bar's **softplc (this machine)** section runs the open folder's program with [softplc](../../softplc/README.md): SCL as written, and LAD translated to SCL. No TIA, no PLC.
+- **Check program:** what loads, what is refused (named), the OB order, and one cycle.
+- **Run all tests,** or ▶ on one script (`tests/*.txt`, `*.plctest`; the same `set / expect / wait` scripts the bridge runs on PLCSIM). They run in simulated time, so a 10 s script takes milliseconds. A failing step is marked on its line.
+- **Start / Stop:** runs in real time, with the tags over OPC UA at `opc.tcp://127.0.0.1:4841` (setting `tiaScl.softplcPort`), named as on PLCSIM.
+
+A pass here is a first check. The TIA compile and PLCSIM are still the checks before a real PLC.
+
 ## Tags, watch table and trends
 
 They are pages of the project viewer: open them from **TIA Project** in the side bar, or from the

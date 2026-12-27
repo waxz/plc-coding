@@ -1,0 +1,9 @@
+ORGANIZATION_BLOCK "Cycle"
+TITLE = Calls the motor and the lamp every cycle (plc-coding bridge test)
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+
+BEGIN
+   "Motor_DB"(start := "Cmd".start, stop := "Cmd".stop, setpoint := "Cmd".setpoint);
+   "Lamp"();
+END_ORGANIZATION_BLOCK

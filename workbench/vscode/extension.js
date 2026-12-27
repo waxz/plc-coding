@@ -13,6 +13,7 @@ const compareView = require("./compare");
 const reports = require("./report");
 const online = require("./online");
 const ladder = require("./ladder");
+const softplc = require("./softplc");
 
 let audited, output, live, tiaProblems, server, refresh = () => {}, busy = false;
 
@@ -825,10 +826,12 @@ function views(context) {
     vscode.commands.registerCommand("tiaScl.openProject", async file => { await useProject(context, file); projects.refresh(); }),
     vscode.commands.registerCommand("tiaScl.refreshProjects", () => projects.refresh()),
     vscode.commands.registerCommand("tiaScl.refreshStatus", () => plcStatus.refresh()));
+  const soft = softplc.register(context, { start, bridge, output });
   context.subscriptions.push(vscode.window.registerTreeDataProvider("tiaScl.main", new Sections([
     { id: "status", label: "PLC Status", icon: "pulse", open: true, provider: plcStatus },
     { id: "online", label: "Online", icon: "plug", open: true, provider: connection },
     { id: "project", label: "TIA Project", icon: "server-environment", open: true, provider: project },
+    { id: "softplc", label: "softplc (this machine)", icon: "vm", open: true, provider: soft },
     { id: "projects", label: "Projects on TIA PC", icon: "cloud", open: false, provider: projects, context: "projectsSection" },
     { id: "source", label: "TIA Source", icon: "repo", open: true, provider: source, context: "sourceSection" },
     { id: "library", label: "Library", icon: "library", open: false, provider: library },

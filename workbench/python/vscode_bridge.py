@@ -25,7 +25,12 @@ for a person to confirm at that PC.
     python -I vscode_bridge.py resolve --root DIR --take mine|tia FILE   (does not start TIA)
     python -I vscode_bridge.py stage   --root DIR [--overwrite] FILE     (does not start TIA)
 
-All but lsp print one JSON object per line: {"log": text} while they work, then
+softplc (plc-coding/softplc), on this machine, no TIA, no PLC:
+    python -I vscode_bridge.py softplc check --root DIR
+    python -I vscode_bridge.py softplc test --root DIR SCRIPT...    (simulated time)
+    python -I vscode_bridge.py softplc serve --root DIR --port N    (real time, OPC UA; text lines, until stopped)
+
+All but lsp and softplc serve print one JSON object per line: {"log": text} while they work, then
 {"result": {...}} or {"error": text}. Only push saves the project (see project_sync); nothing
 downloads to a PLC.
 """
@@ -170,6 +175,8 @@ def run(arguments, say):
     if arguments.command == "settings-push":
         import tia_project
         return tia_project.push_settings(arguments.project, arguments.root, arguments.device, say)
+    if arguments.command == "softplc":
+        return softplc(arguments, say)
     if arguments.command == "ladder":  # offline: the drawing of a LAD block, for the ladder view
         from sclang.ladder_draw import drawing
         return drawing(Path(arguments.file).read_bytes())
@@ -228,6 +235,61 @@ def run(arguments, say):
     found = findings(result["messages"], begin_lines(files + others))
     return {"errors": result["errors"], "warnings": result["warnings"], "findings": found,
             "messages": result["messages"]}
+
+
+def softplc_package():
+    """softplc lives beside the workbench (plc-coding/softplc), or where SOFTPLC_PATH says, or installed."""
+    try:
+        import softplc  # noqa: F401
+        return
+    except ImportError:
+        pass
+    for folder in (os.environ.get("SOFTPLC_PATH", ""), Path(__file__).resolve().parents[2] / "softplc"):
+        if folder and (Path(folder) / "softplc" / "__init__.py").is_file():
+            sys.path.append(str(folder))
+            return
+    raise ValueError("softplc not found: set SOFTPLC_PATH to the folder that holds the softplc package")
+
+
+def softplc(arguments, say):
+    """The project folder run on this machine: check (what loads, one cycle) or test scripts in simulated time."""
+    softplc_package()
+    from softplc import program, script
+    from softplc.__main__ import _settings
+    from softplc.cpu import Cpu
+
+    class Options:
+        extension, cycle = None, None
+
+    def fresh():
+        loaded = program.load(arguments.root)
+        extensions, cycle, obs = _settings(arguments.root, Options)
+        if str(Path(arguments.root).resolve()) not in sys.path:
+            sys.path.append(str(Path(arguments.root).resolve()))
+        return loaded, Cpu(loaded, extensions=extensions, cycle_ms=cycle, obs=obs)
+
+    say("Loading the project folder…")
+    loaded, cpu = fresh()
+    schedule = cpu.obs()
+    summary = {"blocks": sorted(b.name for b in loaded.blocks.values()), "types": len(loaded.types),
+               "tags": len(loaded.tags), "problems": loaded.problems, "cycle_ms": cpu.cycle_ms,
+               "obs": {"startup": [b.name for b in schedule["startup"]], "cycle": [b.name for b in schedule["cycle"]],
+                       "cyclic": [[b.name, ms] for b, ms in schedule["cyclic"]]}}
+    if arguments.action == "check":
+        cpu.start()
+        cpu.cycle()
+        return {**summary, "state": cpu.state, "reason": cpu.reason}
+    results = []
+    for path in arguments.scripts:
+        say(f"Running {Path(path).name}…")
+        loaded, cpu = fresh()  # every script starts from a cold start
+        cpu.start()
+        try:
+            found = script.run(cpu, Path(path).read_text(encoding="utf-8"))
+        except ValueError as error:  # the script itself is wrong
+            found = {"passed": False, "results": [], "error": str(error)}
+        results.append({"script": str(Path(path).resolve()), **found, "state": cpu.state, "reason": cpu.reason})
+    return {**summary, "scripts": results}
 
 
 def plcsim(action, name):
@@ -430,6 +492,11 @@ def parser():
         command.add_argument("--project", required=True)
         command.add_argument("--root", required=True)
         command.add_argument("--device")
+    command = commands.add_parser("softplc")
+    command.add_argument("action", choices=("check", "test", "serve"))
+    command.add_argument("--root", required=True)
+    command.add_argument("--port", type=int, default=4841)
+    command.add_argument("scripts", nargs="*")
     command = commands.add_parser("ladder")
     command.add_argument("--file", required=True)
     command = commands.add_parser("roundtrip")
@@ -489,6 +556,10 @@ def main(argv):
         return web(arguments.project)
     if arguments.command == "monitor":
         return monitor(arguments.address)
+    if arguments.command == "softplc" and arguments.action == "serve":
+        softplc_package()
+        from softplc.__main__ import main as softplc_main
+        return softplc_main(["serve", arguments.root, "--port", str(arguments.port)])
 
     def emit(**message):
         print(json.dumps(message), flush=True)  # ASCII only, so no console code page can spoil it

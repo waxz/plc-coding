@@ -96,12 +96,17 @@ def main(argv=None):
     if cpu.state != "RUN":
         print(f"STOP: {cpu.reason}", file=sys.stderr)
         return 1
-    server = Server(cpu, arguments.host, arguments.port).start()
+    try:
+        server = Server(cpu, arguments.host, arguments.port, say=lambda text: print(text, flush=True)).start()
+    except (RuntimeError, OSError) as error:
+        print(f"STOP: {error}", flush=True)
+        return 1
     try:
         while True:
             time.sleep(1)
             if cpu.state != "RUN":
-                print(f"STOP: {cpu.reason}", file=sys.stderr)
+                print(f"STOP: {cpu.reason}", flush=True)
+                break
     except KeyboardInterrupt:
         pass
     finally:

@@ -9,6 +9,7 @@ The research material is from public vendor documentation and public forums, rea
 | Folder | What is in it |
 |---|---|
 | [`workbench/`](workbench/) | **The prototype** (merged from `tia-dev`, history kept): `tia.exe`, a command line over TIA Portal V21 Openness (C#), its Python API, the offline SCL checker and language server `sclang`, the VS Code extension, and a web monitor. See [`workbench/README.md`](workbench/README.md) |
+| [`softplc/`](softplc/) | **A soft PLC for TIA projects**, kept apart so it can be released on its own: it runs a project folder's SCL, and LAD translated to SCL, on any machine. Test scripts run in simulated time, tags are served over OPC UA as PLCSIM names them, and extensions add plant models, devices and technology objects. A first check before TIA and PLCSIM. See [`softplc/README.md`](softplc/README.md) |
 | [`docs/`](docs/) | **The GitHub Pages site**: every report as a web page (start at [`docs/index.md`](docs/index.md)) |
 | [`slides/`](slides/) | **Slide source**: `deck.md` (Markdown) and `deck.typ` (Typst), built into [`docs/slides/`](docs/slides/) (HTML viewer and PDF) by `build.py` |
 | [`docs/reports/`](docs/reports/) | Technical due-diligence reports on TIA MCP (Beneš Automation), T-IA Connect, AnyAutomation Studio and Coilmind (each compared with TIA MCP), plus a cross-product note on workflow, roles and assurance |

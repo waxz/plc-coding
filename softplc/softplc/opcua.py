@@ -1,6 +1,6 @@
 """The soft CPU's tags over OPC UA, named as an S7-1500 names them: namespace
 http://www.siemens.com/simatic-s7-opcua, NodeIds such as ns=N;s="Cmd"."start". bridge/plc.py's
-OpcUaLink, the web monitor and the test scripts then reach it as they reach PLCSIM or a PLC.
+OpcUaLink (plc-coding), the web monitor and the test scripts then reach it as they reach PLCSIM or a PLC.
 
 The CPU runs in real time here (one cycle per cycle time, by the wall clock). A value a client writes is
 taken over before the next cycle; the CPU's values are published after each cycle.
@@ -8,7 +8,7 @@ taken over before the next cycle; the CPU's values are published after each cycl
 import threading
 import time
 
-from bridge.plc import SIEMENS_URI
+SIEMENS_URI = "http://www.siemens.com/simatic-s7-opcua"  # where an S7-1500 keeps its tags
 
 TYPES = {"Bool": "Boolean", "SInt": "SByte", "Int": "Int16", "DInt": "Int32", "LInt": "Int64",
          "USInt": "Byte", "UInt": "UInt16", "UDInt": "UInt32", "ULInt": "UInt64", "Byte": "Byte",
@@ -23,8 +23,12 @@ class Server:
         self.stopping = False
 
     def start(self):
-        from asyncua import ua
-        from asyncua.sync import Server as UaServer  # its own event loop thread, as tested in test_plc
+        try:
+            from asyncua import ua
+            from asyncua.sync import Server as UaServer  # runs its own event loop thread
+        except ImportError:
+            raise RuntimeError("serving over OPC UA needs asyncua: pip install asyncua "
+                               "(check and test run without it)") from None
         server = UaServer()
         server.set_endpoint(f"opc.tcp://{self.host}:{self.port}/")
         server.set_server_name("plc-coding softplc")
