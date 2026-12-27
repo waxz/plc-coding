@@ -191,6 +191,8 @@ python -m bridge test  $B --address 192.168.0.130 tests/start_stop.txt          
 
 `-RemoteApproval open` takes answers without a code. Anyone with the bridge's tokens can then allow, an AI agent on the editor's machine included.
 
+**Who is asked:** by default (`-Confirm all`) every download and write needs a person, PLCSIM included. Start the bridge with `-Confirm real` to let PLCSIM go ahead for fast simulator runs; real PLCs, a lab PLC included, are always confirmed.
+
 **Check the safety:**
 - a write or download to an address that **no** PLCSIM instance owns must bring up the window on the PC;
 - **Deny** must give `denied: ...` here, with nothing changed.

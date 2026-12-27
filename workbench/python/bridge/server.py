@@ -425,6 +425,9 @@ def main(argv=None):
     parser.add_argument("--downloads", action="store_true",
                         help="allow downloads: to PLCSIM directly, to a real PLC only after a person confirms here")
     parser.add_argument("--no-plc", action="store_true", help="no tag access (OPC UA, S7) through the bridge")
+    parser.add_argument("--confirm", choices=("all", "real"), default="all",
+                        help="who needs a person's confirmation for downloads and writes: all (every PLC, PLCSIM included: "
+                             "the default) or real (PLCSIM goes ahead, for fast simulator runs)")
     parser.add_argument("--remote-approval", choices=("off", "totp", "open"), default="off",
                         help="whether the editor may answer a confirmation for a real PLC: off (only this PC's window), "
                              "totp (with the code of an authenticator app on the person's phone: an AI agent on the "
@@ -454,8 +457,9 @@ def main(argv=None):
                              f"create it with: python -m bridge.totp new {arguments.totp_file}")
         board = ApprovalBoard(default_approver(), arguments.remote_approval, secret,
                               log=lambda text: print(time.strftime("%H:%M:%S ") + text, file=sys.stderr, flush=True))
-        plc = PlcService(approver=board)
-        print(f"tag access on; confirmation for a real PLC: this PC's window"
+        plc = PlcService(approver=board, confirm=arguments.confirm)
+        print(f"tag access on; confirmed by a person: {'every PLC, PLCSIM included' if arguments.confirm == 'all' else 'real PLCs (PLCSIM goes ahead)'}; "
+              f"where: this PC's window"
               + {"off": "", "totp": ", or the editor with the code from the authenticator app",
                  "open": ", or the editor WITHOUT a code (anyone with the bridge's tokens, AI agents included)"}[arguments.remote_approval],
               file=sys.stderr)

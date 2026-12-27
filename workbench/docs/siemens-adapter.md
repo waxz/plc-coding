@@ -189,6 +189,8 @@ wait 0.5
 ```
 For a real PLC, a script that writes asks once, and the grant then covers the script's writes for 10 minutes.
 
+**Who is asked** (`--confirm`, set on the PC only): `all` (the default) asks a person for every download and write, PLCSIM included, so the simulator behaves like the real machine. `real` lets PLCSIM go ahead and confirms only real PLCs, for fast simulator runs. A real PLC in the lab gets no exception: it is a real PLC.
+
 **Which target is which** (`Targets.kind`): **where Windows sends the traffic** decides, not the interface a request names. On the first deployment, `tia reach` went online with the same PLCSIM instance through all four adapters (PLCSIM, loopback, Wi-Fi, VPN), because Windows routes IP by address. So:
 - **PLCSIM:** a running instance owns the address (`plcsim.ps1 list`), **and** `Find-NetRoute` sends that address to the PLCSIM virtual adapter, or to the loopback adapter while it is not bridged to a network.
 - **The softbus interface `PLCSIM`:** always PLCSIM. It is not IP.

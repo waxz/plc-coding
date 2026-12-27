@@ -21,7 +21,8 @@ param(
     [string] $Settings = (Join-Path $env:LOCALAPPDATA 'plc-coding\bridge.json'),
     [int] $Idle = 600,
     [switch] $Downloads,
-    [ValidateSet('off', 'totp', 'open')] [string] $RemoteApproval = 'off'
+    [ValidateSet('off', 'totp', 'open')] [string] $RemoteApproval = 'off',
+    [ValidateSet('all', 'real')] [string] $Confirm = 'all'
 )
 $ErrorActionPreference = 'Stop'
 if (-not (Test-Path $Settings)) { throw "$Settings not found: run build-windows.ps1 first." }
@@ -40,7 +41,8 @@ Push-Location (Join-Path (Split-Path $PSScriptRoot -Parent) 'python')
 try {
     Write-Host "bridge: http://127.0.0.1:$($config.port)  tia: $($config.exe)  roots: $($config.root)"
     Write-Host "Ctrl+C stops it. Writes to a real PLC wait for you to confirm in a window on this screen."
-    $extra = @('--remote-approval', $RemoteApproval)
+    $extra = @('--remote-approval', $RemoteApproval, '--confirm', $Confirm)
+    if ($Confirm -eq 'real') { Write-Host "PLCSIM goes ahead without confirmation (-Confirm real); real PLCs are still confirmed." -ForegroundColor Yellow }
     if ($RemoteApproval -eq 'totp') {
         $totp = Join-Path $env:LOCALAPPDATA 'plc-coding\approval.totp'
         if (-not (Test-Path $totp)) {

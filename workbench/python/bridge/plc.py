@@ -63,7 +63,7 @@ class DesktopApprover:
         root.title("plc-coding: confirm a change to a real PLC")
         root.attributes("-topmost", True)
         verb = "Download to" if request.get("action") == "download" else "Write to"
-        tk.Label(root, text=f"{verb} the real PLC at {request['address']}?",
+        tk.Label(root, text=f"{verb} the {request.get('target', 'real PLC')} at {request['address']}?",
                  font=("Segoe UI", 12, "bold")).pack(padx=16, pady=(16, 8), anchor="w")
         lines = request.get("command") or "\n".join(f"{k}: {v}" for k, v in request.items())
         height = min(max(lines.count("\n") + 1, 3), 20)
@@ -502,7 +502,13 @@ class Connection:
 
 
 class PlcService:
-    def __init__(self, targets=None, approver=None, opener=open_link, poll=0.02):
+    def __init__(self, targets=None, approver=None, opener=open_link, poll=0.02, confirm="all"):
+        """confirm: "all" - a person confirms every download and write, PLCSIM included (the default: a
+        simulator then behaves like a real PLC, and a lab PLC is simply a real one); "real" - PLCSIM goes
+        ahead, only real PLCs are confirmed (for fast simulator runs)."""
+        if confirm not in ("all", "real"):
+            raise ValueError("confirm: all or real")
+        self.confirm = confirm
         self.targets = targets or Targets()
         self.approver = approver or NoPerson()
         self.opener = opener
@@ -516,7 +522,7 @@ class PlcService:
     def state(self, address, rack=0, slot=1):
         """{state: RUN | STOP | ?, kind, instance?, error?} of the PLC at the address. Read only."""
         kind = self.targets.kind(address)
-        found = {"address": address, "kind": kind}
+        found = {"address": address, "kind": kind, "confirm": self.needs_person(kind)}
         instance = next((i for i in self.instances() if address in i.get("addresses", [])), None)
         if kind == "plcsim" and instance:
             found.update(state=str(instance.get("state", "?")).upper(), instance=instance.get("name"))
@@ -603,8 +609,15 @@ class PlcService:
     def read(self, key, tags):
         return self._get(key).link.read(list(tags))
 
+    def needs_person(self, kind):
+        return self.confirm == "all" or kind != "plcsim"
+
+    @staticmethod
+    def _what(kind):
+        return "PLCSIM simulator" if kind == "plcsim" else "real PLC"
+
     def _may_write(self, connection, what):
-        if connection.kind == "plcsim" or connection.granted_until > time.monotonic():
+        if not self.needs_person(connection.kind) or connection.granted_until > time.monotonic():
             return
         try:  # what the PLC holds now, so the person sees the change, not only the new value
             now = connection.link.read(list(what))
@@ -613,7 +626,7 @@ class PlcService:
         lines = [f"{connection.protocol} write to {connection.address}:"]
         lines += [f"  {tag}: {json.dumps(now.get(tag, '?'))} -> {json.dumps(value)}" for tag, value in what.items()]
         decision = self.approver.ask({"action": "write", "address": connection.address, "protocol": connection.protocol,
-                                      "values": what, "command": "\n".join(lines)})
+                                      "target": self._what(connection.kind), "values": what, "command": "\n".join(lines)})
         if decision.get("scope") == "session":
             connection.granted_until = time.monotonic() + 60 * decision.get("minutes", 10)
 
@@ -627,11 +640,12 @@ class PlcService:
         connection = self._get(key)
         steps = parse_script(script)
         sets = [f"{s['name']} = {s['value']}" for s in steps if s["kind"] == "set"]  # every write, in order
-        if sets and connection.kind == "real" and connection.granted_until <= time.monotonic():
+        if sets and self.needs_person(connection.kind) and connection.granted_until <= time.monotonic():
             command = "\n".join([f"{connection.protocol} test script on {connection.address}; it writes:"] +
                                 [f"  line {s['line']}: {s['name']} = {json.dumps(s['value'])}" for s in steps if s["kind"] == "set"] +
                                 ["", "the whole script:"] + [f"  {s['line']:>3}  {s['text']}" for s in steps])
             decision = self.approver.ask({"action": "write", "address": connection.address, "protocol": connection.protocol,
+                                          "target": self._what(connection.kind),
                                           "values": "a test script writing " + ", ".join(sets), "command": command})
             if decision.get("scope") == "session":  # "these values only" covers this script and nothing after it
                 connection.granted_until = time.monotonic() + 60 * decision.get("minutes", 10)
@@ -679,8 +693,9 @@ class PlcService:
             self.disconnect(key)
 
     def confirm_download(self, details):
-        """Raises Denied unless the target is PLCSIM or a person confirms."""
-        if self.targets.kind(details["address"], details.get("interface")) == "plcsim":
+        """Raises Denied unless a person confirms, or the target is PLCSIM and confirm is "real"."""
+        kind = self.targets.kind(details["address"], details.get("interface"))
+        if not self.needs_person(kind):
             return "plcsim"
-        self.approver.ask({"action": "download", **details})
-        return "real, confirmed"
+        self.approver.ask({"action": "download", "target": self._what(kind), **details})
+        return f"{kind}, confirmed"

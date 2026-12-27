@@ -29,8 +29,10 @@ The reports were exported from editable documents. Diagrams are kept as text, an
 
 | Target | Read | Write tags | Download |
 |---|---|---|---|
-| **PLCSIM Advanced** instance on the TIA PC | yes | yes | yes, through the HTTP bridge started with `--downloads` |
-| **Real PLC** | yes | only after **a person confirms at the TIA PC** | only after **a person confirms at the TIA PC** |
+| **Real PLC**, a lab PLC included | yes | only after **a person confirms** | only after **a person confirms** |
+| **PLCSIM Advanced** instance on the TIA PC | yes | the same as a real PLC (bridge default `--confirm all`); with `--confirm real`, without asking | the same; downloads need the bridge started with `--downloads` |
+
+PLCSIM is treated like a real PLC by default, so tests behave as they would on the machine. A real PLC kept in the lab for testing is simply a real PLC.
 
 A person confirms in a window on the Windows PC's own screen. It shows exactly what will run: each tag with its current and new value, every write of a script, or the project, PLC, address and complete tia-cli command of a download. **Allow** or **Deny**: Deny has the focus, and Esc, closing the window, or no answer within 5 minutes all refuse. The confirmation cannot be given over the bridge, so neither a remote client nor an AI assistant can approve its own request. For writes, the person may allow a single write or all writes on that connection for 10 minutes.
 

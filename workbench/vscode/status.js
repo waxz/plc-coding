@@ -45,7 +45,8 @@ class Status {
         s?.error ? `Could not read the state: ${s.error}` : "Operating state, read every few seconds (read only)."));
       if (s?.kind) rows.push(row(s.kind === "plcsim" ? "Simulator" : "Real PLC",
         icon(s.kind === "plcsim" ? "vm" : "warning", s.kind === "plcsim" ? undefined : "problemsWarningIcon.foreground"),
-        s.kind === "plcsim" ? "downloads and writes go ahead" : "a person confirms every download and write"));
+        s.confirm === false ? "downloads and writes go ahead" : "a person confirms every download and write",
+        s.confirm === false ? "The bridge runs with --confirm real: PLCSIM goes ahead." : "The bridge asks a person for every download and write to this PLC."));
     }
     const url = this.deps.bridgeUrl();
     rows.push(row(url ? `Bridge ${url.replace(/^https?:\/\//, "")}` : "TIA Portal on this machine", icon(url ? "cloud" : "server"),
@@ -124,7 +125,7 @@ class Status {
       const detail = (request.command || JSON.stringify(request, null, 1))
         + (approval.needs_code ? "\n\nAllowing needs the 6-digit code from the authenticator app on your phone." : "")
         + "\n\nThe same request is shown on the TIA PC's screen; the first answer decides.";
-      const choice = await vscode.window.showWarningMessage(`${verb} the real PLC at ${request.address}?`,
+      const choice = await vscode.window.showWarningMessage(`${verb} the ${request.target || "real PLC"} at ${request.address}?`,
         { modal: true, detail }, ...buttons);
       if (!choice) return this.send({ id: approval.id, allow: false });
       const scope = choice === "Allow" ? "once" : "session";

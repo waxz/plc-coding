@@ -149,7 +149,7 @@ class MonitorTests(unittest.TestCase):
 
         self.link = Link()
         self.service = PlcService(Targets(lambda: SIM, loopback_isolated=lambda a: True, route=lambda a: "Loopback"),
-                                  self.board, opener=lambda p, a, o: self.link)
+                                  self.board, opener=lambda p, a, o: self.link, confirm="real")
         self.bridge = Bridge(tia_starter(None, str(self.here / "windows"), command=[sys.executable, FAKE]),
                              self.token, plc=self.service)
         self.server = make_server(self.bridge, port=0)
@@ -177,7 +177,7 @@ class MonitorTests(unittest.TestCase):
         monitor.start()
         try:
             state = self.wait_for(messages, "state")
-            self.assertEqual({"address": "192.168.0.1", "kind": "plcsim", "state": "RUN", "instance": "sim1"}, state)
+            self.assertEqual({"address": "192.168.0.1", "kind": "plcsim", "confirm": False, "state": "RUN", "instance": "sim1"}, state)
             # a write to a real PLC, from another process of the editor: it waits for a person
             outcome = {}
 

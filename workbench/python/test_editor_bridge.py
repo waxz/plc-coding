@@ -48,7 +48,7 @@ class EditorBridgeTests(unittest.TestCase):
         self.token = secrets.token_urlsafe(32)
         self.link = FakeLink()
         self.service = PlcService(Targets(lambda: SIM, loopback_isolated=lambda a: True, route=lambda a: "Loopback"),
-                                  opener=lambda p, a, o: self.link)
+                                  opener=lambda p, a, o: self.link, confirm="real")
         self.service._plcsim = staticmethod(lambda action, name: [dict(SIM[0], state="Stop" if action == "stop" else "Run")])
         self.bridge = Bridge(tia_starter(None, str(self.here / "windows"), command=[sys.executable, FAKE], downloads=True),
                              self.token, plc=self.service, downloads=True, roots=[self.here / "projects"])

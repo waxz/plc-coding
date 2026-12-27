@@ -100,7 +100,7 @@ class TargetTests(unittest.TestCase):
 
 class ServiceTests(unittest.TestCase):
     def service(self, person, link):
-        return PlcService(Targets(lambda: SIM, loopback_isolated=lambda a: True, route=lambda a: "Loopback"), person, opener=lambda protocol, address, options: link, poll=0.001)
+        return PlcService(Targets(lambda: SIM, loopback_isolated=lambda a: True, route=lambda a: "Loopback"), person, opener=lambda protocol, address, options: link, poll=0.001, confirm="real")
 
     def test_a_simulator_is_written_without_asking(self):
         person, link = Person(), FakeLink()
@@ -132,6 +132,26 @@ class ServiceTests(unittest.TestCase):
             service.run(key, 'set "Cmd".start = true\nexpect "Rig".running == true within 2')
         self.assertIn('line 1: "Cmd".start = true', person.asked[1]["command"])
         self.assertIn('expect "Rig".running == true within 2', person.asked[1]["command"])
+
+    def test_confirm_all_treats_plcsim_like_a_real_plc(self):
+        person, link = Person(allow=False), FakeLink({'"Cmd".setpoint': 600})
+        service = PlcService(Targets(lambda: SIM, loopback_isolated=lambda a: True, route=lambda a: "Loopback"), person,
+                             opener=lambda p, a, o: link, poll=0.001)  # confirm="all" is the default
+        found = service.connect("opcua", "192.168.0.1")
+        self.assertEqual(("plcsim", True), (found["kind"], service.needs_person(found["kind"])))
+        with self.assertRaises(Denied):
+            service.write(found["id"], {'"Cmd".setpoint': 601})
+        self.assertEqual("PLCSIM simulator", person.asked[0]["target"])
+        with self.assertRaises(Denied):
+            service.run(found["id"], 'set "Cmd".start = true')
+        with self.assertRaises(Denied):
+            service.confirm_download({"address": "192.168.0.1", "interface": "PLCSIM", "device": "PLC_1"})
+        self.assertEqual([], link.writes)
+        person.allow = True
+        self.assertEqual("plcsim, confirmed",
+                         service.confirm_download({"address": "192.168.0.1", "interface": "PLCSIM", "device": "PLC_1"}))
+        with self.assertRaises(ValueError):
+            PlcService(confirm="nobody")
 
     def test_a_session_grant_covers_later_writes(self):
         person, link = Person(scope="session"), FakeLink()
@@ -184,7 +204,7 @@ class ServiceTests(unittest.TestCase):
 
     def test_a_url_cannot_lead_past_the_checked_address(self):
         opened = []
-        service = PlcService(Targets(lambda: SIM, loopback_isolated=lambda a: True, route=lambda a: "Loopback"), NoPerson(), opener=lambda *a: opened.append(a) or FakeLink())
+        service = PlcService(Targets(lambda: SIM, loopback_isolated=lambda a: True, route=lambda a: "Loopback"), NoPerson(), opener=lambda *a: opened.append(a) or FakeLink(), confirm="real")
         for url in ("opc.tcp://192.168.0.50:4840", "opc.tcp://192.168.0.1@192.168.0.50:4840", "192.168.0.50"):
             with self.assertRaises(ValueError, msg=url):
                 service.connect("opcua", "192.168.0.1", url=url)
@@ -275,7 +295,7 @@ class OverTheBridgeTests(unittest.TestCase):
         self.link = FakeLink({'"Rig".speed': 600})
         self.route = "Microsoft KM-TEST Loopback Adapter"  # where Windows sends traffic to the PLC's address
         self.service = PlcService(Targets(lambda: SIM, loopback_isolated=lambda a: True, route=lambda a: self.route),
-                                  self.person, opener=lambda p, a, o: self.link, poll=0.001)
+                                  self.person, opener=lambda p, a, o: self.link, poll=0.001, confirm="real")
 
     def tearDown(self):
         self.server.shutdown()
