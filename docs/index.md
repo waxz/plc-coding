@@ -19,6 +19,7 @@ All material comes from public vendor documentation and public forums, read in D
 - [AnyAutomation Studio vs TIA MCP](reports/anyautomation_studio_vs_tia_mcp_technical_due_diligence_comparison.md)
 - [Coilmind vs TIA MCP](reports/coilmind_vs_tia_mcp_technical_due_diligence_comparison.md). The evidence here is weaker, because the vendor site blocks automated access.
 - [AI in TIA Portal: workflow, roles and assurance across four products](reports/ai_in_tia_portal_workflow_roles_and_assurance_across_four_products.md)
+- [Software stack: TIA Openness and Add-Ins, open IEC compilers, PLC4X, SCADA and GUI tools](reports/software_stack.md)
 
 ## Method
 - [Business-plan and competitive-analysis guidance](business-plan-guidance.md): CMU Swartz Center and others, with a check of our deck against them.
