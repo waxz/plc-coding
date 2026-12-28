@@ -35,7 +35,7 @@ MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
 """
 
 
-def build(folder=HERE, tools=HERE.parent):
+def build(folder=HERE, tools=HERE.parent / "workbench"):
     package = json.loads((HERE / "package.json").read_text(encoding="utf-8"))
     values = {"name": package["name"], "version": package["version"], "publisher": package["publisher"],
               "title": package["displayName"], "description": package["description"],

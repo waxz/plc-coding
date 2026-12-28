@@ -81,7 +81,7 @@ Open a LAD block's `.xml` (under `blocks/`) and press **Show Ladder** in the edi
 
 ## softplc: run the program on this machine
 
-The side bar's **softplc (this machine)** section runs the open folder's program with [softplc](../../softplc/README.md): SCL as written, and LAD translated to SCL. No TIA, no PLC.
+The side bar's **softplc (this machine)** section runs the open folder's program with [softplc](../softplc/README.md): SCL as written, and LAD translated to SCL. No TIA, no PLC.
 - **Check program:** what loads, what is refused (named), the OB order, and one cycle.
 - **Run all tests,** or ▶ on one script (`tests/*.txt`, `*.plctest`; the same `set / expect / wait` scripts the bridge runs on PLCSIM). They run in simulated time, so a 10 s script takes milliseconds. A failing step is marked on its line.
 - **Start / Stop:** runs in real time, with the tags over OPC UA at `opc.tcp://127.0.0.1:4841` (setting `tiaScl.softplcPort`), named as on PLCSIM.
@@ -107,7 +107,7 @@ viewer's top bar. **PLC tags** lists every tag, to filter, watch, or open its ta
 - **Watch and modify** need PUT/GET enabled on the CPU and reach tags and data blocks with standard
   (non-optimized) access.
 
-What TIA Portal does that this does not: [TIA workflow coverage](../docs/tia-coverage.md).
+What TIA Portal does that this does not: [TIA workflow coverage](../workbench/docs/tia-coverage.md).
 
 ## The folder is the source
 
@@ -166,7 +166,7 @@ later row replaces an earlier one of the same name, and a shared address is kept
 ## Offline checks
 
 Open files are checked as you type. **Check all files** (under TIA Project, or
-`python -m sclang.audit <folder>` from `python/`) checks every source in the folder without TIA, and
+`python -m sclang.audit <folder>` from `workbench/python/`) checks every source in the folder without TIA, and
 also what only shows across files.
 
 Beyond names and types:
@@ -214,13 +214,21 @@ result compiles.
 
 ## Install it
 
-One command builds the package and installs it into every VS Code-family editor it finds on the machine. Run it from the `workbench` folder. Nothing is downloaded; npm and vsce are not needed:
+The script builds the package and installs it into every VS Code-family editor it finds on the machine. Run it from the repository root. It needs Python 3.9 or newer; nothing is downloaded, and npm and vsce are not needed.
+
+Ubuntu (and other Linux, macOS):
 
 ```bash
-python vscode/install.py            # Linux, macOS; on Windows: python vscode\install.py
+./vscode/install.sh
 ```
 
-Then reload the editor window: **Developer: Reload Window**.
+Windows (PowerShell or Command Prompt):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File vscode\install.ps1
+```
+
+Then reload the editor window: **Developer: Reload Window**. Both scripts find Python and run `vscode/install.py` with the same options:
 
 | Option | Does |
 |---|---|
@@ -239,7 +247,7 @@ Then reload the editor window: **Developer: Reload Window**.
 
 **Again after any change:**
 - **Run it again after changing the extension, or after moving the repository.** The package records where the tools are (`installed.json`), so the installed extension needs no settings.
-- **By hand,** for any editor: `python vscode/package.py` writes `vscode/tia-scl-<version>.vsix`, then `<editor command> --install-extension vscode/tia-scl-<version>.vsix --force`.
+- **By hand,** for any editor: `python3 vscode/package.py` writes `vscode/tia-scl-<version>.vsix`, then `<editor command> --install-extension vscode/tia-scl-<version>.vsix --force`.
 
 ## Where TIA Portal runs: on this machine, or through the bridge
 

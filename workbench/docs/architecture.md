@@ -44,7 +44,7 @@ It is generic. Each vendor is an **adapter**. Siemens TIA Portal is the first, w
 | `plcc` | anywhere | `python/plcc/` | the workflow, the folder layout, the adapter interface, logs |
 | Siemens adapter | anywhere | `python/plcc/siemens.py` | maps the workflow to tia-cli commands; uses `sclang` for verify |
 | `sclang` | anywhere | `python/sclang/` | offline checks; language server for Claude Code and VS Code |
-| VS Code extension | anywhere | `vscode/` | the programming GUI: editing, findings, TIA actions |
+| VS Code extension | anywhere | `../vscode/` | the programming GUI: editing, findings, TIA actions |
 | Session clients | anywhere | `python/tia/`, `python/bridge/client.py` | one command API: local, over HTTP, over SSH |
 | HTTP bridge | Windows PC | `python/bridge/server.py` | token, lease, jobs; in front of tia-cli |
 | tia-cli (`tia.exe`) | Windows PC | `src/`, `launcher/` | Openness commands; `serve` protocol; remote mode |

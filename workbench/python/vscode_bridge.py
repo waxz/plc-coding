@@ -1,4 +1,4 @@
-"""What the VS Code extension (../vscode) runs.
+"""What the VS Code extension (../../vscode) runs.
 
     python -I vscode_bridge.py lsp
     python -I vscode_bridge.py interfaces                       (network adapters of this PC)

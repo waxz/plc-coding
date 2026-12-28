@@ -4,6 +4,8 @@
     python vscode/install.py --list       only show the editors found
     python vscode/install.py --only antigravity-ide-server
 
+./vscode/install.sh (Linux) and .\\vscode\\install.ps1 (Windows) find Python and run this.
+
 Found and used, in this order:
 - editor servers that a remote (SSH) window started on this machine, which run the extension here:
   ~/.antigravity-ide-server, ~/.antigravity-server, ~/.vscode-server, ~/.vscode-server-insiders,

@@ -22,7 +22,7 @@ function tools() {
   const settings = vscode.workspace.getConfiguration("tiaScl");
   const packed = path.join(__dirname, "installed.json");  // written by package.py
   const folder = settings.get("toolsPath") ||
-    (fs.existsSync(packed) ? JSON.parse(fs.readFileSync(packed, "utf8")).tools : path.dirname(__dirname));
+    (fs.existsSync(packed) ? JSON.parse(fs.readFileSync(packed, "utf8")).tools : path.join(path.dirname(__dirname), "workbench"));
   const bridge = path.join(folder, "python", "vscode_bridge.py");
   const venv = process.platform === "win32"
     ? path.join(folder, ".venv", "Scripts", "python.exe") : path.join(folder, ".venv", "bin", "python");

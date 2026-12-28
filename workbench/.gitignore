@@ -6,4 +6,3 @@ layouts/
 game_workspace/
 project_cache/
 backups/
-*.vsix
