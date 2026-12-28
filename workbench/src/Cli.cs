@@ -37,6 +37,7 @@ Project
   station save <folder> <name> [<station>...]                     copy stations into a new library
   station load <library.al21> [<station>...]                      add copies of a library's stations
   station cax-export <file.aml> [<station>] | cax-import <file.aml>   hardware as AutomationML
+  station addresses <plc>                                         every input and output of a CPU
   station gsd <plc>[/<n>] <file.xml> | inspect <plc>[/<n>]        an I-device's GSDML; what Openness offers there
   network list                                                    subnets, IO systems, I-devices, transfer areas
   network subnet|iosystem|connect <plc>[/<n>] <name> [<number>] [<controller>[/<n>]]   connect a PLC's n-th interface

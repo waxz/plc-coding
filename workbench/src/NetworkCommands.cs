@@ -22,6 +22,9 @@ namespace OpennessCli
                     var name = args.Need(3, "subnet");
                     var node = Interface(session, args).Nodes.First();
                     var subnet = session.Project.Subnets.FirstOrDefault(s => s.Name == name);
+                    // A station copied from a library brings a subnet of its own.
+                    if (node.ConnectedSubnet != null && node.ConnectedSubnet.Name != name) node.DisconnectFromSubnet();
+                    else if (node.ConnectedSubnet != null) break;
                     if (subnet == null) node.CreateAndConnectToSubnet(name);
                     else node.ConnectToSubnet(subnet);
                     break;
@@ -155,7 +158,7 @@ namespace OpennessCli
                 .Select(name => connector.GetType().GetProperty(name)?.GetValue(connector) as IoSystem)
                 .FirstOrDefault(system => system != null);
 
-        private static object Addresses(IEnumerable<Address> addresses) =>
+        internal static object Addresses(IEnumerable<Address> addresses) =>
             addresses.Select(a => new { io = Get(a, "IoType"), start = Get(a, "StartAddress"), length = Get(a, "Length") }).ToList();
 
         /// <summary>An attribute as text; null when this object has none of that name.</summary>

@@ -55,6 +55,19 @@ namespace OpennessCli
                     Reply.Data = file.FullName;
                     return 0;
                 }
+                case "addresses":
+                {
+                    // All inputs and outputs of a CPU, also those of its I-devices' transfer areas.
+                    var name = args.Need(2, "PLC");
+                    var plc = Plc.Find(session.Project, name);
+                    var found = Plc.Items(plc.Device.DeviceItems)
+                        .Select(i => new { item = i.Name, controller = i.GetService<AddressController>() })
+                        .Where(i => i.controller != null)
+                        .Select(i => new { i.item, addresses = NetworkCommands.Addresses(i.controller.RegisteredAddresses) }).ToList();
+                    Reply.Data = found;
+                    Console.WriteLine($"{found.Count} address controller(s)");
+                    return 0;
+                }
                 case "inspect":
                 {
                     var item = NetworkCommands.Item(session, args.Need(2, "PLC"));
@@ -65,7 +78,7 @@ namespace OpennessCli
                     return 0;
                 }
                 default:
-                    throw new UsageException("station save|load|cax-export|cax-import|gsd|inspect");
+                    throw new UsageException("station save|load|cax-export|cax-import|gsd|addresses|inspect");
             }
         }
 
