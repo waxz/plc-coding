@@ -8,13 +8,13 @@
     e.append(...children);
     return e;
   };
-  const FORMATS = ["Auto", "Bool", "DEC", "HEX", "BIN"];
   const LONGEST = 900;  // the history kept, seconds
 
   let config = { url: "", tables: [], trends: [], span: 60 };
   let table = 0, chart = 0, monitoring = true, paused = false, connected = false, wanted = false, writable = false;
   let folder = [], browsed = null;  // [{name, address}], [{name, type}]
   const values = {}, errors = {}, history = {}, chosen = new Set(), closed = new Set();
+  const problems = new WeakMap();  // watch row -> why its modify value was not written
   let now = 0, dirty = false;
 
   // ---- the config ----
@@ -37,7 +37,7 @@
   // ---- the variable list ----
   function variables() {
     const addresses = Object.fromEntries(folder.map(v => [v.name, v.address]));
-    return (browsed || folder).map(v => ({ name: v.name, type: v.type || "", address: addresses[v.name] || "" }));
+    return (browsed || folder).map(v => ({ name: v.name, type: typeOf(v.name), address: addresses[v.name] || "" }));
   }
   const groupOf = name => /^"[^"]*"(?=[.[])/.exec(name)?.[0] || "Tags";
   function drawVariables() {
@@ -116,15 +116,16 @@
   }
 
   // ---- watch tables ----
-  function format(value, how) {
-    if (value === undefined || value === null) return "";
-    if (how === "Bool") return value ? "TRUE" : "FALSE";
-    if (typeof value === "boolean") return how === "Auto" ? (value ? "TRUE" : "FALSE") : String(Number(value));
-    if (typeof value === "number" && (how === "HEX" || how === "BIN")) {
-      const bits = value < 0 ? value >>> 0 : value, base = how === "HEX" ? 16 : 2;
-      return `${base === 16 ? "16#" : "2#"}${Math.trunc(bits).toString(base).toUpperCase()}`;
-    }
-    return String(value);
+  function typeOf(name) {
+    return types.typeOf(folder.find(v => v.name === name)?.type, (browsed || []).find(v => v.name === name)?.type);
+  }
+  // the problem of a row, said where it was typed
+  function complain(row, text) {
+    text ? problems.set(row, text) : problems.delete(row);
+    const at = config.tables[table].rows.indexOf(row), cell = at < 0 ? null : $("rows").querySelector(`td.modify[data-row="${at}"]`);
+    if (!cell) return;
+    cell.classList.toggle("wrong", !!text);
+    cell.querySelector("div").textContent = cell.title = text || "";
   }
   function drawTables() {
     unsuggest();
@@ -143,37 +144,49 @@
         name.onchange = null;  // once: redrawing removes the field, which would report the change a second time
         const text = name.value.trim();
         if (last && text) current.rows.push({ name: text, format: "Auto" });
-        else if (!last) text ? row.name = text : current.rows.splice(n, 1);
+        else if (!last) { problems.delete(row); text ? row.name = text : current.rows.splice(n, 1); }
         changed(); drawTables();
       };
       const cells = [el("td", { className: "n", textContent: String(n + 1) }), el("td", { className: "name" }, name)];
-      if (last) return el("tr", {}, ...cells, ...Array.from({ length: 7 }, () => el("td")));
+      if (last) return el("tr", {}, ...cells, ...Array.from({ length: 8 }, () => el("td")));
       const how = el("select", { onchange: () => { row.format = how.value; keep(); paintValues(); } },
-        ...FORMATS.map(f => el("option", { value: f, textContent: f })));
-      how.value = row.format || "Auto";
+        ...types.formats(typeOf(row.name)).map(f => el("option", { value: f, textContent: f })));
+      how.value = types.formats(typeOf(row.name)).includes(row.format) ? row.format : "Auto";
       const modify = el("input", { type: "text", value: row.modify || "", disabled: !writable,
         title: writable ? "Enter writes it" : "only softplc is written from here",
-        onchange: () => { row.modify = modify.value.trim(); row.apply = !!row.modify; tick.checked = row.apply; keep(); },
+        onchange: () => { row.modify = modify.value.trim(); row.apply = !!row.modify; tick.checked = row.apply; keep(); check(row); },
         onkeydown: e => { if (e.key === "Enter" && modify.value.trim()) { row.modify = modify.value.trim(); write(row); keep(); } } });
       const tick = el("input", { type: "checkbox", checked: !!row.apply, disabled: !writable,
         onchange: () => { row.apply = tick.checked; keep(); } });
       const comment = el("input", { type: "text", value: row.comment || "", onchange: () => { row.comment = comment.value; keep(); } });
       const value = el("td", { className: "value" });
       value.dataset.row = n;
-      cells.push(el("td", { textContent: addresses[row.name] || "" }), el("td", {}, how), value, el("td", {}, modify), el("td", {}, tick),
+      const problem = problems.get(row) || "";
+      const edited = el("td", { className: "modify" + (problem ? " wrong" : ""), title: problem }, modify, el("div", { textContent: problem }));
+      edited.dataset.row = n;
+      cells.push(el("td", { textContent: addresses[row.name] || "" }), el("td", { textContent: typeOf(row.name) }), el("td", {}, how), value, edited, el("td", {}, tick),
         el("td", {}, comment), el("td", {}, el("button", { textContent: "✕", title: "delete the line",
           onclick: () => { current.rows.splice(n, 1); changed(); drawTables(); } })));
       return el("tr", {}, ...cells);
     }));
     paintValues();
   }
-  const write = row => host.postMessage({ write: { name: row.name, value: row.modify } });
+  // what is typed must be a value of the variable's type; says why not on the row
+  function check(row) {
+    const found = row.modify ? types.parse(row.modify, typeOf(row.name)) : { value: "" };
+    complain(row, found.error);
+    return found;
+  }
+  function write(row) {
+    const found = check(row);
+    if (!found.error) host.postMessage({ write: { name: row.name, value: found.value } });
+  }
   function paintValues() {
     const rows = config.tables[table].rows;
     for (const cell of $("rows").querySelectorAll("td.value")) {
       const row = rows[+cell.dataset.row], error = errors[row.name];
       const live = monitoring && connected && row.name in values;
-      cell.textContent = !monitoring ? "" : error ? "?" : format(values[row.name], row.format || "Auto");
+      cell.textContent = !monitoring ? "" : error ? "?" : types.show(values[row.name], row.format || "Auto", typeOf(row.name));
       cell.title = error || "";
       cell.className = "value" + (error ? " error" : live ? values[row.name] === true ? " live true" : " live" : "");
     }
@@ -297,7 +310,10 @@
       status("good", `connected: ${m.source.what}`); message(""); drawTables();
       host.postMessage({ browse: true });
     }
-    if (m.browse) { browsed = m.browse; drawVariables(); }
+    if (m.browse) { browsed = m.browse; drawVariables(); drawTables(); }
+    if (m.written) for (const row of config.tables.flatMap(t => t.rows)) {
+      if (row.name === m.written.name) complain(row, m.written.error && `not written: ${m.written.error}`);
+    }
     if (m.error && wanted) { connected = false; status("bad", "not connected"); message(m.error); paintValues(); }
     if (m.message) { message(m.message, m.good); $("scan").disabled = false; }
     if (m.found) {

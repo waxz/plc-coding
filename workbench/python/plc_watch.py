@@ -37,9 +37,9 @@ def names_of(folder):
         from softplc.cpu import Cpu
         cpu = Cpu(program.load(folder)).start()  # the DBs exist once started
         found = []
-        for name, *_ in cpu.leaves():
+        for name, _, _, kind in cpu.leaves():
             tag = cpu.program.tags.get(name.strip('"').upper()) if '"."' not in name else None
-            found.append({"name": name, "address": address_text(tag.address) if tag else ""})
+            found.append({"name": name, "address": address_text(tag.address) if tag else "", "type": str(kind)})
         return found
     except Exception:  # no softplc, or a folder that doesn't load: names can still be typed
         return []
@@ -259,10 +259,12 @@ def run(url, root, commands=None, out=None, opener=open_source):
                 said = None
                 emit(source={"url": url, "what": source.what, "writable": source.writable})
             if "write" in command:
+                name = command["write"]["name"]
                 try:
-                    source.write(command["write"]["name"], command["write"]["value"])
-                except Exception as error:
-                    emit(message=f"not written: {error}")
+                    source.write(name, command["write"]["value"])
+                    emit(written={"name": name, "error": ""})
+                except Exception as error:  # said on the row that was written, not for the whole page
+                    emit(written={"name": name, "error": str(error)[:200] or type(error).__name__})
             if "browse" in command:
                 try:
                     emit(browse=source.browse())

@@ -44,6 +44,10 @@ td.value.live { background: color-mix(in srgb, var(--vscode-problemsWarningIcon-
 td.value.true { background: color-mix(in srgb, var(--vscode-testing-iconPassed, #2a2) 30%, transparent); }
 td.value.error { color: var(--vscode-errorForeground, #c22); }
 td button { border: 0; background: transparent; color: inherit; }
+td.modify { min-width: 130px; }
+td.modify div { color: var(--vscode-errorForeground, #c22); font-size: 0.85em; white-space: normal; max-width: 230px; }
+td.modify div:empty { display: none; }
+td.modify.wrong { outline: 1px solid var(--vscode-inputValidation-errorBorder, #c22); outline-offset: -2px; }
 #charts { flex: 1; display: flex; min-height: 220px; }
 .trend { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .trend-head { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }

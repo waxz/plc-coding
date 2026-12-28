@@ -36,7 +36,7 @@ const PAGE = (nonce, uri, csp) => `<!doctype html><html><head><meta charset="utf
         <button id="modify" title="write every ticked modify value once">⚡ Modify selected now</button>
         <button id="rename">Rename</button><button id="remove-table">Delete table</button>
       </div>
-      <table><thead><tr><th class="n"></th><th>Name</th><th>Address</th><th>Display format</th><th>Monitor value</th>
+      <table><thead><tr><th class="n"></th><th>Name</th><th>Address</th><th>Data type</th><th>Display format</th><th>Monitor value</th>
         <th>Modify value</th><th title="write with Modify selected now">⚡</th><th>Comment</th><th></th></tr></thead>
         <tbody id="rows"></tbody></table>
     </div>
@@ -54,6 +54,7 @@ const PAGE = (nonce, uri, csp) => `<!doctype html><html><head><meta charset="utf
 </main>
 <div id="suggest" hidden></div>
 <script nonce="${nonce}" src="${uri("vendor/plotly-basic.min.js")}"></script>
+<script nonce="${nonce}" src="${uri("media/monitor-types.js")}"></script>
 <script nonce="${nonce}" src="${uri("media/monitor-page.js")}"></script>
 </body></html>`;
 
