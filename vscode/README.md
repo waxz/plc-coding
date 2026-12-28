@@ -214,7 +214,7 @@ result compiles.
 
 ## Install it
 
-The script builds the package and installs it into every VS Code-family editor it finds on the machine. Run it from the repository root. It needs Python 3.9 or newer; nothing is downloaded, and npm and vsce are not needed.
+The script builds the package and installs it into a VS Code-family editor on the machine. When it finds more than one, it asks which. Run it from the repository root. It needs Python 3.9 or newer; nothing is downloaded, and npm and vsce are not needed.
 
 Ubuntu (and other Linux, macOS):
 
@@ -233,6 +233,7 @@ Then reload the editor window: **Developer: Reload Window**. Both scripts find P
 | Option | Does |
 |---|---|
 | `--list` | only shows the editors found |
+| `--all` | installs into every editor found, without asking |
 | `--only <name>` | installs into that one (a name from `--list`) |
 
 **What it finds:**
