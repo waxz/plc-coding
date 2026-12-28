@@ -122,7 +122,7 @@ const isChecked = document => isScl(document) || isSimatic(document);
 const open = document => isChecked(document) && server?.send({ method: "textDocument/didOpen",
   params: { textDocument: { uri: document.uri.toString(), languageId: isScl(document) ? "scl" : "xml", version: document.version, text: document.getText() } } });
 
-// ---- navigation, answered by the language server ----
+// ---- navigation and completion, answered by the language server ----
 const ask = (method, document, position) => server?.request(method, {
   textDocument: { uri: document.uri.toString() },
   position: position && { line: position.line, character: position.character } });
@@ -130,6 +130,19 @@ const toRange = r => new vscode.Range(r.start.line, r.start.character, r.end.lin
 // LSP counts symbol kinds from 1, VS Code from 0
 const toSymbol = s => Object.assign(new vscode.DocumentSymbol(s.name, s.detail || "", s.kind - 1, toRange(s.range), toRange(s.selectionRange)),
   { children: (s.children || []).map(toSymbol) });
+
+// LSP counts completion kinds from 1, VS Code from 0 (in the same order)
+function toCompletion(made) {
+  const item = new vscode.CompletionItem(made.label, made.kind - 1);
+  const text = made.textEdit.newText;
+  item.insertText = made.insertTextFormat === 2 ? new vscode.SnippetString(text) : text;
+  item.range = toRange(made.textEdit.range);
+  item.filterText = made.filterText;
+  item.sortText = made.sortText;
+  item.detail = made.detail;
+  if (made.documentation) item.documentation = new vscode.MarkdownString(made.documentation.value);
+  return item;
+}
 
 const navigation = [
   vscode.languages.registerDefinitionProvider.bind(null, "scl", { async provideDefinition(document, position) {
@@ -142,7 +155,21 @@ const navigation = [
   } }),
   vscode.languages.registerDocumentSymbolProvider.bind(null, "scl", { async provideDocumentSymbols(document) {
     return (await ask("textDocument/documentSymbol", document) || []).map(toSymbol);
-  } })];
+  } }),
+  vscode.languages.registerCompletionItemProvider.bind(null, "scl", { async provideCompletionItems(document, position) {
+    const found = await ask("textDocument/completion", document, position);
+    return (found?.items || []).map(toCompletion);
+  } }, ".", "#", '"', "(", ","),
+  vscode.languages.registerSignatureHelpProvider.bind(null, "scl", { async provideSignatureHelp(document, position) {
+    const found = await ask("textDocument/signatureHelp", document, position);
+    if (!found) return undefined;
+    const help = new vscode.SignatureHelp();
+    help.signatures = found.signatures.map(s => Object.assign(new vscode.SignatureInformation(s.label, new vscode.MarkdownString(s.documentation.value)),
+      { parameters: s.parameters.map(p => new vscode.ParameterInformation(p.label, p.documentation)) }));
+    help.activeSignature = found.activeSignature;
+    help.activeParameter = found.activeParameter;
+    return help;
+  } }, "(", ",")];
 
 // ---- TIA Portal ----
 // The project worked on. A "tiaScl.project" setting wins over what was picked, so it is changed where it was set.

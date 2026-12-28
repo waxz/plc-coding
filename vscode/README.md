@@ -79,6 +79,7 @@ python -m bridge forget http://localhost:8765     # remove them
 |---|---|
 | SCL colouring, brackets and comments | no |
 | Go to definition (Ctrl+click or F12), hover, file outline | no |
+| Completion, parameter hints and code snippets for SCL, UDT and DB files | no |
 | **TIA SCL** side bar: blocks, data types and tags of the open folder | no |
 | Findings while you type (`sclang`, in Problems) | no |
 | **TIA SCL: Check File with TIA Portal** | yes: imports the file into the project and compiles |
@@ -88,6 +89,24 @@ Neither of these two saves the project, and nothing here downloads to a PLC. Err
 TIA names, when the block's source is in the open folder; otherwise on the project file.
 
 Each command starts TIA Portal and opens the project anew, so it takes a while.
+
+## Completion, parameter hints and snippets
+
+Suggestions come as you type (or with Ctrl+Space); **Tab** or **Enter** takes one, and Tab then moves between a snippet's fields.
+
+| Type | You get |
+|---|---|
+| `#` | the block's parameters, static, temporary and constant variables |
+| `"` | data blocks, instance DBs, functions and tags |
+| `.` after a DB, a variable or an array element | the members of its UDT, struct or function block; `IN`, `PT`, `Q`, `ET` of a timer |
+| a new statement | keywords, calls with every parameter filled in (`"Motor_DB"(…)`, `#timer(…)`) and the snippets below |
+| `(` or `,` in a call | the parameters not yet given, and a hint showing all of them with the current one marked |
+| `:` in a declaration | elementary types, PLC data types, function blocks, system types |
+
+- **Snippets:** `IF`, `IFELSE`, `IFELSIF`, `CASE`, `FOR`, `FORBY`, `WHILE`, `REPEAT`, `REGION` in code; `VAR`, `VAR_INPUT`, `VAR_OUTPUT`, `VAR_IN_OUT`, `VAR_TEMP`, `VAR CONSTANT`, `STRUCT` in a block's declarations; `FUNCTION_BLOCK`, `FUNCTION`, `ORGANIZATION_BLOCK`, `DATA_BLOCK`, `TYPE` between blocks.
+- The preview shows the type and section of a name and the `//` comment on its declaration (for names of the open file), a block's parameters, or a tag's address.
+- Built-in functions cover the common ones (math, `LIMIT`, `SEL`, shifts, strings, `X_TO_Y` conversions once you type the `_`), not every TIA instruction.
+- Names come from the files of the open folder. LAD and tag table XML have no completion.
 
 ## The side bar
 

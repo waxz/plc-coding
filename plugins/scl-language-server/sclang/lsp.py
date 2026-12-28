@@ -1,5 +1,5 @@
-"""Language server over stdio for SCL, UDT and DB files: the offline check's findings, go to
-definition, hover and the outline.
+"""Language server over stdio for SCL, UDT and DB files: the offline check's findings, completion,
+signature help, go to definition, hover and the outline.
 
     python -m sclang.lsp        (set SCLANG_LOG to a file to see what it is asked)
 """
@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
-from . import addresses, analyse, ladder, navigate, references
+from . import addresses, analyse, completion, ladder, navigate, references
 from .symbols import Symbols
 from .project import Workspace
 
@@ -273,6 +273,36 @@ class Server:
         found = self.target(params)
         return found and {"contents": {"kind": "markdown", "value": f"```scl\n{found.label}\n```"}}
 
+    def _cursor(self, params):
+        """(path, text, line, column, the line's text) of a request's position; None for other than SCL sources."""
+        uri, position = params["textDocument"]["uri"], params["position"]
+        path = path_of(uri)
+        if path.suffix.lower() not in (".scl", ".udt", ".db"):
+            return None
+        text = self.text_of(uri)
+        lines = split(text)
+        if position["line"] >= len(lines):
+            return None
+        line = lines[position["line"]]
+        return path, text, position["line"] + 1, character(line, position["character"]), line
+
+    def completion(self, params):
+        found = self._cursor(params)
+        if not found:
+            return []
+        path, text, line, column, current = found
+        items = completion.complete(self.workspace, path, text, line, column)
+        for made in items:
+            back, ahead = made.pop("replace")
+            made["textEdit"] = {"range": {"start": {"line": line - 1, "character": units(current, column - back)},
+                                          "end": {"line": line - 1, "character": units(current, column + ahead)}},
+                                "newText": made.pop("insertText")}
+        return {"isIncomplete": False, "items": items}
+
+    def signature_help(self, params):
+        found = self._cursor(params)
+        return found and completion.signature_help(self.workspace, *found[:4])
+
     def document_symbols(self, params):
         text = self.text_of(params["textDocument"]["uri"])
         lines = split(text)
@@ -357,7 +387,8 @@ class Server:
                 for callee_path, callee, places in references.outgoing(self.workspace, path, data.get("name") or
                                                                        params["item"]["name"], self.opened_texts())]
 
-    REQUESTS = {"textDocument/definition": definition, "textDocument/hover": hover,
+    REQUESTS = {"textDocument/completion": completion, "textDocument/signatureHelp": signature_help,
+                "textDocument/definition": definition, "textDocument/hover": hover,
                 "textDocument/documentSymbol": document_symbols, "sclang/outline": project_outline,
                 "textDocument/references": references, "workspace/symbol": workspace_symbols,
                 "textDocument/prepareCallHierarchy": prepare_call_hierarchy,
@@ -369,8 +400,10 @@ class Server:
         return {"capabilities": {"textDocumentSync": {"openClose": True, "change": 1, "save": {"includeText": True}},
                                  "definitionProvider": True, "hoverProvider": True, "documentSymbolProvider": True,
                                  "referencesProvider": True, "workspaceSymbolProvider": True,
-                                 "callHierarchyProvider": True},
-                "serverInfo": {"name": "sclang", "version": "0.6.1"}}
+                                 "callHierarchyProvider": True,
+                                 "completionProvider": {"triggerCharacters": [".", "#", '"', "(", ","]},
+                                 "signatureHelpProvider": {"triggerCharacters": ["(", ","]}},
+                "serverInfo": {"name": "sclang", "version": "0.7.0"}}
 
     def handle(self, message):
         """False when the server should stop."""

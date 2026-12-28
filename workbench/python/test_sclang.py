@@ -50,7 +50,7 @@ class ServerTests(unittest.TestCase):
             frame(id=1, method="initialize", params={}),
             frame(method="textDocument/didOpen", params={"textDocument": {"uri": uri, "text": BAD}}),
             frame(method="textDocument/didChange", params={"textDocument": {"uri": uri}, "contentChanges": [{"text": ""}]}),
-            frame(id=2, method="textDocument/completion", params={}),
+            frame(id=2, method="textDocument/formatting", params={}),
             frame(id=3, method="shutdown"),
             frame(method="exit"))
         self.assertEqual(0, code)

@@ -45,7 +45,9 @@ Claude's `LSP` tool gets:
 - **references:** who uses a tag, a member, a block or a variable, in SCL and in LAD/FBD XML. Locals stay inside their block;
 - **workspace symbol search:** blocks, data types, DBs and tags;
 - **call hierarchy:** who calls an FB or FC (through instances and instance DBs too) and what it calls;
-- symbols in a file. TIA Portal's compile is still the last word; these checks only make its errors rarer.
+- symbols in a file.
+
+The server also answers completion and signature help for editors that ask; Claude's `LSP` tool does not. TIA Portal's compile is still the last word; these checks only make its errors rarer.
 
 ## The skill `tia-change-check`
 

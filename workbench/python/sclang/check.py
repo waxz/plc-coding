@@ -94,7 +94,10 @@ def check(text, names=None, members=None):
             declared.add(value.strip('"').lower())
             continue
         if previous == "." and kind == "word":
-            word = ""  # a member, whatever it is called
+            if word.startswith("END_") and line > stream[i - 1][2]:  # not a member: the name is still to be typed
+                report(stream[i - 1][2], stream[i - 1][3], 'a name is missing after "."')
+            else:
+                word = ""  # a member, whatever it is called
         if waiting and word == waiting[0]:
             waiting = None
 

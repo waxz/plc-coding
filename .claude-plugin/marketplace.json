@@ -9,7 +9,7 @@
       "name": "scl-language-server",
       "source": "./plugins/scl-language-server",
       "description": "Offline diagnostics and navigation for TIA Portal SCL, LAD/FBD (SimaticML) and tag tables, for Claude Code.",
-      "version": "0.6.1"
+      "version": "0.7.0"
     }
   ]
 }
