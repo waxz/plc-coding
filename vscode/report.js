@@ -14,9 +14,10 @@ const ICON = { error: "\u2717", warning: "\u26a0" };
 function ioTags(root) {
   const found = [];
   let files = [];
-  try { files = fs.readdirSync(path.join(root, "tia-source"), { recursive: true }); } catch { return found; }
+  const source = require("./project").read(root).sourceFolder;
+  try { files = fs.readdirSync(path.join(root, source), { recursive: true }); } catch { return found; }
   for (const file of files.map(String).filter(f => /tags[\\/].*\.xml$/i.test(f))) {
-    const text = fs.readFileSync(path.join(root, "tia-source", file), "utf8");
+    const text = fs.readFileSync(path.join(root, source, file), "utf8");
     for (const [, at, name] of text.matchAll(/<LogicalAddress>(%[IQ][^<]*)<\/LogicalAddress>\s*<Name>([^<]*)<\/Name>/g)) found.push(`${name} ${at}`);
   }
   return found;

@@ -197,6 +197,14 @@ class Cpu:
     def stop(self, reason="stopped"):
         self.state, self.reason = "STOP", reason
 
+    def resume(self):
+        """STOP back to RUN: memory is kept, the startup OBs run again (a warm restart)."""
+        self._next_cyclic = {block.name: self.now_ms + every for block, every in self.schedule["cyclic"]}
+        self.state, self.reason, self._wall = "RUN", "", None
+        for block in self.schedule["startup"]:
+            if not self._run_ob(block):
+                break
+
     def _run_ob(self, block):
         try:
             if getattr(block, "untranslatable", None):

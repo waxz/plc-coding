@@ -2,7 +2,7 @@
   "name": "tia-scl",
   "displayName": "TIA SCL",
   "description": "SCL colouring, go to definition, offline checks, and check and compile with TIA Portal",
-  "version": "0.32.0",
+  "version": "0.37.0",
   "publisher": "local",
   "private": true,
   "engines": {
@@ -320,11 +320,11 @@
         "command": "tiaScl.softplcStart",
         "title": "softplc: Start",
         "category": "TIA SCL",
-        "icon": "$(debug-start)"
+        "icon": "$(play)"
       },
       {
         "command": "tiaScl.softplcStop",
-        "title": "softplc: Stop",
+        "title": "softplc: STOP",
         "category": "TIA SCL",
         "icon": "$(debug-stop)"
       },
@@ -355,6 +355,64 @@
       {
         "command": "tiaScl.stopOnline",
         "title": "Stop Monitoring",
+        "category": "TIA SCL"
+      },
+      {
+        "command": "tiaScl.softplcRestart",
+        "title": "softplc: Restart",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "tiaScl.softplcDeploy",
+        "title": "softplc: Deploy (compile the files)",
+        "icon": "$(package)"
+      },
+      {
+        "command": "tiaScl.softplcDownload",
+        "title": "softplc: Download to the instance",
+        "icon": "$(arrow-down)"
+      },
+      {
+        "command": "tiaScl.softplcOff",
+        "title": "softplc: Shut Down Instance",
+        "icon": "$(close)"
+      },
+      {
+        "command": "tiaScl.runnersScan",
+        "title": "Scan for PLCs",
+        "category": "TIA SCL",
+        "icon": "$(search)"
+      },
+      {
+        "command": "tiaScl.useRunner",
+        "title": "Make Active Runner",
+        "category": "TIA SCL",
+        "icon": "$(check)"
+      },
+      {
+        "command": "tiaScl.openSource",
+        "title": "Open Source Folder",
+        "category": "TIA SCL",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "tiaScl.setSourceFolder",
+        "title": "Set Source Folder",
+        "category": "TIA SCL"
+      },
+      {
+        "command": "tiaScl.pickRunner",
+        "title": "Choose the Project Runner",
+        "category": "TIA SCL"
+      },
+      {
+        "command": "tiaScl.runnerDeploy",
+        "title": "Deploy to the Project Runner",
+        "category": "TIA SCL"
+      },
+      {
+        "command": "tiaScl.runnerDownload",
+        "title": "Download through the Project Runner",
         "category": "TIA SCL"
       }
     ],
@@ -468,6 +526,66 @@
           "command": "tiaScl.refreshProjects",
           "when": "view == tiaScl.main && viewItem == projectsSection",
           "group": "inline"
+        },
+        {
+          "command": "tiaScl.softplcStart",
+          "when": "view == tiaScl.main && viewItem =~ /^softplc-(off|stop)$/",
+          "group": "inline@1"
+        },
+        {
+          "command": "tiaScl.softplcStop",
+          "when": "view == tiaScl.main && viewItem =~ /^softplc-(run)$/",
+          "group": "inline@2"
+        },
+        {
+          "command": "tiaScl.softplcRestart",
+          "when": "view == tiaScl.main && viewItem =~ /^softplc-(run|stop)$/",
+          "group": "inline@3"
+        },
+        {
+          "command": "tiaScl.softplcDeploy",
+          "when": "view == tiaScl.main && viewItem =~ /^softplc-(off|run|stop)$/",
+          "group": "inline@4"
+        },
+        {
+          "command": "tiaScl.softplcDownload",
+          "when": "view == tiaScl.main && viewItem =~ /^softplc-(off|run|stop)$/",
+          "group": "inline@5"
+        },
+        {
+          "command": "tiaScl.softplcOff",
+          "when": "view == tiaScl.main && viewItem =~ /^softplc-(run|stop)$/",
+          "group": "instance@1"
+        },
+        {
+          "command": "tiaScl.runnersScan",
+          "when": "view == tiaScl.main && viewItem == runnersSection",
+          "group": "inline"
+        },
+        {
+          "command": "tiaScl.useRunner",
+          "when": "view == tiaScl.main && viewItem == runner",
+          "group": "inline"
+        },
+        {
+          "command": "tiaScl.plcStart",
+          "when": "view == tiaScl.main && viewItem == plcsim-stop",
+          "group": "inline@1"
+        },
+        {
+          "command": "tiaScl.plcStop",
+          "when": "view == tiaScl.main && viewItem == plcsim-run",
+          "group": "inline@2"
+        },
+        {
+          "command": "tiaScl.plcRestart",
+          "when": "view == tiaScl.main && viewItem =~ /^plcsim-/",
+          "group": "inline@3"
+        },
+        {
+          "command": "tiaScl.openSource",
+          "when": "view == tiaScl.main && viewItem == sourceFolder",
+          "group": "inline"
         }
       ],
       "commandPalette": [
@@ -538,7 +656,7 @@
           "type": "string",
           "scope": "window",
           "default": "",
-          "description": "PLC name, when the project has more than one."
+          "description": "PLC name, when the project has more than one: which PLC is checked, compared, pushed and has its settings and target changed."
         },
         "tiaScl.libraryPath": {
           "type": "string",

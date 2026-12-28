@@ -1,6 +1,8 @@
 """A TIA project described by one file, and made from it.
 
-    <root>/tia-project.json    the PLC: type, address, modules, settings; where the sources are
+    <root>/tia-project.json    the PLC: type, address, modules, settings; where the sources are. A project
+                               with several PLCs lists them under "plcs" instead, one entry each, and
+                               plc-project.json (sclang/plcs.py) is written beside it
     <root>/tia-source/<PLC>/   blocks, data types and tag tables
 
     python -I tia_project.py capture <project.ap21> <root>   write tia-project.json from a project
@@ -71,72 +73,136 @@ def _fresh_settings(tia, work, cpu, device, modules):
     return new
 
 
-def capture(project, root, say=lambda text: None):
-    """Writes tia-project.json from a project. Settings are those that differ from a new CPU."""
-    from tia import Tia, session
-    say("Reading the hardware of the project…")
-    with session(project) as tia:
-        plcs = [p["name"] for p in tia.project_info()["plcs"]]
-        if len(plcs) != 1:
-            raise ValueError("only a project with one PLC can be described; this one has: " + ", ".join(plcs))
-        device = next(d for d in tia.devices() if any(i["name"] == plcs[0] for i in d["items"]))
-        cpu, modules = _cpu(device)
-        mine = _settings(tia, plcs[0])
-        simulation = bool(tia.run("project", "simulation")["enabled"])
-        numbers = {b["name"]: b["number"] for b in tia.plc(plcs[0]).blocks.list()}
-    say("Comparing with a new CPU of the same type, to keep only what was changed…")
-    from tia import bridge_url
+def _scratch_settings(cpu, device, modules):
+    """The settings of a new CPU of this type, from a scratch project."""
+    from tia import Tia, bridge_url, session
     if bridge_url():  # TIA Portal is on the bridge's PC: the scratch project goes in its work folder
         import uuid
         work = f"plc-coding/fresh-{uuid.uuid4().hex[:8]}"
         with session(None) as tia:
             try:
-                new = _fresh_settings(tia, work, cpu, device, modules)
+                return _fresh_settings(tia, work, cpu, device, modules)
             finally:
                 tia.run("file", "delete", work, check=False)
-    else:
-        with tempfile.TemporaryDirectory() as work, Tia() as tia:
-            new = _fresh_settings(tia, work, cpu, device, modules)
+    with tempfile.TemporaryDirectory() as work, Tia() as tia:
+        return _fresh_settings(tia, work, cpu, device, modules)
+
+
+def _describe(root, device, cpu, modules, mine, new, numbers, say):
+    """One PLC's entry of tia-project.json; writes its hardware and commissioning files."""
     changed = {}
     for (item, name), value in mine.items():
         if (item, name) in new and new[(item, name)] != value:
             changed.setdefault(item, {})[name] = value
     address = cpu["addresses"][0]
-    config = {
-        "project": project_name(project),
-        "sources": "tia-source",
-        "simulation": simulation,
-        "plc": {"name": cpu["name"], "station": device["name"], "type": cpu["type_identifier"],
-                "address": address["address"], "mask": address["mask"],
-                "modules": [{"name": m["name"], "type": m["type_identifier"], "slot": m["slot"]} for m in modules],
-                "settings": changed},
-        "blocks": dict(sorted(numbers.items())),  # their numbers: a source does not say them
-    }
-    # the full settings, and the commissioning data, in files of their own (docs/project-as-code.md)
+    station = device["name"]
+    listed = [{"name": m["name"], "type": m["type_identifier"], "slot": m["slot"]} for m in modules]
+    entry = {"name": cpu["name"], "station": station, "type": cpu["type_identifier"],
+             "address": address["address"], "mask": address["mask"], "modules": listed, "settings": changed,
+             "blocks": dict(sorted(numbers.items())),  # their numbers: a source does not say them
+             # the full settings, and the commissioning data, in files of their own (docs/project-as-code.md)
+             "hardware": f"{HARDWARE}/{safe_name(station)}.json",
+             "commissioning": f"{COMMISSIONING}/{safe_name(cpu['name'])}.json"}
     full = {}
     for (item, name), value in mine.items():
         full.setdefault(item, {})[name] = value
-    station = device["name"]
-    config["hardware"] = f"{HARDWARE}/{safe_name(station)}.json"
-    config["commissioning"] = f"{COMMISSIONING}/{safe_name(cpu['name'])}.json"
     hardware = {"station": station, "cpu": {"name": cpu["name"], "type": cpu["type_identifier"]},
-                "modules": [{"name": m["name"], "type": m["type_identifier"], "slot": m["slot"]} for m in modules],
-                "settings": dict(sorted(full.items()))}
+                "modules": listed, "settings": dict(sorted(full.items()))}
     commissioning = {"plc": cpu["name"],
                      "interfaces": [{"port": a.get("port", ""), "address": a["address"], "mask": a["mask"]}
                                     for a in cpu["addresses"]]}
-    _write_json(Path(root) / config["hardware"], hardware)
-    _write_json(Path(root) / ".tia-sync" / "hardware-base.json", hardware)
-    old = Path(root) / config["commissioning"]
+    _write_json(Path(root) / entry["hardware"], hardware)
+    old = Path(root) / entry["commissioning"]
     if old.is_file():  # what was set here for commissioning (target, PLCSIM instance) stays
         kept = json.loads(old.read_text(encoding="utf-8"))
         commissioning.update({k: v for k, v in kept.items() if k not in ("plc", "interfaces")})
     _write_json(old, commissioning)
+    say(f"{cpu['name']}: {entry['hardware']}, {entry['commissioning']}")
+    return entry, hardware
+
+
+def _write_model(root, described):
+    """plc-project.json for several PLCs: what is there stays, new PLCs and unknown addresses are added."""
+    from project_sync import safe
+    from sclang import plcs
+    model = plcs.read(root) or {"version": 1, "sourceFolder": plcs.SOURCE, "plcs": []}
+    known = {p["name"].lower(): p for p in model["plcs"]}
+    for entry in described:
+        plc = known.get(entry["name"].lower())
+        if not plc:
+            plc = {"name": entry["name"], "folder": safe(entry["name"])}
+            model["plcs"].append(plc)
+        plc.setdefault("bridge", {}).setdefault("address", entry["address"])
+    _write_json(Path(root) / plcs.PROJECT, model)
+
+
+def capture(project, root, say=lambda text: None):
+    """Writes tia-project.json from a project. Settings are those that differ from a new CPU."""
+    from tia import session
+    say("Reading the hardware of the project…")
+    read = []
+    with session(project) as tia:
+        names = [p["name"] for p in tia.project_info()["plcs"]]
+        if not names:
+            raise ValueError("the project has no PLC")
+        simulation = bool(tia.run("project", "simulation")["enabled"])
+        for name in names:
+            device = next(d for d in tia.devices() if any(i["name"] == name for i in d["items"]))
+            cpu, modules = _cpu(device)
+            numbers = {b["name"]: b["number"] for b in tia.plc(name).blocks.list()}
+            read.append((device, cpu, modules, _settings(tia, name), numbers))
+    described, hardware = [], []
+    for device, cpu, modules, mine, numbers in read:
+        say(f"Comparing {cpu['name']} with a new CPU of the same type, to keep only what was changed…")
+        entry, full = _describe(root, device, cpu, modules, mine, _scratch_settings(cpu, device, modules), numbers, say)
+        described.append(entry)
+        hardware.append(full)
+    from sclang import plcs
+    config = {"project": project_name(project), "sources": plcs.source_of(root), "simulation": simulation}
+    if len(described) == 1:  # the format of a one-PLC folder, as it always was
+        entry = described[0]
+        config["plc"] = {k: v for k, v in entry.items() if k not in ("blocks", "hardware", "commissioning")}
+        config.update({k: entry[k] for k in ("blocks", "hardware", "commissioning")})
+    else:
+        config["plcs"] = described
+        _write_model(root, described)
+    for entry, full in zip(described, hardware):
+        _write_json(_base_path(root, config, entry), full)
     path = Path(root) / CONFIG
     _write_json(path, config)
-    say(f"Wrote {path}, {config['hardware']} and {config['commissioning']}")
-    return {"config": str(path), "settings": sum(map(len, changed.values())), "modules": len(modules),
-            "hardware": config["hardware"], "commissioning": config["commissioning"]}
+    say(f"Wrote {path}")
+    first = described[0]
+    return {"config": str(path), "plcs": [e["name"] for e in described],
+            "settings": sum(len(v) for e in described for v in e["settings"].values()),
+            "modules": sum(len(e["modules"]) for e in described),
+            "hardware": first["hardware"], "commissioning": first["commissioning"]}
+
+
+def entries(config):
+    """Every PLC of a configuration, each with its blocks, hardware and commissioning."""
+    if "plcs" in config:
+        return config["plcs"]
+    return [{**config["plc"], "blocks": config.get("blocks", {}), "hardware": config.get("hardware"),
+             "commissioning": config.get("commissioning")}]
+
+
+def entry_of(config, device=None):
+    """The entry of one PLC: the one named, or the only one."""
+    found = entries(config)
+    if not device and len(found) == 1:
+        return found[0]
+    wanted = next((e for e in found if e["name"] == device), None)
+    if not wanted:
+        names = ", ".join(e["name"] for e in found)
+        raise ValueError(f"{CONFIG} has these PLCs: {names}; choose one (tiaScl.device)")
+    return wanted
+
+
+def _base_path(root, config, entry):
+    """What the hardware file held at the last pull or push."""
+    if "plcs" in config:
+        return Path(root) / ".tia-sync" / "hardware-base" / f"{safe_name(entry['name'])}.json"
+    return Path(root) / ".tia-sync" / "hardware-base.json"
 
 
 def load(root):
@@ -144,8 +210,12 @@ def load(root):
     if not path.is_file():
         raise ValueError(f"no {CONFIG} in {root}: save it from a project first")
     config = json.loads(path.read_text(encoding="utf-8-sig"))
-    missing = [k for k in ("project", "sources", "plc") if k not in config]
-    missing += [f"plc.{k}" for k in ("name", "type", "address") if k not in config.get("plc", {})]
+    several = "plcs" in config
+    missing = [k for k in ("project", "sources", "plcs" if several else "plc") if not config.get(k)]
+    listed = config.get("plcs") if several else [config.get("plc") or {}]
+    for number, plc in enumerate(listed or []):
+        where = f"plcs[{number}]" if several else "plc"
+        missing += [f"{where}.{k}" for k in ("name", "type", "address") if k not in plc]
     if missing:
         raise ValueError(f"{CONFIG} lacks: {', '.join(missing)}")
     return config
@@ -182,24 +252,39 @@ def number(plc, wanted, say):
             plc.blocks.renumber(name, value)
 
 
-def keep_numbers(root, numbers):
+def keep_numbers(root, numbers, device=None):
     """Records the numbers of the blocks the project has now, if the folder has a configuration."""
     path = Path(root) / CONFIG
     if not path.is_file():
         return
     config = json.loads(path.read_text(encoding="utf-8-sig"))
-    if config.get("blocks") != dict(sorted(numbers.items())):
-        config["blocks"] = dict(sorted(numbers.items()))
+    if "plcs" in config:
+        holder = next((e for e in config["plcs"] if e.get("name") == device), None)
+    else:
+        described = (config.get("plc") or {}).get("name")
+        holder = None if device and described and described != device else config
+    if holder is None:
+        return  # another PLC's numbers are not those of the one described
+    if holder.get("blocks") != dict(sorted(numbers.items())):
+        holder["blocks"] = dict(sorted(numbers.items()))
         path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+
+def _sources(root, config, entry):
+    from project_sync import safe
+    found = Path(root) / config["sources"] / safe(entry["name"])
+    if not found.is_dir():
+        raise ValueError(f"no sources in {found}")
+    return found
 
 
 def build(root, into, say=lambda text: None):
     """A new project made from tia-project.json and the sources; nothing of an old project is used."""
     from tia import session
-    from vscode_bridge import findings, for_import
+    from vscode_bridge import for_import
     from tia import bridge_url
     config, root = load(root), Path(root).resolve()
-    wanted = config["plc"]
+    wanted = entries(config)
     name = config["project"]
     if bridge_url():  # TIA Portal is on the bridge's PC: the project is made in its work folder there
         into = "builds"
@@ -208,70 +293,82 @@ def build(root, into, say=lambda text: None):
         into = Path(into).resolve()
         if (into / name).exists():
             name += time.strftime("_%Y%m%d_%H%M%S")
-    sources = root / config["sources"] / wanted["name"]
-    if not sources.is_dir():
-        raise ValueError(f"no sources in {sources}")
+    sources = [_sources(root, config, entry) for entry in wanted]  # all there, before anything is made
     if not bridge_url():
         into.mkdir(parents=True, exist_ok=True)
     say("Starting TIA Portal…")
+    messages, found, errors, warnings_set = [], [], 0, []
     with session(None) as tia, tempfile.TemporaryDirectory() as work:
         say(f"Creating project {name}…")
         project = tia.create_project(into, name)
         tia.set_simulation(config.get("simulation", False))
-        hardware = hardware_of(root, config)
-        commissioning = commissioning_of(root, config)
-        plc = tia.add_device(wanted["type"], wanted["name"], wanted.get("station"))
-        address = (commissioning.get("interfaces") or [{}])[0]
-        plc.set_ip(address.get("address") or wanted["address"], mask=address.get("mask") or wanted.get("mask") or None)
-        for module in (hardware or wanted).get("modules", []):
-            say(f"Plugging {module['name']} into slot {module['slot']}…")
-            plc.plug_module(module["type"], module["name"], module["slot"])
-        warnings_set = []
-        if hardware:  # every setting is in the file; set those a new CPU has otherwise
-            fresh = {(i, n): v for i, values in _all_settings(tia, wanted["name"]).items() for n, v in values.items()}
-            for item, values in hardware.get("settings", {}).items():
-                for setting, value in values.items():
-                    if (item, setting) in fresh and str(fresh[(item, setting)]) == str(value):
-                        continue
-                    say(f"Setting {setting} = {value}…")
-                    try:
-                        tia.run("device", "attribute", setting, str(value), "--device", wanted["name"])
-                    except Exception as error:  # reported, not fatal: the round trip shows what did not take
-                        warnings_set.append(f"{item}.{setting} = {value} not set: {str(error).splitlines()[0][:160]}")
-        else:
-            for settings in wanted.get("settings", {}).values():
-                for setting, value in settings.items():
-                    say(f"Setting {setting} = {value}…")
-                    tia.run("device", "attribute", setting, str(value), "--device", wanted["name"])
-        tables = sorted((sources / "tags").rglob("*.xml"))
-        if tables:
-            say(f"Importing {len(tables)} tag table(s)…")
-            plc.tags.import_files(*tables)
-        for suffixes in ((".udt",), (".scl", ".awl"), (".db",)):
-            generate(plc, sorted(f for f in sources.rglob("*") if f.suffix.lower() in suffixes), say, for_import, work)
-        ladder = sorted((sources / "blocks").rglob("*.xml")) if (sources / "blocks").is_dir() else []
-        if ladder:  # LAD/FBD blocks, as SimaticML, after the code they call
-            say(f"Importing {len(ladder)} LAD/FBD block(s)…")
-            plc.blocks.import_files(*ladder)
-        watch = sorted((sources / "watch").rglob("*.xml")) if (sources / "watch").is_dir() else []
-        if watch:  # TIA's watch tables refer to tags and blocks: last
-            say(f"Importing {len(watch)} watch table(s)…")
-            plc.watch.import_files(*watch)
-        number(plc, config.get("blocks", {}), say)
-        messages, found, errors, warnings = [], [], 0, 0
-        for hardware in (True, False):
-            say(f"Compiling the {'hardware' if hardware else 'software'}…")
-            result = plc.compile(hardware=hardware)
+        for place, (entry, folder) in enumerate(zip(wanted, sources)):
+            said = say if len(wanted) == 1 else (lambda text, name=entry["name"]: say(f"{name}: {text}"))
+            scratch = Path(work) / f"plc{place}"
+            scratch.mkdir()
+            result = _build_plc(tia, root, config, entry, folder, scratch, said, for_import, warnings_set)
             errors += result["errors"]
-            warnings += result["warnings"]
             messages += result["messages"]
-            # the station's compile says again what the software's says
-            found += [f for f in findings(result["messages"], {})
-                      if "Compiling finished (" not in f["message"] and f not in found]
+            found += [f if len(wanted) == 1 else {**f, "message": f"{entry['name']}: {f['message']}"}
+                      for f in result["findings"]]
         tia.save_project()
     found += [{"file": None, "line": None, "severity": "warning", "message": w} for w in warnings_set]
     warnings = sum(f["severity"] == "warning" for f in found)
     return {"project": str(project), "errors": errors, "warnings": warnings, "findings": found, "messages": messages}
+
+
+def _build_plc(tia, root, config, wanted, sources, work, say, for_import, warnings_set):
+    """Adds one PLC to the open project, fills it and compiles it."""
+    from vscode_bridge import findings
+    hardware = hardware_of(root, wanted)
+    commissioning = commissioning_of(root, wanted)
+    plc = tia.add_device(wanted["type"], wanted["name"], wanted.get("station"))
+    address = (commissioning.get("interfaces") or [{}])[0]
+    plc.set_ip(address.get("address") or wanted["address"], mask=address.get("mask") or wanted.get("mask") or None)
+    for module in (hardware or wanted).get("modules", []):
+        say(f"Plugging {module['name']} into slot {module['slot']}…")
+        plc.plug_module(module["type"], module["name"], module["slot"])
+    if hardware:  # every setting is in the file; set those a new CPU has otherwise
+        fresh = {(i, n): v for i, values in _all_settings(tia, wanted["name"]).items() for n, v in values.items()}
+        for item, values in hardware.get("settings", {}).items():
+            for setting, value in values.items():
+                if (item, setting) in fresh and str(fresh[(item, setting)]) == str(value):
+                    continue
+                say(f"Setting {setting} = {value}…")
+                try:
+                    tia.run("device", "attribute", setting, str(value), "--device", wanted["name"])
+                except Exception as error:  # reported, not fatal: the round trip shows what did not take
+                    warnings_set.append(f"{item}.{setting} = {value} not set: {str(error).splitlines()[0][:160]}")
+    else:
+        for settings in wanted.get("settings", {}).values():
+            for setting, value in settings.items():
+                say(f"Setting {setting} = {value}…")
+                tia.run("device", "attribute", setting, str(value), "--device", wanted["name"])
+    tables = sorted((sources / "tags").rglob("*.xml"))
+    if tables:
+        say(f"Importing {len(tables)} tag table(s)…")
+        plc.tags.import_files(*tables)
+    for suffixes in ((".udt",), (".scl", ".awl"), (".db",)):
+        generate(plc, sorted(f for f in sources.rglob("*") if f.suffix.lower() in suffixes), say, for_import, work)
+    ladder = sorted((sources / "blocks").rglob("*.xml")) if (sources / "blocks").is_dir() else []
+    if ladder:  # LAD/FBD blocks, as SimaticML, after the code they call
+        say(f"Importing {len(ladder)} LAD/FBD block(s)…")
+        plc.blocks.import_files(*ladder)
+    watch = sorted((sources / "watch").rglob("*.xml")) if (sources / "watch").is_dir() else []
+    if watch:  # TIA's watch tables refer to tags and blocks: last
+        say(f"Importing {len(watch)} watch table(s)…")
+        plc.watch.import_files(*watch)
+    number(plc, wanted.get("blocks", {}), say)
+    messages, found, errors = [], [], 0
+    for kind in (True, False):
+        say(f"Compiling the {'hardware' if kind else 'software'}…")
+        result = plc.compile(hardware=kind)
+        errors += result["errors"]
+        messages += result["messages"]
+        # the station's compile says again what the software's says
+        found += [f for f in findings(result["messages"], {})
+                  if "Compiling finished (" not in f["message"] and f not in found]
+    return {"errors": errors, "messages": messages, "findings": found}
 
 
 QUICK = {  # what the extension's buttons set: name -> value; OPC UA needs a runtime licence choice too
@@ -298,34 +395,37 @@ def _all_settings(tia, plc):
     return found
 
 
-def _hardware_path(root):
-    config = load(root)
-    if not config.get("hardware"):
+def _hardware_path(entry, root):
+    if not entry.get("hardware"):
         raise ValueError(f"{CONFIG} names no hardware file: import the project again (Import a TIA project)")
-    return Path(root) / config["hardware"]
+    return Path(root) / entry["hardware"]
 
 
 def pull_settings(project, root, device=None, say=lambda text: None):
     """Refreshes the settings in hardware/<station>.json from the project (the rest of the file stays)."""
     from tia import session
     root = Path(root)
-    path = _hardware_path(root)
+    config = load(root)
+    entry = entry_of(config, device if "plcs" in config else None)
+    path = _hardware_path(entry, root)
     hardware = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     say("Reading the PLC's settings…")
     with session(project) as tia:
-        plc = _plc_name(tia, device)
+        plc = _plc_name(tia, device or (entry["name"] if "plcs" in config else None))
         hardware["settings"] = dict(sorted(_all_settings(tia, plc).items()))
     _write_json(path, hardware)
-    _write_json(root / ".tia-sync" / "hardware-base.json", hardware)
+    _write_json(_base_path(root, config, entry), hardware)
     return {"file": str(path), "plc": plc, "items": len(hardware["settings"]),
             "settings": sum(len(v) for v in hardware["settings"].values())}
 
 
-def changed_settings(root):
+def changed_settings(root, device=None):
     """[(item, name, old, new)] edited in the hardware file since the last pull or push."""
     root = Path(root)
-    mine = json.loads(_hardware_path(root).read_text(encoding="utf-8"))
-    base = json.loads((root / ".tia-sync" / "hardware-base.json").read_text(encoding="utf-8"))
+    config = load(root)
+    entry = entry_of(config, device if "plcs" in config else None)
+    mine = json.loads(_hardware_path(entry, root).read_text(encoding="utf-8"))
+    base = json.loads(_base_path(root, config, entry).read_text(encoding="utf-8"))
     changes = []
     for item, values in mine.get("settings", {}).items():
         for name, value in values.items():
@@ -370,7 +470,7 @@ def apply_settings(project, changes, device=None, say=lambda text: None):
 
 
 def push_settings(project, root, device=None, say=lambda text: None):
-    mine, changes = changed_settings(root)
+    mine, changes = changed_settings(root, device)
     if not changes:
         return {"saved": False, "errors": 0, "warnings": 0, "findings": [], "set": [], "unchanged": True}
     names = [name for _, name, _, _ in changes]
@@ -381,7 +481,8 @@ def push_settings(project, root, device=None, say=lambda text: None):
     result = apply_settings(project, [(name, new) for _, name, _, new in changes],
                             device or mine.get("cpu", {}).get("name"), say)
     if result["saved"]:  # the edited file is now what the project holds
-        _write_json(Path(root) / ".tia-sync" / "hardware-base.json", mine)
+        config = load(root)
+        _write_json(_base_path(root, config, entry_of(config, device if "plcs" in config else None)), mine)
     result["changed"] = [f"{item}.{name}: {old} -> {new}" for item, name, old, new in changes]
     return result
 
@@ -399,7 +500,7 @@ def round_trip(project, work, say=lambda text: None):
     def pull(source, folder):
         capture(source, folder, say)
         with session(source) as tia:
-            return project_sync.pull(tia, folder, None, say)
+            return project_sync.pull_all(tia, folder, say)
 
     say("1/3 pulling the project…")
     pulled = pull(project, first)

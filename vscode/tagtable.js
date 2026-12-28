@@ -20,10 +20,8 @@ function tempRows(rows) {
 async function tagsFolder() {
   const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
   if (root) {
-    try {
-      const config = JSON.parse(fs.readFileSync(path.join(root, "tia-project.json"), "utf8"));
-      if (config.plc?.name) return path.join(root, config.sources || "tia-source", config.plc.name, "tags");
-    } catch { }
+    const plc = require("./commissioning").plc(root);
+    if (plc) return path.join(root, plc.sources, plc.name, "tags");
   }
   const picked = await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false,
     title: "Folder for the tag table (the PLC's tags folder)", defaultUri: root ? vscode.Uri.file(root) : undefined });

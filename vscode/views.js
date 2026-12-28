@@ -4,7 +4,8 @@ const vscode = require("vscode");
 const fs = require("fs");
 const path = require("path");
 
-const SOURCE = "tia-source";
+const projectFiles = require("./project");
+const SOURCE = projectFiles.SOURCE;
 const CODE = /\.(scl|udt|db|awl)$/i;
 const SKIP = new Set(["node_modules", "backups", "__pycache__", SOURCE]);
 
@@ -65,7 +66,10 @@ class Files {
 }
 
 class Project {
-  constructor(projectFile, bridgeUrl = () => "") {
+  // runner: () => "softplc" | "bridge"; root: () => the open folder
+  constructor(projectFile, bridgeUrl = () => "", runner = () => "softplc", root = () => undefined) {
+    this.runner = runner;
+    this.root = root;
     this.projectFile = projectFile;  // () => the chosen .ap21, or undefined
     this.bridgeUrl = bridgeUrl;  // () => the bridge's URL, or "" for TIA Portal on this machine
     this.changed = new vscode.EventEmitter();
@@ -82,7 +86,18 @@ class Project {
     const row = (label, icon, command, description) => Object.assign(new vscode.TreeItem(label),
       { iconPath: new vscode.ThemeIcon(icon), command: { command, title: label }, description });
     const url = this.bridgeUrl();
+    const soft = this.runner() === "softplc";
+    const runnerName = soft ? "softplc" : url ? "TIA Bridge" : "TIA Portal";
+    const source = this.root() ? projectFiles.read(this.root()).sourceFolder : SOURCE;
+    const folder = row("Source folder", "folder", "tiaScl.setSourceFolder", source);
+    folder.contextValue = "sourceFolder";
     return [
+      folder,
+      row("Runner", "server-process", "tiaScl.pickRunner", runnerName),
+      row(`Deploy to ${soft ? "softplc" : "the PLC"}`, "rocket", "tiaScl.runnerDeploy",
+        soft ? "compile and keep the program" : "compare, push, then download"),
+      row(`Download to ${soft ? "the instance" : "the PLC"}`, "arrow-down", "tiaScl.runnerDownload",
+        soft ? "run what was deployed" : "asks first"),
       row(file ? (url ? path.win32.basename(file) : path.basename(file)) : "Select TIA project…", "plug", "tiaScl.selectProject",
         file ? (url ? file : "") : undefined),
       row("Import a TIA project into this folder…", "desktop-download", "tiaScl.importProject", "files + tia-project.json"),
@@ -93,7 +108,7 @@ class Project {
       row("Trends", "graph-line", "tiaScl.openTrends"),
       row("Enable PUT/GET", "unlock", "tiaScl.enablePutGet", "S7 access to absolute addresses"),
       row("Enable OPC UA server", "broadcast", "tiaScl.enableOpcUa", "symbolic access"),
-      row("Pull project settings", "settings-gear", "tiaScl.pullSettings", "tia-settings.json"),
+      row("Pull project settings", "settings-gear", "tiaScl.pullSettings", "hardware/<station>.json"),
       row("Push project settings", "cloud-upload", "tiaScl.pushSettings", "what you changed"),
       row("Compile project", "tools", "tiaScl.compileProject"),
       row("Check all files", "checklist", "tiaScl.audit", "offline"),

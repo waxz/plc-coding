@@ -9,7 +9,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from sclang import addresses, ladder, lad2scl
+from sclang import addresses, ladder, lad2scl, plcs
 from sclang.parser import parse
 
 from .values import Unsupported
@@ -41,26 +41,67 @@ class Program:
         return self.numbers.get(block.name, getattr(block, "number", None))
 
 
+def settings_of(folder):
+    """softplc.json of a folder. A PLC's folder inside a project (tia-source/<PLC>) also gets what the project
+    says about it: the settings in the project's softplc.json, and tia-project.json's block numbers."""
+    folder = Path(folder).resolve()
+    found, numbers = {}, {}
+    above = []
+    for root in folder.parents:
+        if (root / "tia-project.json").is_file() or (root / plcs.PROJECT).is_file():
+            above = [root]
+            break
+    for root in [*above, folder]:
+        path = root / "softplc.json"
+        if path.is_file():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data["sources"] = [str((root / p).resolve()) for p in data.get("sources", [])]
+            numbers.update(data.pop("numbers", {}))
+            found.update(data)
+    for root in above:
+        path = root / "tia-project.json"
+        if path.is_file():
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+            listed = data.get("plcs") or [{**data.get("plc", {}), "blocks": data.get("blocks", {})}]
+            for plc in listed:
+                if str(plc.get("name", "")).lower() == folder.name.lower():
+                    numbers = {**plc.get("blocks", {}), **numbers}
+    if numbers:
+        found["numbers"] = numbers
+    return found
+
+
 def _layout(folder):
     """(the folder that holds the sources, the block numbers, the folders softplc.json adds)."""
     folder = Path(folder)
     numbers = {}
     config = folder / "tia-project.json"
-    if config.is_file():
-        data = json.loads(config.read_text(encoding="utf-8-sig"))
+    listed = plcs.read(folder)
+    data = json.loads(config.read_text(encoding="utf-8-sig")) if config.is_file() else {}
+    if listed is None and len(data.get("plcs") or []) > 1:
+        listed = {"sourceFolder": data.get("sources", "tia-source"),
+                  "plcs": [{"name": p["name"], "folder": p["name"]} for p in data["plcs"]]}
+    if listed and len(listed["plcs"]) > 1:
+        names = ", ".join(f"{listed['sourceFolder']}/{p['folder']}" for p in listed["plcs"])
+        raise Unsupported(f"{folder}: softplc runs one PLC: choose one of {names}")
+    if listed and listed["plcs"]:
+        numbers = data.get("blocks", {})
+        root = folder / listed["sourceFolder"] / listed["plcs"][0]["folder"]
+    elif config.is_file():
         numbers = data.get("blocks", {})
         root = folder / data.get("sources", "tia-source") / data["plc"]["name"]
     elif (folder / "software").is_dir():
-        plcs = [p for p in (folder / "software").iterdir() if p.is_dir()]
-        if len(plcs) != 1:
-            raise ValueError(f"{folder}: one PLC per folder, found {len(plcs)}")
-        root = plcs[0]
+        folders = [p for p in (folder / "software").iterdir() if p.is_dir()]
+        if len(folders) != 1:
+            raise ValueError(f"{folder}: one PLC per folder, found {len(folders)}")
+        root = folders[0]
     else:
         root = folder
-    more = []
-    settings = folder / "softplc.json"
-    if settings.is_file():  # {"sources": ["../library/x"]}: blocks kept elsewhere, a library say
-        more = [(folder / p).resolve() for p in json.loads(settings.read_text(encoding="utf-8")).get("sources", [])]
+    own = settings_of(folder)
+    if root != folder:
+        own = {**settings_of(root), **own}
+    numbers = {**numbers, **own.get("numbers", {})}  # a snapshot keeps them in softplc.json (instance.py)
+    more = [Path(p) for p in own.get("sources", [])]
     return root, numbers, more
 
 
@@ -77,7 +118,8 @@ def sources_of(folder):
     for other in more:
         extra += sorted(p for p in other.rglob("*") if p.is_file() and p.suffix.lower() in SOURCES + (".xml",))
     files = extra + sorted(p for p in root.rglob("*") if p.is_file() and p.suffix.lower() in SOURCES + (".xml",)
-                   and ".tia-sync" not in p.parts and "watch" not in p.parts)
+                   and ".tia-sync" not in p.parts and "watch" not in p.parts
+                   and ".softplc" not in p.relative_to(root).parts)  # instances' snapshots are not sources
     return files, numbers
 
 

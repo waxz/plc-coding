@@ -7,18 +7,14 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from . import addresses, analyse, ladder, writes
+from . import addresses, analyse, ladder, plcs, writes
 from .project import Workspace
 from .semantics import NOT_ALONE, REFUSED_TAG
 
 
-def scope(path):
-    """Names must be unique within one PLC: tia-source/<PLC>, otherwise within one folder."""
-    parts = path.parts
-    lower = [p.lower() for p in parts]
-    if "tia-source" in lower[:-2]:
-        return parts[:lower.index("tia-source") + 2]
-    return parts[:-1]
+def scope(path, owners=None):
+    """Names must be unique within one PLC: its folder (plcs.py), otherwise one folder."""
+    return (owners or plcs.Owners()).of(path) or path.parts[:-1]
 
 
 def tag_names(path):
@@ -59,6 +55,7 @@ def table_tags(path):
 def audit(roots):
     """{"files": count, "findings": [{file, line, column, severity, message}]}"""
     workspace = Workspace(roots)
+    owners = plcs.Owners()
     findings, names, count, memory = [], {}, 0, {}
     entries = {}  # scope -> [(path, Block)], for the checks across files
     for path, blocks, tags in sorted(workspace.contents(), key=lambda entry: str(entry[0])):
@@ -81,7 +78,7 @@ def audit(roots):
                     findings.append({"file": str(path), "line": line, "column": 1, "severity": "error",
                                      "message": f'"{name}" ({address}): {wrong}'})
                 where = addresses.span(type_name, where)
-                taken = memory.setdefault(scope(path), [])
+                taken = memory.setdefault(scope(path, owners), [])
                 other = next((t for t in taken if where.overlaps(t[0]) and t[1] != name), None)
                 if other:
                     findings.append({"file": str(path), "line": line, "column": 1, "severity": "warning",
@@ -103,7 +100,7 @@ def audit(roots):
             for found in analyse(text, symbols):
                 findings.append({"file": str(path), **found})
             declared = [("data type" if b.kind == "UDT" else "block", b.name, *b.pos) for b in blocks]
-        entries.setdefault(scope(path), []).extend((path, b) for b in blocks)
+        entries.setdefault(scope(path, owners), []).extend((path, b) for b in blocks)
         for kind, name, line, column in declared:
             if kind == "tag" and name.upper() in REFUSED_TAG | NOT_ALONE:
                 refused = name.upper() in REFUSED_TAG
@@ -111,7 +108,7 @@ def audit(roots):
                                  "severity": "error" if refused else "warning",
                                  "message": f'"{name}" is the name of a system data type: TIA refuses it for a tag'
                                  if refused else f'the tag "{name}" works only in quotes: alone, TIA reads {name} as something else'})
-            key = (scope(path), name.lower())
+            key = (scope(path, owners), name.lower())
             first = names.setdefault(key, (kind, path, line))
             if first[1:] != (path, line):
                 findings.append({"file": str(path), "line": line, "column": column, "severity": "error",

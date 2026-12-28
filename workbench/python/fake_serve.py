@@ -33,6 +33,11 @@ TAGS = [{"name": "IO", "folder": "", "tags": 2}]
 SOURCES = {"Motor": 'FUNCTION_BLOCK "Motor"\nVERSION : 0.1\n   VAR_INPUT\n      start : Bool;\n   END_VAR\nBEGIN\nEND_FUNCTION_BLOCK\n',
            "Motor_DB": 'DATA_BLOCK "Motor_DB"\nVERSION : 0.1\n"Motor"\nBEGIN\nEND_DATA_BLOCK\n',
            "MotorStatus": 'TYPE "MotorStatus"\nVERSION : 0.1\n   STRUCT\n      running : Bool;\n   END_STRUCT;\nEND_TYPE\n'}
+if os.environ.get("FAKE_PLCS") == "2":
+    PROJECT["plcs"].append({"name": "PLC_2", "station": "S2", "type_identifier": PROJECT["plcs"][0]["type_identifier"]})
+    DEVICES.append({"name": "S2", "type_identifier": "System:Device.S71500", "items": [
+        {**DEVICES[0]["items"][0], "name": "PLC_2",
+         "addresses": [{"port": "PROFINET interface_1", "address": "192.168.0.2", "mask": "255.255.255.0"}]}]})
 WATCH = [{"name": "Motor watch", "folder": "", "entries": 3}]
 LISTS = {"blocks": BLOCKS, "types": TYPES, "tags": TAGS, "watch": WATCH}
 

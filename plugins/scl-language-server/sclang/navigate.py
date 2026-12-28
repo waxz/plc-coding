@@ -7,6 +7,7 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import plcs
 from .parser import Parser
 
 SECTION_NAMES = {"VAR": "static", "VAR_INPUT": "input", "VAR_OUTPUT": "output", "VAR_IN_OUT": "in/out",
@@ -271,12 +272,13 @@ def outline(text):
 def project(workspace):
     """Every block, data type and tag of the workspace, one entry per name, for the side bar."""
     blocks = {}
+    owners = plcs.Owners()  # two PLCs may both have a "Main": each is listed
     for path, found, _ in workspace.contents():
         for block in found:
-            blocks.setdefault(block.name.upper(), {"name": block.name, "kind": block.kind, "path": path,
+            blocks.setdefault((owners.of(path), block.name.upper()), {"name": block.name, "kind": block.kind, "path": path,
                                                    "line": block.pos[0], "column": block.pos[1]})
     listed = {}
     for tag in tags(workspace):
-        listed.setdefault(tag["name"].upper(), tag)
+        listed.setdefault((owners.of(tag["path"]), tag["name"].upper()), tag)
     return {"blocks": sorted(blocks.values(), key=lambda b: b["name"].lower()),
             "tags": sorted(listed.values(), key=lambda t: t["name"].lower())}

@@ -50,10 +50,16 @@ function lineTexts(plan, values) {
 }
 
 // deps: {start(args) -> child, request(method, params) -> the language server's answer, url() -> data source,
-//        memory: the workspace's state, output}
+//        url(uri) -> the data source for that file (a promise), memory: the workspace's state, output}
 function register(context, deps) {
   const watched = new Map();  // file -> {uri, kind: "scl"|"ladder", plan, names, update}
-  let child, values = {}, why = "";
+  let child, values = {}, why = "", source = "";
+  // one data source at a time: a file of another PLC ends what was watched, or it would show that PLC's values
+  async function sourceFor(uri) {
+    const url = await deps.url(uri);
+    if (watched.size && url !== source) stop();
+    source = url;
+  }
   const colour = vscode.window.createTextEditorDecorationType({});
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
   status.command = "tiaScl.stopOnline";
@@ -61,7 +67,7 @@ function register(context, deps) {
 
   function showStatus() {
     if (!watched.size) return status.hide();
-    status.text = why ? `$(debug-disconnect) Monitor: ${why.slice(0, 80)}` : `$(eye) Monitoring ${deps.url()}`;
+    status.text = why ? `$(debug-disconnect) Monitor: ${why.slice(0, 80)}` : `$(eye) Monitoring ${source}`;
     status.tooltip = `${why || "values at the end of a cycle, from the Monitor's data source"}\nClick to stop monitoring`;
     status.backgroundColor = why ? new vscode.ThemeColor("statusBarItem.warningBackground") : undefined;
     status.show();
@@ -101,7 +107,7 @@ function register(context, deps) {
   function startHelper() {
     if (child) return send();
     why = "connecting…";
-    const run = child = deps.start(["watch", "--source", deps.url()]);
+    const run = child = deps.start(["watch", "--source", source]);
     readline.createInterface({ input: run.stdout }).on("line", line => {
       if (child !== run) return;
       let said;
@@ -148,6 +154,7 @@ function register(context, deps) {
     if (!plan) return;
     if (!plan.items.length && !plan.conditions.length)
       return vscode.window.showInformationMessage("Monitor: nothing here has a value in the PLC to show (temporary variables, or a function block with no instance).");
+    await sourceFor(uri);
     watched.set(file, { uri, kind: "scl", plan, names: names(plan) });
     startHelper();
     paint();
@@ -158,6 +165,7 @@ function register(context, deps) {
   async function ladder(uri, wanted, update) {
     const plan = await planFor(uri, true);
     if (!plan) return null;
+    await sourceFor(uri);
     watched.set(uri.fsPath, { uri, kind: "ladder", plan, names: wanted(plan), update });
     startHelper();
     paint();

@@ -3,6 +3,7 @@
     python -m softplc check  <folder>                     compile (offline), what loads, the OB schedule, one cycle
     python -m softplc test   <folder> <script.txt> ...    test scripts in simulated time (fast, repeatable)
     python -m softplc serve  <folder> [--port 4840]       real time, tags over OPC UA (as PLCSIM)
+                             [--control]                  "stop" and "start" on stdin; ends when stdin closes
     python -m softplc scl    <block.xml>                  a LAD block as the SCL that runs
 
 Options: --cycle MS (default 10), --extension module:Class (repeatable). softplc.json in the folder may
@@ -19,13 +20,16 @@ from pathlib import Path
 
 
 def _settings(folder, arguments):
-    settings = {}
-    path = Path(folder) / "softplc.json"
-    if Path(folder).is_dir() and path.is_file():
-        settings = json.loads(path.read_text(encoding="utf-8"))
+    from .program import settings_of
+    settings = settings_of(folder) if Path(folder).is_dir() else {}
     extensions = list(settings.get("extensions", [])) + list(arguments.extension or [])
     cycle = arguments.cycle or settings.get("cycle_ms", 10)
     return extensions, cycle, settings.get("obs", {})
+
+
+def _home(folder):
+    path = Path(folder) / "softplc.json"
+    return json.loads(path.read_text(encoding="utf-8")).get("home") if path.is_file() else None
 
 
 def _cpu(arguments):
@@ -33,6 +37,9 @@ def _cpu(arguments):
     from .cpu import Cpu
     if str(Path(arguments.folder).resolve()) not in sys.path:
         sys.path.append(str(Path(arguments.folder).resolve()))  # extensions kept in the project folder
+    home = _home(arguments.folder)
+    if home and home not in sys.path:
+        sys.path.append(home)  # a snapshot (instance.py): its extensions stay in the PLC's folder
     loaded = program.load(arguments.folder)
     extensions, cycle, obs = _settings(arguments.folder, arguments)
     return loaded, Cpu(loaded, extensions=extensions, cycle_ms=cycle, obs=obs)
@@ -52,6 +59,7 @@ def main(argv=None):
         if name == "serve":
             command.add_argument("--port", type=int, default=4840)
             command.add_argument("--host", default="127.0.0.1")
+            command.add_argument("--control", action="store_true")
     command = commands.add_parser("scl")
     command.add_argument("files", nargs="+")
     arguments = parser.parse_args(argv)
@@ -110,7 +118,7 @@ def _run(arguments):
         return 1 if failed else 0
     from .opcua import Server
     cpu.start()
-    if cpu.state != "RUN":
+    if cpu.state != "RUN" and not arguments.control:
         print(f"STOP: {cpu.reason}", file=sys.stderr)
         return 1
     try:
@@ -118,12 +126,41 @@ def _run(arguments):
     except (RuntimeError, OSError) as error:
         print(f"STOP: {error}", flush=True)
         return 1
+    if arguments.control:
+        return _controlled(cpu, server)
     try:
         while True:
             time.sleep(1)
             if cpu.state != "RUN":
                 print(f"STOP: {cpu.reason}", flush=True)
                 break
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.stop()
+    return 0
+
+
+def _controlled(cpu, server):
+    """Runs until stdin closes. A CPU in STOP stays reachable; "start" and "stop" change it. Each change is
+    said as "STATE RUN" or "STATE STOP <why>"."""
+    import threading
+    closed = threading.Event()
+
+    def listen():
+        for line in sys.stdin:
+            if line.strip() in ("start", "stop"):
+                server.asked = line.strip()
+        closed.set()
+
+    threading.Thread(target=listen, daemon=True).start()
+    said = None
+    try:
+        while not closed.wait(0.1):
+            now = "RUN" if cpu.state == "RUN" else f"STOP {cpu.reason}"
+            if now != said:
+                said = now
+                print(f"STATE {now}", flush=True)
     except KeyboardInterrupt:
         pass
     finally:

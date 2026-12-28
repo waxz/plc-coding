@@ -160,16 +160,22 @@ function register(context, deps) {
   });
   command("tiaScl.plcState", async () => { const all = await runState(); online.refresh(); return all; });
 
-  const control = (name, action, verb) => command(name, async () => {
-    if (!state.get("ip") && !await askIp()) return;
-    await runState();
-    if (!instance) {
-      throw new Error(`No PLCSIM Advanced instance has ${state.get("ip")}. Only simulators can be started and stopped from here.`);
+  // "row": a PLC of the Runners view ({instance, address}); without one, the target PLC
+  const control = (name, action, verb) => command(name, async row => {
+    let of = row?.instance ? { name: row.instance, address: row.address } : undefined;
+    if (!of) {
+      if (!state.get("ip") && !await askIp()) return;
+      await runState();
+      if (!instance) {
+        throw new Error(`No PLCSIM Advanced instance has ${state.get("ip")}. Only simulators can be started and stopped from here.`);
+      }
+      of = { name: instance.name, address: state.get("ip") };
     }
-    if (!await confirm(`${verb} the CPU of ${instance.name} (${state.get("ip")})?`,
+    if (!await confirm(`${verb} the CPU of ${of.name} (${of.address})?`,
       action === "start" ? "Its outputs are driven again." : "The program stops running and outputs go to their substitute values.", verb)) return;
-    await long(`${verb} CPU`, ["plc", action, "--name", instance.name]);
+    await long(`${verb} CPU`, ["plc", action, "--name", of.name]);
     await runState();
+    deps.controlled?.();
     online.refresh();
     return instance;
   });
@@ -248,6 +254,7 @@ function register(context, deps) {
     return result;
   }));
 
+  online.setIp = setIp;
   return online;
 }
 

@@ -125,6 +125,43 @@ One tree:
 (arrow button); if the block there differs you compare and merge, or overwrite. A library entry has
 both buttons: send to the TIA source, or push.
 
+## Runners
+
+The top section of the side bar lists what can run a program, with each PLC's live state:
+
+- **softplc:** one instance per PLC (see below).
+- **TIA Bridge** (or **TIA Portal** on this machine): PLCSIM Advanced instances, the addresses in `plc-project.json` (`"bridge": {"address": "…"}` per PLC), the chosen target PLC and devices found on the network.
+- **Scan** (the button on the Runners header) lists PLCSIM's instances, scans the network and looks for OPC UA servers on known hosts.
+- **Start, STOP, Restart** are on each row. For a PLCSIM instance they ask first. A real CPU has none: it cannot be started or stopped from here.
+- The **active runner** is the project's runner (see below).
+
+States are read every few seconds without taking the bridge's lease. A scan, a Start or a Stop does take it.
+
+## A TIA project with several PLCs
+
+**Import a TIA project** reads every PLC: each gets `tia-source/<PLC>/`, its hardware and commissioning files, and an entry under `plcs` in `tia-project.json`; `plc-project.json` is written beside it. **Make a TIA project from these files** builds them all into one project and compiles each. A folder with one PLC keeps the format it had.
+
+Compile, Check, Compare, Push, the project settings and the target work on one PLC at a time: name it in the setting `tiaScl.device`. Without it they stop and ask for it; nothing picks a PLC for you. Pull takes all of them.
+
+Not covered: PLC-to-PLC connections and subnets are not rebuilt, and Deploy and Download have not been tried with several PLCs.
+
+## The project's runner and source folder
+
+At the top of the **TIA Project** section:
+
+- **Source folder:** where the PLC sources are, `tia-source` unless you change it. The button on the row opens it in the Explorer. A click changes it: an existing folder is **moved** there together with the pull record, and a folder that already exists is used as it is.
+- **Runner:** softplc or the TIA Bridge (TIA Portal on this machine). It is saved as `"runner"` in `plc-project.json`, so it goes with the project.
+- **Deploy** and **Download** go to that runner:
+
+| | softplc | TIA Bridge / TIA Portal |
+|---|---|---|
+| Deploy | compiles and keeps the program | compares, pushes into the project, then downloads after you confirm |
+| Download | runs what was deployed; memory is lost | downloads the changes to the PLC, after you confirm |
+
+With several PLCs you are asked which one. For TIA this also sets `tiaScl.device` and the target address from `plc-project.json` (`"bridge": {"address": "…"}`).
+
+**Monitoring in the editors** follows the file: softplc's instance for the file's PLC, or that PLC's address through TIA. With several PLCs a file is never monitored against another PLC's address. With one PLC, a Monitor page pointed at another machine still decides, as before.
+
 ## One way to change things
 
 | What | Where you change it | Then |
@@ -169,6 +206,17 @@ project settings beyond the CPU and interface.
 - **Without the editor:** `python -m tagtable import tags.xlsx -o tia-source/PLC_1/tags`, `python -m tagtable export tags/IO.xml -o io.csv`, `python -m tagtable check tags/*.xml`.
 - **Tested against TIA V21** (2026-12-28): a written table (comments, flags, a constant) imported into a project and exported again came back identical, and TIA's export is written back byte for byte.
 
+## Several PLCs in one folder
+
+Each folder of `tia-source` is one PLC: `tia-source/PLC_1/`, `tia-source/PLC_2/`. Both may have a `Main` or a `Motor_DB`: checking, completion, go to definition, references and monitoring use only the PLC the file belongs to. Files outside the PLC folders (a library) are shared.
+
+- **Pull** and **Compare** work on one PLC, set by `tiaScl.device`; the sync record keeps all of them.
+- **Push** takes one PLC's changes at a time.
+- **softplc** runs one instance per PLC: see below.
+- Other folder names go in `plc-project.json`, kept in git: `{"version": 1, "sourceFolder": "tia-source", "plcs": [{"name": "PLC_1", "folder": "PLC_1"}]}`.
+
+Not yet: **Import**, **Make a TIA project** and `tia-project.json` still take one PLC.
+
 ## Monitoring in the editor
 
 As TIA's monitor on/off, in both editors. It reads the data source chosen on the Monitor page (softplc until another is chosen) and never writes.
@@ -195,12 +243,23 @@ The side bar's **softplc (this machine)** section runs one project folder's prog
 **The workflow:**
 1. **Folder:** the first row of the section. It is the open folder until you click it and choose another, for example `softplc/examples/bridge-test`. It holds one project: `.scl`, `.udt`, `.db`, LAD `.xml` blocks and tag tables, in any subfolders.
 2. **Edit:** SCL, UDT and DB files as text, tag tables with **TIA SCL: Edit Tag Table**. LAD is edited as XML; the ladder view only shows it. Findings appear in Problems as you type.
-3. **Check program**, then **Run all tests** or **Start softplc**. softplc reads the saved files: after an edit, save, and stop and start a running softplc.
+3. **Check program**, then **Run all tests** (both read the saved files), or run the program on an instance.
 
 - **Check program:** compiles offline first (types, members, tags, addresses; errors go to Problems and nothing runs), then what loads, the OB order, and one cycle.
 - **LAD blocks:** every LAD/FBD block of the folder; a click opens its ladder view.
 - **Run all tests,** or ▶ on one script (`tests/*.txt`, `*_test.txt`, `*.plctest` in that folder; the same `set / expect / wait` scripts the bridge runs on PLCSIM). They run in simulated time, so a 10 s script takes milliseconds. A failing step is marked on its line.
-- **Start / Stop:** runs in real time, with the tags over OPC UA at `opc.tcp://127.0.0.1:4841` (setting `tiaScl.softplcPort`), named as on PLCSIM.
+**Instances** (under **Runners**): one row per PLC (`tia-source/<PLC>/`; a folder without it is one PLC). Each runs in real time with its own OPC UA port, from `tiaScl.softplcPort` (4841) upwards, tags named as on PLCSIM. As with a PLC, it runs what was downloaded to it, not the files you are editing:
+
+| Button on the row | What it does |
+|---|---|
+| Start | Powers the instance, or takes it from STOP to RUN with its values kept. The first time it deploys and downloads first |
+| STOP | The program no longer runs, outputs are off, values can still be read |
+| Restart | Off and on with the downloaded program: every value starts afresh |
+| Deploy | Compiles the PLC's folder and keeps a snapshot (in `.softplc/`, not for git) |
+| Download | Gives the instance the deployed snapshot, and restarts it if it runs |
+| Shut Down Instance (right-click) | Ends it |
+
+The row says `files changed` or `deployed, not downloaded` when the instance is behind. Monitoring in an editor uses the instance of that file's PLC.
 
 A pass here is a first check. The TIA compile and PLCSIM are still the checks before a real PLC.
 
@@ -395,7 +454,7 @@ Through the bridge, every button works on the PC:
 
 **PLC settings in the project** (TIA Project section):
 - **Enable PUT/GET** and **Enable OPC UA server:** one click each, after a dialog that says what it means. PUT/GET lets anyone on the network read and write the PLC over S7 without a login. OPC UA also chooses the runtime licence the hardware compile asks for.
-- **Pull project settings:** writes every writable setting of the PLC's station to `tia-settings.json`.
+- **Pull project settings:** writes every writable setting of the PLC's station to `hardware/<station>.json`.
 - **Push project settings:** applies only what you changed there.
 
 All of these change the **project**:

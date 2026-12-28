@@ -56,7 +56,10 @@ def routed(via):
 
 
 def _plc(folder):
-    return json.loads((Path(folder) / CONFIG).read_text(encoding="utf-8-sig"))["plc"]["name"]
+    config = json.loads((Path(folder) / CONFIG).read_text(encoding="utf-8-sig"))
+    if "plcs" in config:
+        raise ValueError(f"{folder}: plcc handles a folder with one PLC; this one has {len(config['plcs'])}")
+    return config["plc"]["name"]
 
 
 def source_root(folder):

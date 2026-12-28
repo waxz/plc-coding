@@ -21,6 +21,7 @@ for a person to confirm at that PC.
     python -I vscode_bridge.py check   --project P [--device D] [--root DIR] FILE
     python -I vscode_bridge.py compile --project P [--device D] [--root DIR]
     python -I vscode_bridge.py pull    --project P [--device D] --root DIR
+    python -I vscode_bridge.py project --root DIR [--write]     (the PLCs of the folder: plc-project.json)
     python -I vscode_bridge.py status  --root DIR                  (does not start TIA)
     python -I vscode_bridge.py push    --project P --root DIR [FILE...]
     python -I vscode_bridge.py resolve --root DIR --take mine|tia FILE   (does not start TIA)
@@ -29,7 +30,8 @@ for a person to confirm at that PC.
 softplc (plc-coding/softplc), on this machine, no TIA, no PLC:
     python -I vscode_bridge.py softplc check --root DIR
     python -I vscode_bridge.py softplc test --root DIR SCRIPT...    (simulated time)
-    python -I vscode_bridge.py softplc serve --root DIR --port N    (real time, OPC UA; text lines, until stopped)
+    python -I vscode_bridge.py softplc serve --root DIR --port N [--control]   (real time, OPC UA; text lines)
+    python -I vscode_bridge.py softplc instances|deploy|load --root DIR [--plc NAME]   (softplc/instance.py)
 
 All but lsp and softplc serve print one JSON object per line: {"log": text} while they work, then
 {"result": {...}} or {"error": text}. Only push saves the project (see project_sync); nothing
@@ -129,6 +131,17 @@ def run(arguments, say):
     if arguments.command == "audit":
         from sclang.audit import audit
         return audit([arguments.root])
+    if arguments.command == "project":  # plc-project.json: read, or made from the folders of tia-source
+        from sclang import plcs
+        if arguments.source:
+            return project_sync.move_source(arguments.root, arguments.source)
+        if arguments.runner:
+            return {"runner": arguments.runner, "saved": plcs.set_runner(arguments.root, arguments.runner)}
+        if arguments.write:
+            found, written = plcs.write(arguments.root)
+        else:
+            found, written = plcs.read(arguments.root) or plcs.detect(arguments.root), False
+        return {**found, "written": written}
     if arguments.command == "status":
         folder = project_sync.Folder(arguments.root)
         return {"changed": folder.changed(), "deleted": folder.deleted(), "conflicts": folder.conflicts()}
@@ -167,7 +180,7 @@ def run(arguments, say):
         finally:
             tia.close()
     if arguments.command == "stage":
-        return project_sync.Folder(arguments.root).stage(arguments.file, arguments.overwrite)
+        return project_sync.Folder(arguments.root).stage(arguments.file, arguments.overwrite, arguments.device)
     from tia import TiaError, session
     if arguments.command == "config":
         import tia_project
@@ -219,6 +232,8 @@ def run(arguments, say):
                                  "differences": None if differences is None else len(differences)}
                 return report
             if arguments.command != "push":
+                if arguments.command == "pull" and not arguments.device:
+                    return project_sync.pull_all(tia, arguments.root, say)
                 return getattr(project_sync, arguments.command)(tia, arguments.root, arguments.device, say)
             import backups
             backup = backups.before
@@ -313,6 +328,14 @@ def softplc_package():
 def softplc(arguments, say):
     """The project folder run on this machine: check (what loads, one cycle) or test scripts in simulated time."""
     softplc_package()
+    if arguments.action in ("instances", "deploy", "load"):  # softplc/instance.py
+        from softplc import instance
+        if arguments.action == "instances":
+            return instance.status(arguments.root, arguments.port)
+        if arguments.action == "deploy":
+            say("Compiling…")
+            return instance.deploy(arguments.root, arguments.plc)
+        return instance.load(arguments.root, arguments.plc)
     from softplc import compile as compiler, program, script
     from softplc.__main__ import _settings
     from softplc.cpu import Cpu
@@ -425,6 +448,57 @@ def upload(arguments, say):
                 "messages": result.get("messages", [])}
 
 
+def state_reader(client):
+    """address -> {state, kind, instance?}: through the bridge without a lease, on the TIA PC by PLCSIM's list
+    or an S7 state query. Read only."""
+    def state_of(where):
+        if client is not None:
+            return client.plc_state(where)
+        from bridge.plc import PlcService
+        return PlcService().state(where)
+    return state_of
+
+
+def runners(every=5.0, stop=None, read=None, write=None, state_of=None):
+    """For the editor's Runners view, until stdin closes: reads {"addresses": [ip, ...]}, prints
+    {"states": {ip: {state, kind, instance?, error?}}} every few seconds."""
+    read = read or sys.stdin.readline
+    write = write or (lambda message: print(json.dumps(message), flush=True))
+    stop = stop or threading.Event()
+    if state_of is None:
+        url, client = os.environ.get("PLC_BRIDGE_URL", "").strip(), None
+        if url:
+            from bridge.client import HttpTia
+            client = HttpTia(url, keep_lease=False, lease=False)
+        state_of = state_reader(client)
+    wanted, asked = [], threading.Event()
+
+    def listen():
+        for line in iter(read, ""):
+            try:
+                wanted[:] = [str(a) for a in json.loads(line)["addresses"]]
+                asked.set()
+            except (ValueError, KeyError, TypeError):
+                pass
+        stop.set()
+        asked.set()
+
+    threading.Thread(target=listen, daemon=True).start()
+    while not stop.is_set():
+        asked.wait(every)
+        asked.clear()
+        if stop.is_set() or not wanted:
+            continue
+        found = {}
+        for address in list(wanted):
+            try:
+                found[address] = state_of(address)
+            except Exception as error:
+                found[address] = {"address": address, "state": "?", "error": str(error)[:200]}
+        write({"states": found})
+    return 0
+
+
 def monitor(address, every=3.0, stop=None, read=None, write=None):
     """For the editor's status panel and confirmations, until stdin closes. Prints one JSON line each:
     {"state": {...}} when the PLC's state changes (and every 15 s), {"approval": {...}} for a request that
@@ -445,11 +519,7 @@ def monitor(address, every=3.0, stop=None, read=None, write=None):
         with lock:
             write(message)
 
-    def state_of(where):
-        if client is not None:
-            return client.plc_state(where)
-        from bridge.plc import PlcService  # TIA PC itself: PLCSIM's list, or an S7 state query
-        return PlcService().state(where)
+    state_of = state_reader(client)
 
     def states():
         last, sent = None, 0.0
@@ -570,9 +640,11 @@ def parser():
     command.add_argument("--sheet")
     command.add_argument("--to", help="the .csv to write (export)")
     command = commands.add_parser("softplc")
-    command.add_argument("action", choices=("check", "test", "serve"))
+    command.add_argument("action", choices=("check", "test", "serve", "instances", "deploy", "load"))
     command.add_argument("--root", required=True)
     command.add_argument("--port", type=int, default=4841)
+    command.add_argument("--plc")
+    command.add_argument("--control", action="store_true")
     command.add_argument("scripts", nargs="*")
     command = commands.add_parser("ladder")
     command.add_argument("--file", required=True)
@@ -593,6 +665,7 @@ def parser():
     command.add_argument("--trust-plc", action="store_true")
     commands.add_parser("web").add_argument("--project")
     commands.add_parser("monitor").add_argument("--address")
+    commands.add_parser("runners")  # states of several PLCs, for the Runners view
     command = commands.add_parser("watch")  # the monitor's values (plc_watch.py)
     command.add_argument("--source", required=True)
     command.add_argument("--root")
@@ -605,6 +678,11 @@ def parser():
         if name == "check":
             command.add_argument("file")
     commands.add_parser("status").add_argument("--root", required=True)
+    command = commands.add_parser("project")  # the PLCs of the folder
+    command.add_argument("--root", required=True)
+    command.add_argument("--write", action="store_true")
+    command.add_argument("--source", help="change the source folder, moving what is there")
+    command.add_argument("--runner", choices=("softplc", "bridge"))
     commands.add_parser("audit").add_argument("--root", required=True)
     command = commands.add_parser("resolve")
     command.add_argument("--root", required=True)
@@ -612,6 +690,7 @@ def parser():
     command.add_argument("file")
     command = commands.add_parser("stage")
     command.add_argument("--root", required=True)
+    command.add_argument("--device")
     command.add_argument("--overwrite", action="store_true")
     command.add_argument("file")
     for name in ("pull", "compare", "push"):
@@ -637,6 +716,8 @@ def main(argv):
         return web(arguments.project)
     if arguments.command == "monitor":
         return monitor(arguments.address)
+    if arguments.command == "runners":
+        return runners()
     if arguments.command == "watch":
         import plc_watch
         try:
@@ -647,7 +728,7 @@ def main(argv):
     if arguments.command == "softplc" and arguments.action == "serve":
         softplc_package()
         from softplc.__main__ import main as softplc_main
-        return softplc_main(["serve", arguments.root, "--port", str(arguments.port)])
+        return softplc_main(["serve", arguments.root, "--port", str(arguments.port), *(["--control"] if arguments.control else [])])
 
     def emit(**message):
         print(json.dumps(message), flush=True)  # ASCII only, so no console code page can spoil it

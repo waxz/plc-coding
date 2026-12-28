@@ -386,7 +386,8 @@ class Server:
     def incoming_calls(self, params):
         name = (params["item"].get("data") or {}).get("name") or params["item"]["name"]
         return [{"from": self._item(path, caller), "fromRanges": [self._location(p)["range"] for p in places]}
-                for path, caller, places in references.incoming(self.workspace, name, self.opened_texts())]
+                for path, caller, places in references.incoming(self.workspace, name, self.opened_texts(),
+                    (params["item"].get("data") or {}).get("path") or path_of(params["item"]["uri"]))]
 
     def outgoing_calls(self, params):
         data = params["item"].get("data") or {}
@@ -412,7 +413,7 @@ class Server:
                                  "callHierarchyProvider": True,
                                  "completionProvider": {"triggerCharacters": [".", "#", '"', "(", ","]},
                                  "signatureHelpProvider": {"triggerCharacters": ["(", ","]}},
-                "serverInfo": {"name": "sclang", "version": "0.7.0"}}
+                "serverInfo": {"name": "sclang", "version": "0.8.0"}}
 
     def handle(self, message):
         """False when the server should stop."""

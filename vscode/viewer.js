@@ -7,14 +7,13 @@ let panel, server, address, wanted, url;
 const root = () => require("vscode").workspace.workspaceFolders?.[0]?.uri.fsPath || "";
 const token = require("crypto").randomBytes(24).toString("hex");  // only we may give the server jobs
 
-// tia-source/<PLC>/watch of the open folder (one PLC per folder: named in tia-project.json), or "" for none
+// tia-source/<PLC>/watch of the open folder, or tia-source/watch when no one PLC is meant
 function watchFolder() {
   const folder = root();
   if (!folder) return "";
-  const fs = require("fs"), path = require("path");
-  let plc = "";
-  try { plc = JSON.parse(fs.readFileSync(path.join(folder, "tia-project.json"), "utf8")).plc?.name || ""; } catch { }
-  return plc ? path.join(folder, "tia-source", plc, "watch") : path.join(folder, "tia-source", "watch");
+  const path = require("path");
+  const plc = require("./commissioning").plc(folder);
+  return plc ? path.join(folder, plc.sources, plc.name, "watch") : path.join(folder, require("./project").read(folder).sourceFolder, "watch");
 }
 
 function stop() {

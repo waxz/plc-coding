@@ -21,6 +21,7 @@ class Server:
         self.cpu, self.host, self.port, self.say = cpu, host, port, say
         self.thread, self.server, self.error = None, None, None
         self.stopping = False
+        self.asked = None  # "stop" or "start", done between two cycles
 
     def start(self):
         try:
@@ -63,6 +64,12 @@ class Server:
                         put(seen)
                         entry[4] = get()
                 self.cpu.now_ms = (time.monotonic() - begin) * 1000
+                asked, self.asked = self.asked, None
+                if asked == "stop" and self.cpu.state == "RUN":
+                    self.cpu.stop("stopped by the user")
+                    self.cpu.outputs[:] = bytes(len(self.cpu.outputs))  # as a CPU in STOP: outputs off
+                elif asked == "start" and self.cpu.state != "RUN":
+                    self.cpu.resume()
                 self.cpu.cycle()
                 for entry in self.nodes:
                     node, get, put, variant, published = entry

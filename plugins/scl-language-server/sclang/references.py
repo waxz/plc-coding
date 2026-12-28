@@ -36,8 +36,8 @@ def _text(path, documents):
     return Path(path).read_text(encoding="utf-8-sig", errors="replace")
 
 
-def _files(workspace):
-    return list(workspace._files())
+def _files(workspace, near=None):
+    return workspace.files(near)
 
 
 # ---- references ----
@@ -79,7 +79,7 @@ def references(workspace, path, text, line, column, include_declaration=True, do
     if include_declaration:
         found.append(Place(Path(target.path), target.line, target.column, target.length))
     documents = documents or {}
-    for other in _files(workspace):
+    for other in _files(workspace, path):
         try:
             content = text if Path(other).resolve() == Path(path).resolve() else _text(other, documents)
         except OSError:
@@ -223,11 +223,11 @@ def outgoing(workspace, path, block_name, documents=None):
     return list(grouped.values())
 
 
-def incoming(workspace, block_name, documents=None):
+def incoming(workspace, block_name, documents=None, near=None):
     """[(caller path, caller Block, [Place])] of the blocks that call the block."""
     wanted = block_name.upper()
     out = []
-    for path in _files(workspace):
+    for path in _files(workspace, near):
         if path.suffix.lower() not in SOURCES + (".xml",):
             continue
         try:

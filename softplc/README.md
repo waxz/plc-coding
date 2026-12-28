@@ -15,6 +15,7 @@ From this folder. `sclang` (the SCL/LAD front end) is found as an installed pack
 python -m softplc check <folder>                     what loads, what is refused, the OB schedule, one cycle
 python -m softplc test  <folder> <script.txt> ...    test scripts in simulated time: fast and repeatable
 python -m softplc serve <folder> [--port 4840]       real time; tags over OPC UA, named as on PLCSIM
+                        [--control]                  "stop" / "start" on stdin (STOP keeps values)
 python -m softplc scl   <block.xml>                  a LAD block as the SCL that runs
 ```
 
@@ -92,20 +93,20 @@ Extensions are loaded in three ways:
 - **IEC timers** update when called. On an S7-1500 they also update when `Q` or `ET` is read.
 - **ENO** is not modelled: an overflow doesn't clear it.
 - **Interrupts:** cyclic interrupts run after the program cycle that is due, not in the middle of it. Process and time-of-day interrupts are not run.
-- **Retentive data, startup modes (warm or cold), and the memory card** are not modelled: every start is a cold start.
+- **Retentive data, startup modes (warm or cold), and the memory card** are not modelled: every start of an instance is a cold start; only STOP and Start on a running instance keeps the values.
 
 ## In the VS Code extension
 
 The side bar's **softplc (this machine)** section has:
-- **Start / Stop:** a real-time run, with OPC UA on `tiaScl.softplcPort` (4841 by default);
+- **Instances:** one per PLC, with Start, STOP, Restart, Deploy and Download (`softplc/instance.py`), OPC UA from `tiaScl.softplcPort` (4841 by default) upwards;
 - **Check program;**
 - **Monitor:** watch tables and trends over OPC UA; the same page reads a PLC by changing the data source URL.
 - **Run all tests,** and a ▶ on each script (`tests/*.txt`, `*_test.txt`, `*.plctest`); the folder it runs is chosen in the section's first row. A failing step is marked on its line in the script.
 
 ## Files
 
-- `softplc/`: `program.py` (loading), `interpreter.py`, `cpu.py`, `values.py`, `instructions/`, `extensions.py`, `scripts.py` (the test script format), `script.py` (running one), `opcua.py`, `_frontend.py` (where sclang comes from), `__main__.py`.
-- `tests/test_softplc.py`: 20 tests (`python -m unittest discover -s tests`).
+- `softplc/`: `instance.py` (one CPU per PLC: deploy, load), `program.py` (loading), `interpreter.py`, `cpu.py`, `values.py`, `instructions/`, `extensions.py`, `scripts.py` (the test script format), `script.py` (running one), `opcua.py`, `_frontend.py` (where sclang comes from), `__main__.py`.
+- `tests/test_instance.py`: instances. `tests/test_softplc.py`: 20 tests (`python -m unittest discover -s tests`).
 - `examples/bridge-test`: the blocks run on PLCSIM on 2026-12-27.
 - Outside this folder: `workbench/python/sclang/lad2scl.py` (LAD → SCL, part of the front end), and `workbench/python/test_softplc_link.py` (the editor's path, and the same script format as the bridge).
 

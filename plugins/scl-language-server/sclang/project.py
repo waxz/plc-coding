@@ -3,7 +3,7 @@ import os
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from . import ladder, writes
+from . import ladder, plcs, writes
 from .parser import parse
 from .symbols import Symbols, declared_type
 
@@ -29,6 +29,10 @@ class Workspace:
                         count += 1
                         if count >= MAX_FILES:
                             return
+
+    def files(self, near=None):
+        """The source files; with "near", only those its PLC sees."""
+        return list(self._files()) if near is None else plcs.visible(self._files(), near)
 
     def _read(self, path):
         stat = path.stat()
@@ -60,14 +64,15 @@ class Workspace:
         return entry
 
     def contents(self, near=None):
-        """(path, blocks, tags or None) of every readable file, the closest to "near" first."""
+        """(path, blocks, tags or None) of every readable file, the closest to "near" first. With "near", only
+        what its PLC sees (plcs.py)."""
         def shared(path):
             if near is None:
                 return 0
             return next((n for n, (a, b) in enumerate(zip(path.parts, Path(near).parts)) if a.lower() != b.lower()),
                         min(len(path.parts), len(Path(near).parts)))
 
-        for path in sorted(self._files(), key=shared, reverse=True):
+        for path in sorted(self.files(near), key=shared, reverse=True):
             try:
                 _, blocks, tags, _ = self._read(path)
             except (OSError, ET.ParseError, RecursionError):

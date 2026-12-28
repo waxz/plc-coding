@@ -94,7 +94,7 @@ function open(context, deps) {
 
   const presets = () => {
     const plc = deps.plc();
-    return [{ label: "softplc (this machine)", url: deps.softplcUrl() },
+    return [...(deps.softplcs?.().length ? deps.softplcs() : [{ label: "softplc (this machine)", url: deps.softplcUrl() }]),
       ...(plc && deps.bridgeUrl() ? [{ label: `PLC ${plc} through the bridge`, url: `bridge:${plc}` }] : []),
       ...(plc ? [{ label: `PLC ${plc} directly`, url: `opc.tcp://${plc}:4840` }] : [])];
   };
