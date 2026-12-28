@@ -155,9 +155,8 @@ def _set_io(tia, plc, wanted, warnings_set):
                             "output, or extract the project again with an up-to-date tia.exe")
         return
     try:
-        now, _ = _io(tia, plc)
+        now, refused = _io(tia, plc)
         starts = [f"{key}={a['start']}" for key, a in wanted.items() if key in now and str(now[key]["start"]) != str(a["start"])]
-        refused = {}
         if starts:
             now, refused = _io(tia, plc, *starts)
     except TiaError as error:
@@ -765,15 +764,14 @@ def _fill_plc(tia, root, wanted, sources, work, say, for_import, warnings_set, c
                 if "device add|plug|ip|attribute" in str(result) and "|setting" not in str(result):
                     raise OldTool("the tia.exe in use cannot set one item's setting: update it", 2)
                 warnings_set.append(f"{wanted['name']}: {item}.{setting} = {value} not set: {str(result).splitlines()[0][:160]}")
-    if not copied or (hardware or {}).get("io"):  # a copy has its addresses
-        _set_io(tia, wanted["name"], (hardware or {}).get("io"), warnings_set)
-    technology = (hardware or {}).get("technology")
+    if any(setting.endswith("MemoryByte") for _, setting, _ in sets):  # TIA then adds a second System_Byte(1)
+        import_all("tag table(s) again", plc.tags, [f for f in tables if f.stem in DEFAULT_TABLES])
 
     def program():
-        _set_technology(tia, wanted["name"], technology, say, warnings_set)
-        # for clock bytes and an axis's outputs TIA makes tags of its own: a second System_Byte(1)
-        if technology or any(setting.endswith("MemoryByte") for _, setting, _ in sets):
-            import_all("tag table(s) again", plc.tags, [f for f in tables if f.stem in DEFAULT_TABLES])
+        # after the last import of tags, which an axis's outputs are: importing them again takes them from the axis
+        _set_technology(tia, wanted["name"], (hardware or {}).get("technology"), say, warnings_set)
+        if not copied or (hardware or {}).get("io"):  # a copy has its addresses; an axis takes those of its pulse outputs
+            _set_io(tia, wanted["name"], (hardware or {}).get("io"), warnings_set)
         _fill_program(plc, wanted, sources, every if copied else None, work, say, for_import, import_all, failed, warnings_set)
     return plc, failed, program
 
