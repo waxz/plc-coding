@@ -260,6 +260,12 @@ class Build(unittest.TestCase):
         self.assertNotIn(["device", "plug"], steps)
         order = [steps.index(s) for s in (["station", "save"], ["project", "new"], ["station", "load"], ["tags", "import"])]
         self.assertEqual(sorted(order), order)
+        sent = self.requests()[start:]
+        self.assertIn("Drive", next(r for r in sent if r[:2] == ["station", "save"]))
+        self.assertNotIn("Other", next(r for r in sent if r[:2] == ["station", "save"]))  # its controller is not built
+        self.assertIn(["network", "connect", "Drive/1", "IO", "7", "PLC_1/1"], sent)
+        self.assertIn(["network", "start", "Drive/1", "1", "68"], sent)  # moved by TIA, and put back
+        self.assertFalse([f for f in built["findings"] if "Drive" in f["message"]])
 
     def test_languages_come_first_and_a_refused_file_does_not_end_the_build(self):
         from unittest import mock

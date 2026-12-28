@@ -33,6 +33,7 @@ TAGS = [{"name": "IO", "folder": "", "tags": 2}]
 SOURCES = {"Motor": 'FUNCTION_BLOCK "Motor"\nVERSION : 0.1\n   VAR_INPUT\n      start : Bool;\n   END_VAR\nBEGIN\nEND_FUNCTION_BLOCK\n',
            "Motor_DB": 'DATA_BLOCK "Motor_DB"\nVERSION : 0.1\n"Motor"\nBEGIN\nEND_DATA_BLOCK\n',
            "MotorStatus": 'TYPE "MotorStatus"\nVERSION : 0.1\n   STRUCT\n      running : Bool;\n   END_STRUCT;\nEND_TYPE\n'}
+DRIVES = {}  # start addresses set
 if os.environ.get("FAKE_PLCS") == "2":
     PROJECT["plcs"].append({"name": "PLC_2", "station": "S2", "type_identifier": PROJECT["plcs"][0]["type_identifier"]})
     DEVICES.append({"name": "S2", "type_identifier": "System:Device.S71500", "items": [
@@ -111,6 +112,19 @@ def handle(words):
         return PROJECT if words[1] == "info" else None
     if words[0] == "compare-online":
         return {"identical": True, "differences": []}
+    if words[:2] == ["network", "devices"]:
+        to = {"name": "IO", "number": "100"}
+        return [{"name": n, "interface": 1, "type": "GSD:D.XML/D", "subnet": "PN", "device_number": "7", "connected_to": {**to, "controller": c},
+                 "addresses": [{"item": "8 bytes", "io": "Input", "start": DRIVES.get(f"{n}/1", "68"), "length": "64"}]}
+                for n, c in (("Drive", "PLC_1/1"), ("Other", "Elsewhere/1"))]
+    if words[:2] == ["network", "start"]:
+        DRIVES[plain[2]] = plain[4]
+        return None
+    if words[:2] == ["network", "subnet"]:
+        return None
+    if words[:2] == ["network", "connect"] and plain[2] == "Drive/1":
+        DRIVES[plain[2]] = "256"  # as TIA may do
+        return None
     if words[:2] == ["station", "save"]:
         return {"saved": plain[4:], "failed": []}
     if words[:2] == ["station", "load"]:
@@ -170,7 +184,7 @@ def handle(words):
 
 for line in sys.stdin:
     words = json.loads(line)
-    log.write(json.dumps(words[:3]) + "\n")
+    log.write(json.dumps(words if words[0] in ("station", "network") else words[:3]) + "\n")
     log.flush()
     code, data, err = 0, None, ""
     try:

@@ -67,6 +67,7 @@ namespace OpennessCli
         {
             known = null;
             knownIn = null;
+            NetworkCommands.Forget();
         }
 
         /// <summary>The PLC named by --device (PLC or station name), or the only one.</summary>

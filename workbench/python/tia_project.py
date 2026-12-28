@@ -483,7 +483,8 @@ def _sources(root, config, entry):
 
 
 def _save_stations(project, folder, names, say):
-    """Copies the stations of those PLCs into a library in folder: (its file, the PLCs in it, the project's languages).
+    """Copies the stations of those PLCs, and of the drives and remote IO they control, into a library in folder:
+    (its file, the PLCs in it, the project's languages, those devices as 'network devices' tells them).
     The project is only read. A PLC it does not have is left to be made new."""
     from tia import OldTool, TiaError, session
     say("Copying the stations of the original project…")
@@ -492,16 +493,58 @@ def _save_stations(project, folder, names, say):
         names = [n for n in names if n in there]
         languages = tia.run("project", "languages")
         if not names:
-            return None, set(), languages
+            return None, set(), languages, []
         try:
-            done = tia.run("station", "save", str(folder), "stations", *names)
+            devices = [d for d in tia.run("network", "devices") or []
+                       if str((d.get("connected_to") or {}).get("controller")).rsplit("/", 1)[0] in names]
+        except TiaError as error:
+            if "network list|" not in str(error):
+                raise
+            raise OldTool("the tia.exe in use cannot copy drives and remote IO: update it", 2) from None
+        say(f"Copying {len(names)} PLC station(s) and {len(devices)} device(s)…")
+        try:
+            done = tia.run("station", "save", str(folder), "stations", *names, *dict.fromkeys(d["name"] for d in devices))
         except TiaError as error:
             if str(error).lower().startswith(("usage", "unknown command")):
                 raise OldTool("the tia.exe in use cannot copy stations: update it", 2) from None
             raise
     if done["failed"]:
         raise ValueError("TIA Portal does not copy " + ", ".join(f"{f['device']} ({f['error'][:160]})" for f in done["failed"]))
-    return f"{folder}/stations/stations.al{_major(project)}", set(names), languages
+    return f"{folder}/stations/stations.al{_major(project)}", set(names), languages, devices
+
+
+def _connect_devices(tia, devices, say, warnings_set):
+    """Connects the copied drives and remote IO as they were. TIA may give a device new addresses when it changes
+    its controller: those get their old ones back."""
+    from tia import TiaError
+    if not devices:
+        return
+    say(f"Connecting {len(devices)} device(s) to their controllers…")
+    where = lambda d: f"{d['name']}/{d['interface']}"  # noqa: E731
+
+    def do(what, commands):
+        for words, said in zip(commands, tia.run_many(commands, check=False)):
+            if isinstance(said, TiaError):
+                warnings_set.append(f"{words[2]}: {what} not made: {str(said).splitlines()[0][:200]}")
+
+    do("connection to its subnet", [("network", "subnet", where(d), d["subnet"]) for d in devices if d.get("subnet")])
+    do("connection to its controller", [("network", "connect", where(d), d["connected_to"]["name"], d.get("device_number") or "-",
+                                         d["connected_to"]["controller"]) for d in devices])
+
+    def moved():
+        now = {where(d): d["addresses"] for d in tia.run("network", "devices") or []}
+        return [("network", "start", where(d), str(n), old["start"]) for d in devices
+                for n, (old, new) in enumerate(zip(d["addresses"], now.get(where(d), [])), 1) if old["start"] != new["start"]]
+
+    left = moved()
+    for _ in range(4):  # one may be in the place of another: again as long as some move
+        if not left:
+            return
+        tia.run_many(left, check=False)
+        before, left = left, moved()
+        if len(left) >= len(before):
+            break
+    warnings_set += [f"{device}: its address {number} is not {start} as in the original project" for _, _, device, number, start in left]
 
 
 def _major(project):
@@ -536,10 +579,10 @@ def build(root, into, say=lambda text: None, only=(), stations_from=None):
     if not bridge_url():
         into.mkdir(parents=True, exist_ok=True)
     messages, found, errors, warnings_set = [], [], 0, []
-    library, copied, languages = None, set(), []
+    library, copied, languages, devices = None, set(), [], []
     if stations_from:
         copies = f"plc-coding/{name}-stations" if bridge_url() else f"{into}/{name}-stations"  # the bridge deletes only there
-        library, copied, languages = _save_stations(stations_from, copies, [e["name"] for e in wanted], say)
+        library, copied, languages, devices = _save_stations(stations_from, copies, [e["name"] for e in wanted], say)
     say("Starting TIA Portal…")
     with session(None) as tia, tempfile.TemporaryDirectory() as work:
         say(f"Creating project {name}…")
@@ -557,6 +600,7 @@ def build(root, into, say=lambda text: None, only=(), stations_from=None):
             scratch.mkdir()
             filled.append((entry, said, *_fill_plc(tia, root, entry, folder, scratch, said, for_import, warnings_set, entry["name"] in copied)))
         _connect(tia, config.get("network", []), {e["name"] for e in wanted}, say, warnings_set)
+        _connect_devices(tia, devices, say, warnings_set)
         for entry, said, plc, failed in filled:  # when all are there and connected: an I-device needs its controller
             result = _compile_plc(plc, failed, said)
             errors += result["errors"]

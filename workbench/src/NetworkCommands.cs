@@ -10,13 +10,24 @@ namespace OpennessCli
     /// <summary>The PROFINET connections between PLCs: subnets, IO systems, I-devices and their transfer areas.</summary>
     internal static class NetworkCommands
     {
-        private const string Usage = "network list|subnet|iosystem|connect|area";
+        private const string Usage = "network list|devices|subnet|iosystem|connect|area|start";
 
         public static int Network(Session session, Args args)
         {
             switch (args.Need(1, "network action"))
             {
                 case "list": return List(session);
+                case "devices": return Devices(session);
+                case "start":
+                {
+                    // network start <device> <n> <address>: the n-th of the addresses 'network devices' tells
+                    var name = args.Need(2, "device");
+                    var addresses = Places(Of(session, name).Station).ToList();
+                    var at = Number(args.Need(3, "which address"));
+                    if (at < 1 || at > addresses.Count) throw new InvalidOperationException($"{name} has {addresses.Count} addresses");
+                    addresses[at - 1].Value.SetAttribute("StartAddress", Number(args.Need(4, "start address")));
+                    break;
+                }
                 case "subnet":
                 {
                     var name = args.Need(3, "subnet");
@@ -84,6 +95,34 @@ namespace OpennessCli
             return 0;
         }
 
+        /// <summary>The stations that are no PLC and take part in a network: drives, remote IO.</summary>
+        private static int Devices(Session session)
+        {
+            var controllers = Interfaces(session).ToList();
+            var found = Others(session).Select(i => new
+            {
+                name = i.Plc,
+                @interface = i.Number,
+                type = i.Station.TypeIdentifier,
+                subnet = i.Network.Nodes.Select(n => n.ConnectedSubnet?.Name).FirstOrDefault(),
+                connected_to = Describe(i.Network.IoConnectors.Select(Connected).FirstOrDefault(), controllers),
+                device_number = i.Network.IoConnectors.Select(c => Get(c, "PnDeviceNumber")).FirstOrDefault(),
+                addresses = Places(i.Station).Select(a => new
+                {
+                    item = a.Key, io = Get(a.Value, "IoType"), start = Get(a.Value, "StartAddress"), length = Get(a.Value, "Length")
+                }).ToList()
+            }).ToList();
+            Reply.Data = found;
+            foreach (var i in found) Console.WriteLine($"{i.name} {i.@interface}  {i.subnet}  {i.addresses.Count} address(es)");
+            return 0;
+        }
+
+        /// <summary>A station's inputs and outputs, always in the same order.</summary>
+        private static IEnumerable<KeyValuePair<string, Address>> Places(Device station) =>
+            Plc.Items(station.DeviceItems).SelectMany(i => i.Addresses
+                .Where(a => a.IoType == AddressIoType.Input || a.IoType == AddressIoType.Output)
+                .Select(a => new KeyValuePair<string, Address>(i.Name, a)));
+
         /// <summary>network area plc[/n] name type direction toPartner toLocal [local|partner:Input|Output:start ...]</summary>
         private static void Area(Session session, Args args)
         {
@@ -112,6 +151,7 @@ namespace OpennessCli
             public int Number;
             public NetworkInterface Network;
             public DeviceItem Item;
+            public Device Station;
         }
 
         /// <summary>The network interfaces of every CPU itself, numbered from 1.</summary>
@@ -120,7 +160,44 @@ namespace OpennessCli
                 .SelectMany(cpu => Plc.Items(cpu.DeviceItems))
                 .Select(i => new { Item = i, Network = i.GetService<NetworkInterface>() })
                 .Where(i => i.Network != null && i.Network.Nodes.Any())
-                .Select((i, at) => new Found { Plc = plc.Name, Number = at + 1, Network = i.Network, Item = i.Item }));
+                .Select((i, at) => new Found { Plc = plc.Name, Number = at + 1, Network = i.Network, Item = i.Item, Station = plc.Device }));
+
+        private static Project othersIn;
+        private static List<Found> others;
+
+        /// <summary>Called when stations were added.</summary>
+        internal static void Forget()
+        {
+            others = null;
+            othersIn = null;
+        }
+
+        /// <summary>The interfaces of the stations without a PLC, looked up once; each has its head module's name.</summary>
+        private static List<Found> Others(Session session)
+        {
+            if (others != null && ReferenceEquals(othersIn, session.Project)) return others;
+            var plcs = new HashSet<string>(Plc.Known(session.Project).Select(p => p.Device.Name));
+            others = Plc.Devices(session.Project).Where(d => !plcs.Contains(d.Name))
+                .SelectMany(d => Plc.Items(d.DeviceItems)
+                    .Select(i => new { Item = i, Network = i.GetService<NetworkInterface>() })
+                    .Where(i => i.Network != null && i.Network.Nodes.Any())
+                    .Select((i, at) => new Found { Plc = Head(i.Item), Number = at + 1, Network = i.Network, Item = i.Item, Station = d }))
+                .ToList();
+            othersIn = session.Project;
+            return others;
+        }
+
+        /// <summary>The module an interface belongs to: the next one above it that has a type of its own.</summary>
+        private static string Head(DeviceItem item)
+        {
+            IEngineeringObject at = item;
+            while (at is DeviceItem module)
+            {
+                if (!string.IsNullOrEmpty(module.TypeIdentifier)) return module.Name;
+                at = module.Parent;
+            }
+            return item.Name;
+        }
 
         /// <summary>The interface "plc" or "plc/2" names.</summary>
         private static NetworkInterface Interface(Session session, Args args) =>
@@ -135,6 +212,7 @@ namespace OpennessCli
             var number = cut > 0 ? Number(word.Substring(cut + 1)) : 1;
             var plc = cut > 0 ? word.Substring(0, cut) : word;
             return Interfaces(session).FirstOrDefault(i => i.Plc == plc && i.Number == number)
+                   ?? Others(session).FirstOrDefault(i => i.Plc == plc && i.Number == number)
                    ?? throw new InvalidOperationException($"{plc} has no network interface {number}");
         }
 

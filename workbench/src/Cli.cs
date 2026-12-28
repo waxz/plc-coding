@@ -40,6 +40,8 @@ Project
   station addresses <plc>                                         every input and output of a CPU
   station gsd <plc>[/<n>] <file.xml> | inspect <plc>[/<n>]        an I-device's GSDML; what Openness offers there
   network list                                                    subnets, IO systems, I-devices, transfer areas
+  network devices                                                 drives and remote IO: controller, number, addresses
+  network start <device> <n> <address>                            the start of the n-th of those addresses
   network subnet|iosystem|connect <plc>[/<n>] <name> [<number>] [<controller>[/<n>]]   connect a PLC's n-th interface
   network area <plc>[/<n>] <name> <type> <direction> <toPartner> <toLocal> [local|partner:Input|Output:<start>...]
   device attribute [<text>] | <name> <value> [--device <plc>]   list or set CPU and module settings
