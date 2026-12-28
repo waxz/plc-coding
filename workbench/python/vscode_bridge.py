@@ -589,6 +589,7 @@ def parser():
     command = commands.add_parser("watch")  # the monitor's values (plc_watch.py)
     command.add_argument("--source", required=True)
     command.add_argument("--root")
+    commands.add_parser("watch-scan").add_argument("hosts", nargs="+")  # OPC UA servers on these hosts
     for name in ("check", "compile"):
         command = commands.add_parser(name)
         command.add_argument("--project", required=True)
@@ -647,6 +648,15 @@ def main(argv):
     if arguments.command == "bridge-status":
         from bridge.__main__ import status
         emit(result=status(os.environ.get("PLC_BRIDGE_URL", "")))
+        return 0
+
+    if arguments.command == "watch-scan":
+        import plc_watch
+        try:
+            emit(result={"found": plc_watch.scan(arguments.hosts)})
+        except Exception as error:
+            emit(error=plc_watch.explain(error))
+            return 1
         return 0
 
     try:

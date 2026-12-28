@@ -169,20 +169,27 @@ The side bar's **softplc (this machine)** section runs one project folder's prog
 
 A pass here is a first check. The TIA compile and PLCSIM are still the checks before a real PLC.
 
-## Monitor: watch table and trends from softplc or a PLC
+## Monitor: watch tables and trends from softplc or a PLC
 
-**Monitor** in the softplc section (or **TIA SCL: Open Monitor**) shows values and trends of the last 60 s. The **data source** is a URL; change it and press **Connect**, and the same watch list reads from somewhere else:
+**Monitor** in the softplc section, or **TIA SCL: Open Monitor**.
 
-| URL | Source | Writing |
+**Top bar:** the connection status (green, amber while connecting, red), the data source, **Scan**, **Connect** / **Disconnect**, **Load…** and **Save…**.
+
+| Data source URL | Reads from | Writing |
 |---|---|---|
-| `opc.tcp://127.0.0.1:4841` | softplc (start it first) | yes: type a value, press Enter |
+| `opc.tcp://127.0.0.1:4841` | softplc (start it first) | yes |
 | `opc.tcp://<PLC address>:4840` | a PLC or PLCSIM's OPC UA server, reached from this machine | no |
 | `bridge:<PLC address>` | the same PLC, read through the bridge | no |
 
-- Variable names come from the folder softplc runs (DB members and tags); others can be typed.
+- **Scan** looks for OPC UA servers (ports 4840 to 4842) on this machine, the chosen PLC, running PLCSIM instances and the host typed in the URL. It does not sweep the network.
+- **Variables** (left): everything the OPC UA server offers, grouped by data block. Search, tick, then **→ Watch table** or **→ Trend** (the last trend). Through the bridge the list is the softplc folder's variables only; other names can be typed.
+- **Watch tables:** several, each with name, address (tags of the softplc folder), display format, monitor value, modify value, comment. Type a new name in the empty last line. Enter in **Modify value** writes it; **Modify selected now** writes every ticked line.
+- **Trends:** several Plotly charts, each with any number of variables (**add variable**, ✕ to remove), over 30 s to 15 min. **Pause** freezes the charts while values keep arriving.
+- **Config:** data source, watch tables and trends are kept with the workspace. **Save…** writes them to a `.monitor.json` file (by default in `monitor/` of the softplc folder), **Load…** brings one back and connects.
 - A PLC needs its OPC UA server on (**Enable OPC UA server**). S7 PUT/GET isn't used here.
 - To write to a PLC, use the project viewer's watch table below: there a person confirms.
 - It needs the `asyncua` package in the Python the extension runs: `python -m pip install asyncua` (Windows; `python3` elsewhere). The same is needed to **Start softplc**.
+- Plotly is shipped in `vendor/` (plotly.js-basic-dist-min 4.4.0, MIT), so the page needs no internet.
 
 ## Tags, watch table and trends
 

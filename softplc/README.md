@@ -99,7 +99,7 @@ Extensions are loaded in three ways:
 The side bar's **softplc (this machine)** section has:
 - **Start / Stop:** a real-time run, with OPC UA on `tiaScl.softplcPort` (4841 by default);
 - **Check program;**
-- **Monitor:** a watch table and trends over OPC UA; the same page reads a PLC by changing the data source URL.
+- **Monitor:** watch tables and trends over OPC UA; the same page reads a PLC by changing the data source URL.
 - **Run all tests,** and a ▶ on each script (`tests/*.txt`, `*_test.txt`, `*.plctest`); the folder it runs is chosen in the section's first row. A failing step is marked on its line in the script.
 
 ## Files

@@ -11,12 +11,12 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 HERE = Path(__file__).resolve().parent
-FILES = ("package.json", "extension.js", "views.js", "viewer.js", "online.js", "status.js", "commissioning.js", "ladder.js", "monitor.js", "softplc.js", "tagtable.js", "compare.js", "scan.js", "report.js", "icon.svg", "language-configuration.json", "scl.tmLanguage.json", "README.md")
+FILES = ("package.json", "extension.js", "views.js", "viewer.js", "online.js", "status.js", "commissioning.js", "ladder.js", "monitor.js", "media/monitor-page.js", "media/monitor.css", "vendor/plotly-basic.min.js", "vendor/plotly-LICENSE.txt", "softplc.js", "tagtable.js", "compare.js", "scan.js", "report.js", "icon.svg", "language-configuration.json", "scl.tmLanguage.json", "README.md")
 
 TYPES = """<?xml version="1.0" encoding="utf-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension="json" ContentType="application/json"/><Default Extension="js" ContentType="application/javascript"/>
-<Default Extension="md" ContentType="text/markdown"/><Default Extension="svg" ContentType="image/svg+xml"/><Default Extension="vsixmanifest" ContentType="text/xml"/>
+<Default Extension="md" ContentType="text/markdown"/><Default Extension="css" ContentType="text/css"/><Default Extension="txt" ContentType="text/plain"/><Default Extension="svg" ContentType="image/svg+xml"/><Default Extension="vsixmanifest" ContentType="text/xml"/>
 </Types>
 """
 

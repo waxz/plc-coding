@@ -855,7 +855,12 @@ function views(context) {
   tagtable.register(context, { bridge, output });
   context.subscriptions.push(vscode.commands.registerCommand("tiaScl.openMonitor", () => monitor.open(context, {
     start, output, memory: context.workspaceState, root: () => soft.root(), bridgeUrl,
-    softplcUrl: () => `opc.tcp://127.0.0.1:${soft.port()}`, plc: () => context.workspaceState.get("ip") || "" })));
+    softplcUrl: () => `opc.tcp://127.0.0.1:${soft.port()}`, plc: () => context.workspaceState.get("ip") || "",
+    instances: async () => {  // PLCSIM's addresses for the monitor's scan; none without PLCSIM or a bridge
+      if (!bridgeUrl() && process.platform !== "win32") return [];
+      try { return (await bridge(["plc", "list"], () => {})).instances?.flatMap(i => i.addresses || []) || []; }
+      catch { return []; }
+    } })));
   const link = new Bridge(bridgeUrl, () => bridge(["bridge-status"], () => {}));
   const asked = setInterval(() => link.refresh(), 10000);  // the login and the bridge's start happen elsewhere
   link.refresh();
