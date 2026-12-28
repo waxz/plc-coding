@@ -40,6 +40,39 @@ Then reload the editor window: **Developer: Reload Window**. Both scripts find P
 - **Run it again after changing the extension, or after moving the repository.** The package records where the tools are (`installed.json`), so the installed extension needs no settings.
 - **By hand,** for any editor: `python3 vscode/package.py` writes `vscode/tia-scl-<version>.vsix`, then `<editor command> --install-extension vscode/tia-scl-<version>.vsix --force`.
 
+## Log in to the bridge (the token)
+
+Only when `tiaScl.bridge` is set ([which to use](#where-tia-portal-runs-on-this-machine-or-through-the-bridge)); with it empty, no token is needed. Log in once for each bridge URL, on the machine where the editor's extension runs.
+
+1. **Set the URL:** **TIA SCL: Set Bridge URL…**, for example `http://localhost:8765` on the TIA PC itself.
+2. **Get the token.** `build-windows.ps1` showed it once. On the TIA PC, this copies it to the clipboard:
+
+   ```powershell
+   Get-Content $env:LOCALAPPDATA\plc-coding\bridge.token | Set-Clipboard
+   ```
+
+3. **Log in:** click **Log in to bridge…** (key icon) under **TIA Project** in the side bar. A terminal asks for the token; paste it (the input stays hidden; right-click if Ctrl+V does nothing) and press Enter. At the two **CF Access** prompts press Enter, unless the bridge is behind Cloudflare Access.
+4. **Developer: Reload Window.**
+
+The same from a terminal, in `workbench/python` (`py` on Windows, `python3` elsewhere):
+
+```
+python -m bridge login  http://localhost:8765     # store or replace the secrets
+python -m bridge check  http://localhost:8765     # test them
+python -m bridge forget http://localhost:8765     # remove them
+```
+
+| Where the token is | |
+|---|---|
+| On the TIA PC, the bridge's own | `%LOCALAPPDATA%\plc-coding\bridge.token` |
+| Stored by the login, Windows | `%APPDATA%\plc-coding\credentials.json` |
+| Stored by the login, Linux and macOS | `~/.config/plc-coding/credentials.json` (mode 600) |
+| Instead of the file | the environment variable `PLC_BRIDGE_TOKEN` (it wins over the file) |
+
+- `localhost` and `127.0.0.1` count as two bridges: log in with the URL the setting has.
+- **A new token** (the old one stops working when the bridge restarts): `.\workbench\build-windows.ps1 -SkipTests -RotateToken`, restart the bridge, log in again.
+- Keep the token out of the repository, chats and shared shell histories.
+
 ## What it does
 
 | | Needs TIA Portal |
@@ -262,9 +295,9 @@ The extension and the editor can run on the Windows PC with TIA Portal, or on an
 | `https://tia-pc.example.com` | on the bridge's PC, through Cloudflare | paths on that PC, listed by the bridge |
 | `http://127.0.0.1:8765` | the same, from an editor on the PC itself | as above |
 
-The first row of **TIA Project** in the sidebar shows which applies. Click it to change it, or run these from the command palette:
+The first row of **TIA Project** in the sidebar shows which applies. Click it to change it. With a bridge set, the row below it is **Log in to bridge…**. Or run these from the command palette:
 - **TIA SCL: Set Bridge URL…:** empty means TIA Portal on this machine. A window reload applies the change.
-- **TIA SCL: Log In to Bridge…:** opens a terminal running `python -m bridge login <url>`. The secrets are typed there, not in the editor, and kept in `~/.config/plc-coding/credentials.json` (mode 600).
+- **TIA SCL: Log In to Bridge…:** opens a terminal running `python -m bridge login <url>`. The secrets are typed there, not in the editor, and kept in a credentials file ([where](#log-in-to-the-bridge-the-token)).
 - **TIA SCL: Check Bridge Connection:** names whatever fails: the bridge token, the Access service token, or the tunnel or bridge being down.
 
 Through the bridge, every button works on the PC:

@@ -87,8 +87,12 @@ class Project {
         + "'TIA SCL: Log In to Bridge…' stores the secrets, 'Check Bridge Connection' tests them." })
       : Object.assign(row("TIA Portal on this machine", "vm", "tiaScl.setBridge", "set a bridge…"),
         { tooltip: "Working from another machine (Linux, macOS, over SSH)? Set the URL of the bridge on the TIA PC." });
+    const login = url ? [Object.assign(row("Log in to bridge…", "key", "tiaScl.bridgeLogin", "token"),
+      { tooltip: "Opens a terminal that asks for the bridge's token (and Cloudflare Access's, if used) and keeps it on "
+        + "this machine. Needed once for each bridge URL." })] : [];
     return [
       where,
+      ...login,
       row(file ? (url ? path.win32.basename(file) : path.basename(file)) : "Select TIA project…", "plug", "tiaScl.selectProject",
         file ? (url ? file : "") : undefined),
       row("Import a TIA project into this folder…", "desktop-download", "tiaScl.importProject", "files + tia-project.json"),
@@ -129,8 +133,13 @@ class BridgeProjects {
     let found;
     try { found = await this.list(); }
     catch (error) {
-      return [Object.assign(new vscode.TreeItem("Could not list the projects"), { iconPath: new vscode.ThemeIcon("warning"),
-        description: error.message.split("\n")[0].slice(0, 80), command: { command: "tiaScl.refreshProjects", title: "Again" } })];
+      const row = (label, icon, command, description) => Object.assign(new vscode.TreeItem(label),
+        { iconPath: new vscode.ThemeIcon(icon), description, command: { command, title: label } });
+      const said = error.message.split("\n")[0];
+      const rows = [row("Could not list the projects", "warning", "tiaScl.refreshProjects", said.slice(0, 80))];
+      // no token stored, or a wrong one: the way out is the login
+      if (/needs a token|\b401\b/.test(said)) rows.unshift(row("Log in to bridge…", "key", "tiaScl.bridgeLogin", "then refresh"));
+      return rows;
     }
     const chosen = (this.current() || "").toLowerCase();
     if (!found.length) return [new vscode.TreeItem("No projects under the bridge's folders")];

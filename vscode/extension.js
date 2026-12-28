@@ -175,10 +175,13 @@ function bridgeTerminal(args, title) {
   const url = bridgeUrl();
   if (!url) return vscode.window.showWarningMessage("Set the bridge URL first (TIA SCL: Set Bridge URL…).");
   const { folder, python } = tools();
-  const terminal = vscode.window.createTerminal({ name: title, cwd: path.join(folder, "python") });
+  // PowerShell runs a quoted program only after "&" (cmd does not know "&" there): on Windows, ask for PowerShell
+  const windows = process.platform === "win32";
+  const terminal = vscode.window.createTerminal(
+    { name: title, cwd: path.join(folder, "python"), shellPath: windows ? "powershell.exe" : undefined });
   terminal.show();
   // typed in a terminal: the secrets go from the person to the credentials file, not through the editor
-  terminal.sendText(`"${python}" -m bridge ${args} ${url}`);
+  terminal.sendText(`${windows ? "& " : ""}"${python}" -m bridge ${args} ${url}`);
 }
 
 // ---- the PLC's settings in the project: two switches, or all of them as a file ----
