@@ -82,17 +82,7 @@ class Project {
     const row = (label, icon, command, description) => Object.assign(new vscode.TreeItem(label),
       { iconPath: new vscode.ThemeIcon(icon), command: { command, title: label }, description });
     const url = this.bridgeUrl();
-    const where = url ? Object.assign(row(`Bridge ${url.replace(/^https?:\/\//, "")}`, "cloud", "tiaScl.setBridge", "TIA PC"),
-      { tooltip: "TIA Portal, PLCSIM and the network are those of the bridge's Windows PC. Click to change; "
-        + "'TIA SCL: Log In to Bridge…' stores the secrets, 'Check Bridge Connection' tests them." })
-      : Object.assign(row("TIA Portal on this machine", "vm", "tiaScl.setBridge", "set a bridge…"),
-        { tooltip: "Working from another machine (Linux, macOS, over SSH)? Set the URL of the bridge on the TIA PC." });
-    const login = url ? [Object.assign(row("Log in to bridge…", "key", "tiaScl.bridgeLogin", "token"),
-      { tooltip: "Opens a terminal that asks for the bridge's token (and Cloudflare Access's, if used) and keeps it on "
-        + "this machine. Needed once for each bridge URL." })] : [];
     return [
-      where,
-      ...login,
       row(file ? (url ? path.win32.basename(file) : path.basename(file)) : "Select TIA project…", "plug", "tiaScl.selectProject",
         file ? (url ? file : "") : undefined),
       row("Import a TIA project into this folder…", "desktop-download", "tiaScl.importProject", "files + tia-project.json"),
@@ -108,6 +98,59 @@ class Project {
       row("Compile project", "tools", "tiaScl.compileProject"),
       row("Check all files", "checklist", "tiaScl.audit", "offline"),
       row("Release project", "unlock", "tiaScl.release", "close TIA Portal")];
+  }
+}
+
+// Where TIA Portal is, and through a bridge whether its token is stored and whether it answers.
+class Bridge {
+  // url: () => the bridge's URL or ""; probe: async () => {token, connected, detail}
+  constructor(url, probe) {
+    this.url = url;
+    this.probe = probe;
+    this.state = undefined;  // the last answer, undefined while the first is awaited
+    this.changed = new vscode.EventEmitter();
+    this.onDidChangeTreeData = this.changed.event;
+  }
+
+  async refresh() {
+    if (this.asking) return;
+    this.asking = true;
+    let state;
+    try { state = this.url() ? await this.probe() : undefined; }
+    catch (error) { state = { token: "untested", connected: false, detail: error.message.split("\n")[0] }; }
+    finally { this.asking = false; }
+    if (JSON.stringify(state) === JSON.stringify(this.state)) return;  // no flicker while nothing changes
+    this.state = state;
+    this.changed.fire();
+  }
+
+  getTreeItem(item) { return item; }
+
+  getChildren(node) {
+    if (node) return [];
+    const row = (label, iconName, color, description, command, tooltip) => Object.assign(new vscode.TreeItem(label), {
+      iconPath: new vscode.ThemeIcon(iconName, color && new vscode.ThemeColor(color)), description,
+      command: { command, title: label }, tooltip });
+    const url = this.url();
+    if (!url) {
+      return [row("TIA Portal on this machine", "vm", undefined, "set a bridge…", "tiaScl.setBridge",
+        "Working from another machine (Linux, macOS, over SSH)? Set the URL of the bridge on the TIA PC.")];
+    }
+    const good = ["pass-filled", "testing.iconPassed"], bad = ["error", "testing.iconFailed"],
+      unknown = ["question", "problemsWarningIcon.foreground"];
+    const s = this.state;
+    const [tokenIcon, tokenSays] = !s ? [unknown, "checking…"] : { ok: [good, "set, accepted"], missing: [bad, "not set: log in"],
+      wrong: [bad, "set, but the bridge refuses it"], untested: [unknown, "set, not tested"] }[s.token];
+    const [linkIcon, linkSays] = !s ? [unknown, "checking…"] : s.connected ? [good, "connected"] : [bad, "not connected"];
+    return [
+      row(`Bridge ${url.replace(/^https?:\/\//, "")}`, "cloud", undefined, "TIA PC", "tiaScl.setBridge",
+        "TIA Portal, PLCSIM and the network are those of the bridge's Windows PC. Click to change."),
+      row("Token", ...tokenIcon, tokenSays, "tiaScl.bridgeLogin", "Click to log in: the bridge's token is kept on this machine."),
+      row("Connection", ...linkIcon, linkSays, "tiaScl.bridgeCheck", s && !s.connected
+        ? `${s.detail}\nIs the bridge running? On the TIA PC: .\\scripts\\start-bridge.ps1. Click to check.`
+        : "Asked every few seconds. Click to check in a terminal."),
+      row("Log in to bridge…", "key", undefined, "token", "tiaScl.bridgeLogin",
+        "Opens a terminal that asks for the bridge's token. Needed once for each bridge URL.")];
   }
 }
 
@@ -176,4 +219,4 @@ class Sections {
   }
 }
 
-module.exports = { Sections, Project, BridgeProjects, Files, filesUnder, SOURCE, CODE, SKIP };
+module.exports = { Sections, Bridge, Project, BridgeProjects, Files, filesUnder, SOURCE, CODE, SKIP };

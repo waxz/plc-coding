@@ -21,6 +21,34 @@ from . import credentials
 AGENT = "plc-coding-bridge-client/1"
 
 
+def status(url, timeout=5):
+    """For the editor's indicator, without printing: {"token": "missing"|"ok"|"wrong"|"untested",
+    "connected": bool, "detail": why not}. Without a token the bridge answers 401, which still shows it is there."""
+    try:
+        found = credentials.load(url)
+    except credentials.CredentialsError as error:
+        return {"token": "missing", "connected": False, "detail": str(error)}
+    token = found["bridge_token"]
+    headers = {"User-Agent": AGENT}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    if found["cf_access_client_id"]:
+        headers["CF-Access-Client-Id"] = found["cf_access_client_id"]
+        headers["CF-Access-Client-Secret"] = found["cf_access_client_secret"] or ""
+    unproven = "untested" if token else "missing"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(credentials.key(url) + "/v1/health", headers=headers),
+                                    timeout=timeout) as response:
+            json.loads(response.read())
+        return {"token": "ok" if token else "missing", "connected": True, "detail": ""}
+    except urllib.error.HTTPError as error:
+        if error.code == 401 and "missing or wrong token" in error.read().decode("utf-8", "replace"):
+            return {"token": "wrong" if token else "missing", "connected": True, "detail": ""}
+        return {"token": unproven, "connected": False, "detail": f"HTTP {error.code}"}
+    except (urllib.error.URLError, OSError, ValueError) as error:
+        return {"token": unproven, "connected": False, "detail": str(getattr(error, "reason", error))}
+
+
 def check(url):
     """0 when the bridge answers through Access; prints what went wrong otherwise."""
     found = credentials.load(url)

@@ -51,7 +51,7 @@ Only when `tiaScl.bridge` is set ([which to use](#where-tia-portal-runs-on-this-
    Get-Content $env:LOCALAPPDATA\plc-coding\bridge.token | Set-Clipboard
    ```
 
-3. **Log in:** click **Log in to bridge…** (key icon) under **TIA Project** in the side bar. A terminal asks for the token; paste it (the input stays hidden; right-click if Ctrl+V does nothing) and press Enter. At the two **CF Access** prompts press Enter, unless the bridge is behind Cloudflare Access.
+3. **Log in:** click **Log in to bridge…** (key icon) in the **Bridge** section at the top of the side bar. A terminal asks for the token; paste it (the input stays hidden; right-click if Ctrl+V does nothing) and press Enter. At the two **CF Access** prompts press Enter, unless the bridge is behind Cloudflare Access.
 4. **Developer: Reload Window.**
 
 The same from a terminal, in `workbench/python` (`py` on Windows, `python3` elsewhere):
@@ -95,6 +95,7 @@ One tree:
 
 | Section | What it holds |
 |---|---|
+| **Bridge** (top) | where TIA Portal is; through a bridge, whether the token is set and the connection works, and the login |
 | **Online** | the target PLC, scan, download, upload, start / stop / restart |
 | **TIA Project** | the chosen project; viewer, tags, watch table, trends, compile |
 | **TIA Source** | what was pulled, under `tia-source/`, marked *changed* or *conflict*; pull and push on its row |
@@ -295,7 +296,14 @@ The extension and the editor can run on the Windows PC with TIA Portal, or on an
 | `https://tia-pc.example.com` | on the bridge's PC, through Cloudflare | paths on that PC, listed by the bridge |
 | `http://127.0.0.1:8765` | the same, from an editor on the PC itself | as above |
 
-The first row of **TIA Project** in the sidebar shows which applies. Click it to change it. With a bridge set, the row below it is **Log in to bridge…**. Or run these from the command palette:
+The **Bridge** section at the top of the side bar shows which applies; click its first row to change it. With a bridge set, it also shows, asked every 10 seconds:
+
+| Row | Green | Red | Yellow |
+|---|---|---|---|
+| **Token** | stored and accepted | not set, or refused by the bridge | stored, but the bridge can't be asked |
+| **Connection** | the bridge answers | it doesn't (not running, tunnel down) | still checking |
+
+**Log in to bridge…** is below them. Or run these from the command palette:
 - **TIA SCL: Set Bridge URL…:** empty means TIA Portal on this machine. A window reload applies the change.
 - **TIA SCL: Log In to Bridge…:** opens a terminal running `python -m bridge login <url>`. The secrets are typed there, not in the editor, and kept in a credentials file ([where](#log-in-to-the-bridge-the-token)).
 - **TIA SCL: Check Bridge Connection:** names whatever fails: the bridge token, the Access service token, or the tunnel or bridge being down.

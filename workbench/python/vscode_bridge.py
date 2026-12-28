@@ -2,6 +2,7 @@
 
     python -I vscode_bridge.py lsp
     python -I vscode_bridge.py interfaces                       (network adapters of this PC)
+    python -I vscode_bridge.py bridge-status                    (token set? bridge answering?; with PLC_BRIDGE_URL)
     python -I vscode_bridge.py projects                         (TIA projects on the bridge's PC; with PLC_BRIDGE_URL)
     python -I vscode_bridge.py monitor [--address IP]           (PLC state and confirmations, until stdin closes)
     python -I vscode_bridge.py settings-pull --project P --root DIR   (tia-settings.json: the PLC's writable settings)
@@ -516,6 +517,7 @@ def parser():
     commands.add_parser("lsp")
     commands.add_parser("interfaces")
     commands.add_parser("projects")
+    commands.add_parser("bridge-status")  # is the token set, does the bridge answer (PLC_BRIDGE_URL)
     commands.add_parser("scan").add_argument("--interface", required=True)
     command = commands.add_parser("plc")
     command.add_argument("action", choices=("list", "start", "stop", "restart"))
@@ -617,6 +619,11 @@ def main(argv):
 
     def emit(**message):
         print(json.dumps(message), flush=True)  # ASCII only, so no console code page can spoil it
+
+    if arguments.command == "bridge-status":
+        from bridge.__main__ import status
+        emit(result=status(os.environ.get("PLC_BRIDGE_URL", "")))
+        return 0
 
     try:
         emit(result=run(arguments, lambda text: emit(log=text)))

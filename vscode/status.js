@@ -49,8 +49,6 @@ class Status {
         s.confirm === false ? "The bridge runs with --confirm real: PLCSIM goes ahead." : "The bridge asks a person for every download and write to this PLC."));
     }
     const url = this.deps.bridgeUrl();
-    rows.push(row(url ? `Bridge ${url.replace(/^https?:\/\//, "")}` : "TIA Portal on this machine", icon(url ? "cloud" : "server"),
-      url ? "TIA PC" : "", undefined, { command: "tiaScl.setBridge", title: "Change" }));
     if (url) {
       const how = { totp: "here, with the authenticator code", open: "here too, without a code", off: "only at the TIA PC" }[this.approvals];
       rows.push(row("Confirmations", icon(this.approvals === "open" ? "unlock" : "shield"),

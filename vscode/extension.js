@@ -6,7 +6,7 @@ const { spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 const readline = require("readline");
-const { Sections, Project, BridgeProjects, Files, filesUnder, SOURCE, CODE, SKIP } = require("./views");
+const { Sections, Bridge, Project, BridgeProjects, Files, filesUnder, SOURCE, CODE, SKIP } = require("./views");
 const { Status } = require("./status");
 const viewer = require("./viewer");
 const compareView = require("./compare");
@@ -758,7 +758,7 @@ function views(context) {
   let timer;
   const later = () => { clearTimeout(timer); timer = setTimeout(() => refresh(), 500); };
   context.subscriptions.push(watcher, watcher.onDidChange(later), watcher.onDidCreate(later), watcher.onDidDelete(later),
-    vscode.commands.registerCommand("tiaScl.refresh", () => refresh()),
+    vscode.commands.registerCommand("tiaScl.refresh", () => { vscode.commands.executeCommand("tiaScl.refreshBridge"); return refresh(); }),
     vscode.commands.registerCommand("tiaScl.audit", async () => {
       if (!vscode.workspace.workspaceFolders) return vscode.window.showWarningMessage("Open the folder to check first.");
       try {
@@ -832,7 +832,13 @@ function views(context) {
     vscode.commands.registerCommand("tiaScl.refreshStatus", () => plcStatus.refresh()));
   const soft = softplc.register(context, { start, bridge, output });
   tagtable.register(context, { bridge, output });
+  const link = new Bridge(bridgeUrl, () => bridge(["bridge-status"], () => {}));
+  const asked = setInterval(() => link.refresh(), 10000);  // the login and the bridge's start happen elsewhere
+  link.refresh();
+  context.subscriptions.push({ dispose: () => clearInterval(asked) },
+    vscode.commands.registerCommand("tiaScl.refreshBridge", () => link.refresh()));
   context.subscriptions.push(vscode.window.registerTreeDataProvider("tiaScl.main", new Sections([
+    { id: "bridge", label: "Bridge", icon: "cloud", open: true, provider: link },
     { id: "status", label: "PLC Status", icon: "pulse", open: true, provider: plcStatus },
     { id: "online", label: "Online", icon: "plug", open: true, provider: connection },
     { id: "project", label: "TIA Project", icon: "server-environment", open: true, provider: project },
