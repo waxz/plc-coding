@@ -102,6 +102,8 @@ def _reads_only(words):
     words = [str(word) for word in words]
     if words[0] in ("info", "devices", "catalog", "interfaces", "compare-online", "file") or words[1:2] in (["list"], ["export"], ["info"], ["archive"]):
         return True
+    if words[:2] == ["station", "addresses"] or (words[:2] == ["station", "io"] and len(words) == 3):
+        return True
     return words[:2] == ["device", "attribute"] and not (len(words) > 2 and not words[2].startswith("--"))
 
 

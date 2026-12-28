@@ -45,6 +45,8 @@ There were also **two folder layouts**: the extension's (`tia-project.json` + `t
 | Kind | File | Pull | Build | Push |
 |---|---|---|---|---|
 | Station: CPU, modules, all writable settings | `hardware/<station>.json` | ✓ | ✓ (only where they differ from a new CPU) | settings panel |
+| I/O addresses of the modules; axes and PID controllers with their parameters | `hardware/<station>.json` (`io`, `technology`) | ✓ | ✓ (what TIA refuses is named in a warning) | — |
+| An S7-1200's I-device transfer areas, the mode of its pulse outputs | — (TIA gives programs no access) | — | only with `build --copy-of <original project>` | — |
 | Interfaces, target PLC and PC interface | `commissioning/<PLC>.json` | ✓ (keeps `target`) | ✓ (IP) | the editor writes `target` when it is set |
 | TIA watch tables | `tia-source/<PLC>/watch/*.xml` | ✓ | ✓ (last) | ✓ (live, 2026-12-28) |
 | Web monitor watch lists | `tia-source/<PLC>/watch/*.json` | — (made in the monitor) | — | saved by the monitor into the folder |

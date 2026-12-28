@@ -126,7 +126,74 @@ def _scratch_settings(cpu, device, modules, say=lambda text: None):
         return _fresh_settings(tia, work, cpu, device, modules, say)
 
 
-def _describe(root, device, cpu, modules, mine, new, numbers, say):
+def _io(tia, plc, *starts):
+    """The start addresses of a station's modules, after setting these: {"0/2=Output": {"item", "start", "length"}},
+    and what TIA refused. The key is the place in the rack: item names depend on the language of TIA."""
+    found = tia.run("station", "io", plc, *starts)
+    return ({f"{a['place']}={a['io']}": {"item": a["item"], "start": a["start"], "length": a["length"]} for a in found["addresses"]},
+            {r["address"]: r["why"] for r in found["refused"]})
+
+
+def _io_and_technology(tia, plc, say):
+    """What the hardware file holds besides modules and settings; without the part an older tia.exe cannot tell."""
+    from tia import TiaError
+    found = {}
+    for key, what, read in (("io", "module addresses", lambda: _io(tia, plc)[0]),
+                            ("technology", "technology objects", lambda: tia.run("technology", "list", "--device", plc))):
+        try:
+            found[key] = read()
+        except TiaError as error:
+            say(f"{plc}: the {what} are not read (is tia.exe up to date?): {str(error).splitlines()[0][:160]}")
+    return found
+
+
+def _set_io(tia, plc, wanted, warnings_set):
+    """Puts the modules at their addresses. Left alone, TIA gives each the next free one: a wrong output, with no error."""
+    from tia import TiaError
+    if wanted is None:
+        warnings_set.append(f"{plc}: the files do not say the addresses of its modules, so TIA chose them: check every input and "
+                            "output, or extract the project again with an up-to-date tia.exe")
+        return
+    try:
+        now, _ = _io(tia, plc)
+        starts = [f"{key}={a['start']}" for key, a in wanted.items() if key in now and str(now[key]["start"]) != str(a["start"])]
+        refused = {}
+        if starts:
+            now, refused = _io(tia, plc, *starts)
+    except TiaError as error:
+        warnings_set.append(f"{plc}: the addresses of its modules are not set, check every input and output: {str(error).splitlines()[0][:160]}")
+        return
+    span = lambda key, a: f"{a['item']} {key.rsplit('=')[-1].split('#')[0]} {a['start']}"  # noqa: E731
+    for key, a in wanted.items():
+        if key not in now:
+            warnings_set.append(f"{plc}: {span(key, a)} is not in the new station")
+        elif (str(now[key]["start"]), str(now[key]["length"])) != (str(a["start"]), str(a["length"])):
+            warnings_set.append(f"{plc}: WRONG ADDRESS: {span(key, a)} is at {now[key]['start']}: {refused.get(key, 'TIA keeps it there')}"[:300])
+    extra = [span(key, a) for key, a in now.items() if key not in wanted]
+    if extra:
+        warnings_set.append(f"{plc}: the new station also uses {', '.join(extra)}: a pulse output, say, whose mode TIA gives no program access to")
+
+
+def _set_technology(tia, plc, wanted, say, warnings_set):
+    """Makes the axes and controllers, which the program uses by name, and sets their parameters."""
+    from tia import TiaError
+    for one in wanted or []:
+        say(f"Technology object {one['name']}…")
+        words = [f"{p['name']}={p['value']}" for p in one["parameters"]]
+        try:
+            done = tia.run("technology", "set", one["name"], one["type"], one["version"], *words, "--device", plc,
+                           *(["--folder", one["folder"]] if one.get("folder") else []),
+                           *(["--number", str(one["number"])] if one.get("number") else []))
+        except TiaError as error:
+            warnings_set.append(f"{plc}: technology object {one['name']} not made: {str(error).splitlines()[0][:200]}")
+            continue
+        refused = done["refused"]
+        if refused:
+            warnings_set.append(f"{plc}: {one['name']}: {len(refused)} of {len(words)} parameters not set, check them: "
+                                + "; ".join(f"{r['name']} = {r['value']} ({r['why'][:60]})" for r in refused[:5]))
+
+
+def _describe(root, device, cpu, modules, mine, new, numbers, say, more=None):
     """One PLC's entry of tia-project.json; writes its hardware and commissioning files."""
     changed = {}
     for (item, name), value in mine.items():
@@ -147,7 +214,7 @@ def _describe(root, device, cpu, modules, mine, new, numbers, say):
     for (item, name), value in mine.items():
         full.setdefault(item, {})[name] = value
     hardware = {"station": station, "cpu": {"name": cpu["name"], "type": cpu["type_identifier"]},
-                "modules": listed, "settings": dict(sorted(full.items()))}
+                "modules": listed, **(more or {}), "settings": dict(sorted(full.items()))}
     commissioning = {"plc": cpu["name"],
                      "interfaces": [{"port": a.get("port", ""), "address": a["address"], "mask": a["mask"]}
                                     for a in cpu["addresses"]]}
@@ -187,11 +254,12 @@ def _network(tia, say):
     return [i for i in found or [] if i.get("subnet") or i.get("areas")]
 
 
-def _connect(tia, network, plcs, say, warnings_set, connected_already=()):
+def _connect(tia, network, plcs, say, warnings_set, connected_already=(), types=None):
     """Connects the PLCs of the new project as they were: subnets, the controllers' IO systems, then the I-devices
     in them and what they exchange. A controller outside this build is named, not made up. TIA names every IO system
     alike, and an I-device may be a controller too: an IO system is told by its controller, by its name only if unique."""
     from tia import TiaError
+    types = types or {}  # {PLC: its type identifier}
     mine = [i for i in network if i["plc"] in plcs and i["plc"] not in connected_already]
     if not mine:
         return
@@ -233,6 +301,9 @@ def _connect(tia, network, plcs, say, warnings_set, connected_already=()):
         elif to:
             name = found[0]["plc"] if found else to.get("controller") or to["name"]
             warnings_set.append(f"{i['plc']}: its controller {name} is not in this build, so TIA reports the I-device as an error")
+        if to and not i.get("areas") and "6ES7 21" in types.get(i["plc"], ""):
+            warnings_set.append(f"{i['plc']}: TIA gives no program access to an S7-1200's I-device transfer areas, so they are missing "
+                                "and it does not compile: build with --copy-of <original project>, or make them in TIA Portal")
         for area in i.get("areas") or []:
             places = [f"{side}:{a['io']}:{a['start']}" for side in ("local", "partner") if side == "local" or connected
                       for a in area.get(side) or [] if a.get("io") and a.get("start")]
@@ -256,11 +327,11 @@ def capture(project, root, say=lambda text: None):
             device = next(d for d in devices if any(i["name"] == name for i in d["items"]))
             cpu, modules = _cpu(device, name)
             numbers = {b["name"]: b["number"] for b in tia.plc(name).blocks.list()}
-            read.append((device, cpu, modules, _settings(tia, name), numbers))
+            read.append((device, cpu, modules, _settings(tia, name), numbers, _io_and_technology(tia, name, say)))
     described, hardware = [], []
-    for device, cpu, modules, mine, numbers in read:
+    for device, cpu, modules, mine, numbers, more in read:
         say(f"Comparing {cpu['name']} with a new CPU of the same type, to keep only what was changed…")
-        entry, full = _describe(root, device, cpu, modules, mine, _scratch_settings(cpu, device, modules, say), numbers, say)
+        entry, full = _describe(root, device, cpu, modules, mine, _scratch_settings(cpu, device, modules, say), numbers, say, more)
         described.append(entry)
         hardware.append(full)
     from sclang import plcs
@@ -559,8 +630,11 @@ def build(root, into, say=lambda text: None, only=(), copy_of=None):
             scratch = Path(work) / f"plc{place}"
             scratch.mkdir()
             filled.append((entry, said, *_fill_plc(tia, root, entry, folder, scratch, said, for_import, warnings_set, entry["name"] in copied)))
-        _connect(tia, config.get("network", []), {e["name"] for e in wanted}, say, warnings_set, copied)
-        for entry, said, plc, failed in filled:  # when all are there and connected: an I-device needs its controller
+        # connected before the program goes in: it may name an IO system ("Local~PROFINET_IO-System")
+        _connect(tia, config.get("network", []), {e["name"] for e in wanted}, say, warnings_set, copied, {e["name"]: e["type"] for e in wanted})
+        for *_, program in filled:
+            program()
+        for entry, said, plc, failed, _ in filled:  # when all are there and connected: an I-device needs its controller
             result = _compile_plc(plc, failed, said)
             errors += result["errors"]
             messages += result["messages"]
@@ -639,7 +713,8 @@ def _same_items(settings, fresh):
 
 
 def _fill_plc(tia, root, wanted, sources, work, say, for_import, warnings_set, copied=False):
-    """Adds one PLC to the open project, or takes the one the copied project has, and fills it: (the PLC, what TIA refused)."""
+    """Adds one PLC to the open project, or takes the one the copied project has, with its tags and settings:
+    (the PLC, what TIA refused, what to call for the rest: the technology objects and the program)."""
     from tia import OldTool, TiaError
     hardware = hardware_of(root, wanted)
     commissioning = commissioning_of(root, wanted)
@@ -690,15 +765,28 @@ def _fill_plc(tia, root, wanted, sources, work, say, for_import, warnings_set, c
                 if "device add|plug|ip|attribute" in str(result) and "|setting" not in str(result):
                     raise OldTool("the tia.exe in use cannot set one item's setting: update it", 2)
                 warnings_set.append(f"{wanted['name']}: {item}.{setting} = {value} not set: {str(result).splitlines()[0][:160]}")
-    if any(setting.endswith("MemoryByte") for _, setting, _ in sets):  # TIA then adds a second System_Byte(1)
-        import_all("tag table(s) again", plc.tags, [f for f in tables if f.stem in DEFAULT_TABLES])
+    if not copied or (hardware or {}).get("io"):  # a copy has its addresses
+        _set_io(tia, wanted["name"], (hardware or {}).get("io"), warnings_set)
+    technology = (hardware or {}).get("technology")
+
+    def program():
+        _set_technology(tia, wanted["name"], technology, say, warnings_set)
+        # for clock bytes and an axis's outputs TIA makes tags of its own: a second System_Byte(1)
+        if technology or any(setting.endswith("MemoryByte") for _, setting, _ in sets):
+            import_all("tag table(s) again", plc.tags, [f for f in tables if f.stem in DEFAULT_TABLES])
+        _fill_program(plc, wanted, sources, every if copied else None, work, say, for_import, import_all, failed, warnings_set)
+    return plc, failed, program
+
+
+def _fill_program(plc, wanted, sources, every, work, say, for_import, import_all, failed, warnings_set):
+    """Data types, blocks and watch tables. every: for a PLC of a copied project all its files, of which sources are the changed ones."""
     numbers = wanted.get("blocks", {})
     if numbers and "Main" not in numbers:  # TIA puts one into a new station: it would run, and hold the number 1
         for block in plc.blocks.list():
             if block["name"] == "Main" and block.get("type") == "OB":
                 plc.blocks.delete("Main")
     types, first, code, instances, last = _stages(sources)
-    if copied:
+    if every:
         ours = {f.stem.lower() for f in every.rglob("*") if f.is_file()} | _declared(every)
         kept = [b["name"] for b in plc.blocks.list() if b["name"].lower() not in ours]
         if kept:
@@ -723,7 +811,6 @@ def _fill_plc(tia, root, wanted, sources, work, say, for_import, warnings_set, c
     # TIA's watch tables refer to tags and blocks: last
     import_all("watch table(s)", plc.watch, sorted((sources / "watch").rglob("*.xml")) if (sources / "watch").is_dir() else [])
     number(plc, wanted.get("blocks", {}), say)
-    return plc, failed
 
 
 def _compile_plc(plc, failed, say):
@@ -782,6 +869,7 @@ def pull_settings(project, root, device=None, say=lambda text: None):
     with session(project) as tia:
         plc = _plc_name(tia, device or (entry["name"] if "plcs" in config else None))
         hardware["settings"] = dict(sorted(_all_settings(tia, plc).items()))
+        hardware.update(_io_and_technology(tia, plc, say))
     _write_json(path, hardware)
     _write_json(_base_path(root, config, entry), hardware)
     return {"file": str(path), "plc": plc, "items": len(hardware["settings"]),

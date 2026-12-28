@@ -12,7 +12,8 @@ import re
 import tempfile
 
 import project_sync
-from tia_project import DEFAULT_TABLES
+from tia import TiaError
+from tia_project import DEFAULT_TABLES, _io
 
 
 def _hash(text):
@@ -68,6 +69,12 @@ def of_plc(tia, name, devices, work, say=lambda text: None):
             settings.setdefault(setting["item"], []).append([setting["name"], str(setting["value"])])
     for item, values in settings.items():
         objects[f"settings {item}"] = _hash(json.dumps(sorted(values)))
+    for what, read in (("io", lambda: {k: [a["start"], a["length"]] for k, a in _io(tia, name)[0].items()}),
+                       ("technology", lambda: {t["name"]: t for t in tia.run("technology", "list", "--device", name)})):
+        try:
+            objects.update({f"{what} {key}": _hash(json.dumps(value, sort_keys=True)) for key, value in read().items()})
+        except TiaError as error:  # an older tia.exe
+            unread[what] = str(error).splitlines()[0][:160]
     station = next((d for d in devices if any(i["name"] == name for i in d["items"])), {"items": []})
     for item in station["items"]:
         objects[f"module {item['name']}"] = _hash(json.dumps(

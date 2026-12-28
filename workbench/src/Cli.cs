@@ -38,6 +38,7 @@ Project
   station load <library.al21> [<station>...]                      add copies of a library's stations
   station cax-export <file.aml> [<station>] | cax-import <file.aml>   hardware as AutomationML
   station addresses <plc>                                         every input and output of a CPU
+  station io <plc> [<place>=<Input|Output>=<start>...]            the start addresses of a station's modules
   station gsd <plc>[/<n>] <file.xml> | inspect <plc>[/<n>]        an I-device's GSDML; what Openness offers there
   network list                                                    subnets, IO systems, I-devices, transfer areas
   network devices                                                 drives and remote IO: controller, number, addresses
@@ -59,6 +60,8 @@ PLC software (--device <plc> when the project has more than one; --unit <name> f
   blocks|types|tags|watch import <file or directory>... [--folder <group>]
   source import <file.scl|.stl|.db|.udt>... [--keep]           generate blocks from text sources
   source export <file.scl> <name>... [--with-deps]             text source of blocks or types
+  technology list                                              axes, PID controllers and their parameters
+  technology set <name> <type> <version> [<parameter>=<value>...] [--folder <group>] [--number <n>]
   compile [--hardware]
 
 Target (changes a PLC)
@@ -157,6 +160,7 @@ Exit code: 0 done, 1 failed, 2 wrong usage.";
                 case "devices": return ProjectCommands.Devices(session);
                 case "catalog": return ProjectCommands.Catalog(session, args);
                 case "station": return StationCommands.Station(session, args);
+                case "technology": return TechnologyCommands.Technology(session, args);
                 case "network": return NetworkCommands.Network(session, args);
                 case "device": return ProjectCommands.Device(session, args);
                 case "blocks":

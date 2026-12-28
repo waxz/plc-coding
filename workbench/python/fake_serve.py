@@ -38,6 +38,9 @@ if os.environ.get("FAKE_PLCS") == "2":
     DEVICES.append({"name": "S2", "type_identifier": "System:Device.S71500", "items": [
         {**DEVICES[0]["items"][0], "name": "PLC_2",
          "addresses": [{"port": "PROFINET interface_1", "address": "192.168.0.2", "mask": "255.255.255.0"}]}]})
+IO = [{"place": "0/2", "item": "DQ 8", "io": "Output", "start": 2, "length": 8}]
+TECHNOLOGY = [{"name": "Axis_1", "folder": "", "type": "TO_PositioningAxis", "version": "6.0", "number": 7,
+               "parameters": [{"name": "Actor.Type", "value": "2"}]}]
 WATCH = [{"name": "Motor watch", "folder": "", "entries": 3}]
 LISTS = {"blocks": BLOCKS, "types": TYPES, "tags": TAGS, "watch": WATCH}
 
@@ -121,6 +124,15 @@ def handle(words):
             raise ValueError(f"{plain[2]} has no setting {plain[3]}")
         hit[0]["value"] = plain[4]
         return hit
+    if words[:2] == ["station", "io"]:  # TIA gives a new module the next free address; [place, io, start, length]
+        for word in plain[3:]:
+            place, io, start = word.split("=")
+            next(a for a in IO if (a["place"], a["io"]) == (place, io))["start"] = int(start)
+        return {"addresses": IO, "refused": []}
+    if words[:2] == ["technology", "list"]:
+        return TECHNOLOGY
+    if words[:2] == ["technology", "set"]:
+        return {"made": True, "refused": []}
     if words[0] == "device":
         if words[1] == "attribute" and len(plain) >= 4:  # set: name value
             hit = [a for a in ATTRIBUTES if a["name"] == plain[2]]

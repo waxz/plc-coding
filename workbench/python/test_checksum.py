@@ -1,4 +1,5 @@
 """Checksums of projects, and settings that go to one item only; no TIA Portal needed."""
+import json
 import argparse
 import copy
 import unittest
@@ -231,6 +232,54 @@ class Build(unittest.TestCase):
         sent, _, warned = connected([row("Main"), row("Mid", to=True), row("Line", to=True)])  # read with an older tia.exe
         self.assertEqual([], sent)
         self.assertIn("2 controllers have an IO system named IO", warned[0])
+
+    def test_modules_get_their_addresses_and_a_wrong_one_is_named(self):
+        from types import SimpleNamespace
+        row = lambda place, start, item="DQ", io="Output": {"place": place, "item": item, "io": io, "start": start, "length": 8}  # noqa: E731
+        sent, warned = [], []
+
+        def station(rows, stuck=()):
+            def run(*words):
+                sent.append(words[3:])
+                for place, io, start in (w.split("=") for w in words[3:]):
+                    for r in rows:
+                        if (r["place"], r["io"]) == (place, io) and place not in stuck:
+                            r["start"] = int(start)
+                return {"addresses": rows, "refused": [{"address": f"{p}=Output", "why": "in use"} for p in stuck]}
+            return SimpleNamespace(run=run)
+        wanted = tia_project._io(station([row("0/2", 2), row("0/3", 12)]), "P")[0]
+        sent.clear()
+        tia_project._set_io(station([row("0/2", 8), row("0/3", 12)]), "P", wanted, warned)
+        self.assertEqual(([(), ("0/2=Output=2",)], []), (sent, warned))
+        tia_project._set_io(station([row("0/2", 8), row("0/3", 12), row("0/1/32", 1000, "Pulse_1")], ["0/2"]), "P", wanted, warned)
+        self.assertIn("WRONG ADDRESS: DQ Output 2 is at 8: in use", warned[0])
+        self.assertIn("also uses Pulse_1 Output 1000", warned[1])
+        tia_project._set_io(station([row("0/3", 12)]), "P", wanted, warned)
+        self.assertIn("DQ Output 2 is not in the new station", warned[2])
+        tia_project._set_io(station([]), "P", None, warned)
+        self.assertIn("TIA chose them", warned[3])
+
+    def test_axes_and_connections_come_before_the_program(self):
+        tia_project.capture(PROJECT, self.root)
+        self.pull()
+        hardware = json.loads(next((self.root / "hardware").glob("*.json")).read_text(encoding="utf-8"))
+        self.assertEqual(2, hardware["io"]["0/2=Output"]["start"])
+        self.assertEqual("Axis_1", hardware["technology"][0]["name"])
+        start = len(self.requests())
+        tia_project.build(self.root, self.here / "built")
+        steps = [r[:2] for r in self.requests()[start:]]
+        self.assertLess(steps.index(["tags", "import"]), steps.index(["technology", "set"]))
+        self.assertLess(steps.index(["technology", "set"]), steps.index(["source", "import"]))
+
+    def test_an_s7_1200_i_device_without_its_transfer_areas_is_named(self):
+        from types import SimpleNamespace
+        network = [{"plc": "Main", "interface": 1, "subnet": "PN", "io_system": {"name": "IO"}, "areas": []},
+                   {"plc": "Line", "interface": 1, "subnet": "PN", "connected_to": {"name": "IO", "controller": "Main/1"}, "areas": []}]
+        warned = []
+        tia_project._connect(SimpleNamespace(run=lambda *words: None), network, {"Main", "Line"}, lambda t: None, warned,
+                             types={"Main": "OrderNumber:6ES7 512-1DK01-0AB0/V2.1", "Line": "OrderNumber:6ES7 214-1AG40-0XB0/V4.2"})
+        self.assertEqual(1, len(warned))
+        self.assertIn("--copy-of", warned[0])
 
     def test_plcs_are_connected_as_they_were(self):
         from types import SimpleNamespace

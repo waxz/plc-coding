@@ -68,6 +68,7 @@ namespace OpennessCli
                     Console.WriteLine($"{found.Count} address controller(s)");
                     return 0;
                 }
+                case "io": return Io(session, args);
                 case "inspect":
                 {
                     var item = NetworkCommands.Item(session, args.Need(2, "PLC"));
@@ -78,7 +79,7 @@ namespace OpennessCli
                     return 0;
                 }
                 default:
-                    throw new UsageException("station save|load|cax-export|cax-import|gsd|addresses|inspect");
+                    throw new UsageException("station save|load|cax-export|cax-import|gsd|addresses|io|inspect");
             }
         }
 
@@ -132,6 +133,72 @@ namespace OpennessCli
             Console.WriteLine($"{loaded.Count} station(s) added, {failed.Count} failed");
             Reply.Data = new { loaded, failed };
             return 0;
+        }
+
+        /// <summary>
+        /// station io plc [place=Input|Output=start...]: where the station's modules start, after setting these. A
+        /// place is the slot numbers from the rack down, as names depend on the language of TIA Portal.
+        /// </summary>
+        private static int Io(Session session, Args args)
+        {
+            var station = Plc.Find(session.Project, args.Need(2, "PLC")).Device;
+            var wanted = args.Rest(3).Select(w => w.Split('=')).ToList();
+            if (wanted.Any(w => w.Length != 3 || !int.TryParse(w[2], out _)))
+                throw new UsageException("an address is <place>=<Input|Output>=<start>");
+            var places = Places(station.DeviceItems, "").ToList();
+            foreach (var same in places.GroupBy(p => p.Key + "=" + p.Io).Where(g => g.Count() > 1).Select(g => g.ToList()).ToList())
+                for (var n = 1; n < same.Count; n++) same[n].Key += $"#{n + 1}";  // several at one place
+            var why = new Dictionary<string, string>();
+            // A start may be taken until another module has moved, and an output may move with its input: again.
+            for (var turn = 0; turn < 4; turn++)
+            {
+                var changed = false;
+                foreach (var want in wanted)
+                {
+                    var key = want[0] + "=" + want[1];
+                    var place = places.FirstOrDefault(p => p.Key == want[0] && p.Io == want[1]);
+                    if (place == null) { why[key] = "the station has no such address"; continue; }
+                    if (place.Address.StartAddress == int.Parse(want[2])) { why.Remove(key); continue; }
+                    try
+                    {
+                        place.Address.StartAddress = int.Parse(want[2]);
+                        why.Remove(key);
+                        changed = true;
+                    }
+                    catch (EngineeringException error) { why[key] = error.Message; }
+                }
+                if (!changed) break;
+                session.Changed();
+            }
+            Reply.Data = new
+            {
+                addresses = places.Select(p => new
+                {
+                    place = p.Key, item = p.Item, io = p.Io, start = p.Address.StartAddress, length = p.Address.Length
+                }).ToList(),
+                refused = why.Select(w => new { address = w.Key, why = w.Value }).ToList()
+            };
+            foreach (var p in places) Console.WriteLine($"{p.Key,-12} {p.Item,-28} {p.Io,-6} {p.Address.StartAddress}");
+            return 0;
+        }
+
+        private sealed class Place
+        {
+            public string Key;
+            public string Item;
+            public string Io;
+            public Address Address;
+        }
+
+        private static IEnumerable<Place> Places(IEnumerable<DeviceItem> items, string above)
+        {
+            foreach (var item in items)
+            {
+                var key = above.Length == 0 ? $"{item.PositionNumber}" : $"{above}/{item.PositionNumber}";
+                foreach (var address in item.Addresses.Where(a => a.IoType == AddressIoType.Input || a.IoType == AddressIoType.Output))
+                    yield return new Place { Key = key, Item = item.Name, Io = address.IoType.ToString(), Address = address };
+                foreach (var inner in Places(item.DeviceItems, key)) yield return inner;
+            }
         }
 
         private static CaxProvider Cax(Session session) =>
