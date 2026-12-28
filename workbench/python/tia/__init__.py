@@ -11,6 +11,7 @@ Only the standard library is used. The executable is taken from ``exe``, else th
 """
 import contextlib
 import threading
+import uuid
 import hashlib
 import tempfile
 import time
@@ -34,6 +35,10 @@ class TiaError(Exception):
         self.code = code
         self.output = output
         self.data = data
+
+
+class OldTool(TiaError):
+    """tia.exe or the bridge is older than these tools and lacks the command."""
 
 
 def _path(value):
@@ -112,6 +117,7 @@ class SharedSession:
         self._spell = (lambda project: os.fspath(project)) if remote else _path  # a remote path stays as written
         self._factory = factory or (lambda: Tia(no_save=True))
         self._make_lock = lock or ProjectLock
+        self._remote, self._owner = remote, uuid.uuid4().hex
         self._mutex = threading.RLock()
         self._tia = self._project = self._lock = self._timer = None
 
@@ -126,7 +132,10 @@ class SharedSession:
         with self._mutex:
             if self._timer:
                 self._timer.cancel()
+            turn = BridgeTurn(self._owner) if self._remote else None  # for this job only, not while idle
             try:
+                if turn and turn.moved:
+                    self._project = None  # another process may have opened its own: ours is opened again
                 wanted = None if project is None else os.path.normcase(self._spell(project))
                 if wanted is None or wanted != self._project:
                     self._leave()
@@ -134,6 +143,8 @@ class SharedSession:
                         self._lock = self._make_lock(project)
                 if self._tia is None:
                     self._tia = self._factory()
+                if turn and turn.moved and wanted is None:
+                    self._tia.run("project", "close", check=False)
                 if wanted != self._project:
                     self._tia.run("project", "use", self._spell(project))
                     self._project = wanted
@@ -145,6 +156,9 @@ class SharedSession:
             except BaseException:
                 self.release()  # its state is unknown: start afresh next time
                 raise
+            finally:
+                if turn:
+                    turn.release()
             self._timer = threading.Timer(self.idle, self._expire)
             self._timer.daemon = True
             self._timer.start()
@@ -194,7 +208,63 @@ def bridge_session():
     return HttpTia(bridge_url(), keep_lease=True)
 
 
+class BridgeTurn:
+    """Held for one job, across processes. The bridge has one TIA Portal with one project open, and this user's
+    processes share its lease: without taking turns, one job's "project use" switches the project under another
+    job, which then compiles and saves the wrong one.
+
+    ``moved``: another process had a turn since this owner's last one, so the bridge may hold another project."""
+
+    _here = threading.local()
+
+    def __init__(self, owner, seconds=600, url=None):
+        from bridge import credentials
+        if getattr(self._here, "held", False):  # waiting for ourselves would never end
+            raise TiaError("a bridge job started inside another one: it would switch the project under it")
+        url = credentials.key(url or bridge_url())
+        folder = credentials.path().parent  # where the shared lease is kept: the same processes share both
+        folder.mkdir(parents=True, exist_ok=True)
+        file = folder / f"turn-{hashlib.sha1(url.encode()).hexdigest()[:12]}.lock"
+        self._file = open(os.open(file, os.O_RDWR | os.O_CREAT, 0o600), "r+b", buffering=0)
+        deadline, said = time.monotonic() + seconds, False
+        while True:
+            try:
+                self._file.seek(0)
+                _lock_file(self._file, True)
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    self._file.close()
+                    raise TiaError(f"another job has been using TIA Portal on the bridge for {seconds} seconds: "
+                                   "try again when it is done") from None
+                if not said:
+                    print("Waiting for another job on the bridge…", file=sys.stderr, flush=True)
+                    said = True
+                time.sleep(0.2)
+        self._file.seek(1)  # the first byte is the lock
+        self.moved = self._file.read() != owner.encode()
+        self._file.seek(0)
+        self._file.write(b" " + owner.encode())
+        self._file.truncate()
+        self._here.held = True
+
+    def release(self):
+        if not self._file.closed:
+            self._here.held = False
+            self._file.seek(0)
+            _lock_file(self._file, False)
+            self._file.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exception):
+        self.release()
+
+
 class _NoLock:
+    """The lock on a project: over the bridge the turn does it, and the project is not on this machine."""
+
     def __init__(self, project=None):
         pass
 
@@ -217,15 +287,16 @@ def session(project):
         with shared.open(project) as tia:
             yield tia
     elif bridge_url():
-        tia = bridge_session()
-        try:
-            if project is not None:
-                tia.run("project", "use", os.fspath(project))
-            else:  # as a TIA Portal of its own would: the bridge's may still hold the last job's project
-                tia.run("project", "close", check=False)
-            yield tia
-        finally:
-            tia.close()
+        with BridgeTurn(uuid.uuid4().hex):
+            tia = bridge_session()
+            try:
+                if project is not None:
+                    tia.run("project", "use", os.fspath(project))
+                else:  # as a TIA Portal of its own would: the bridge's may still hold the last job's project
+                    tia.run("project", "close", check=False)
+                yield tia
+            finally:
+                tia.close()
     else:
         with Tia(project=project, no_save=True) as tia:
             yield tia
@@ -326,6 +397,27 @@ class Tia:
         if code != 0 and (check or data is None or code == 2):
             raise TiaError((self.notes or self.output).strip(), code, self.output, data)
         return data
+
+    def set_setting(self, name, value, item=None, device=None):
+        """Sets one setting of one item (the CPU, a module, an interface) of the PLC's station.
+
+        Modules share setting names (Name, Author, PotentialGroup): without the item, a name that several
+        have is refused, because it would have to be set on all of them."""
+        where = _options(device=device)
+        if item is None:
+            items = [s["item"] for s in self.run("device", "attribute", name, *where)
+                     if s["name"].lower() == name.lower() and s.get("writable", True)]
+            if len(items) != 1:
+                raise TiaError(f"{name}: " + (f"{len(items)} items have it ({', '.join(items[:6])}…): say which one"
+                                              if items else "no writable setting has this name"), 2)
+            item = items[0]
+        try:
+            return self.run("device", "setting", item, name, value, *where)
+        except TiaError as error:
+            if "device add|plug|ip|attribute" in str(error):
+                raise OldTool("the tia.exe in use cannot set one item's setting: update it (scripts/update.ps1 on the "
+                              "TIA PC, then restart the bridge)", 2) from None
+            raise
 
     # Session and project
 

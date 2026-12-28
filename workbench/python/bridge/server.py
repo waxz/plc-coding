@@ -266,6 +266,37 @@ class Bridge:
         return {"code": 0, "out": "", "err": "", "data": {"backup": made, "made": True, "removed": removed,
                                                           "kept": [e["file"] for e in keep]}}
 
+    # -- checksums: two projects compared without their sources leaving the PC --
+    def checksum(self, request, project):
+        """checksum.of_project of a project; only read. TIA's exports go to a folder here that is removed again."""
+        import tempfile
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        import checksum
+        from tia import Tia, TiaError
+
+        class Here(Tia):
+            """The bridge's TIA Portal, with paths on this PC."""
+            def __init__(self):
+                self.dirty, self.output, self.notes = False, "", ""
+
+            def _request(self, words):
+                return request([str(word) for word in words])
+
+            def close(self):
+                pass
+
+        if not self.roots:
+            return {"code": 2, "out": "", "err": "the bridge has no folder to work in (--root)", "data": None}
+        self.roots[0].mkdir(parents=True, exist_ok=True)
+        try:
+            with tempfile.TemporaryDirectory(prefix="checksum-", dir=self.roots[0]) as work:
+                here = Here()
+                here.run("project", "use", project)
+                found = checksum.of_project(here, work, lambda text: print(f"checksum: {text}", file=sys.stderr))
+        except TiaError as error:
+            return {"code": error.code or 1, "out": "", "err": str(error), "data": None}
+        return {"code": 0, "out": "", "err": "", "data": found}
+
     def projects(self):
         """The TIA projects under the roots (the .ap* files, four folders deep at most), newest first."""
         found = []
@@ -387,6 +418,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(409, {"error": "take the lease first (POST /v1/lease)"})
             project = self.body().get("project", "")
             return self.reply(202, {"id": self.bridge.call(self.bridge.backup, project, tia=True)})
+        if parts == ["checksum"] and self.command == "POST":
+            return self.reply(202, {"id": self.bridge.call(self.bridge.checksum, self.body().get("project", ""), tia=True)})
         if parts == ["projects"] and self.command == "GET":
             return self.reply(200, {"projects": self.bridge.projects()})
         if parts[:1] == ["plc"] and self.command in ("GET", "POST"):

@@ -22,10 +22,10 @@ class Tree {
 
 // deps: {bridge, output, chosenProject, pickProject}
 function register(context, deps) {
-  const { bridge, output, chosenProject, pickProject, targetChanged, projectChanged, status, plcChanged } = deps;
+  const { bridge, output, chosenProject, pickProject, targetChanged, projectChanged, plcChanged, choosePlc, device } = deps;
   const testing = context.extensionMode === vscode.ExtensionMode.Test;
   const state = context.workspaceState;
-  const folder = () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  const folder = () => require("./project").folder();
   // the target lives in commissioning/<PLC>.json (under git) and, as a cache, in the workspace state
   const keep = async (key, value) => { await state.update(key, value); commissioning.remember(folder(), key, value); };
   for (const [key, value] of Object.entries(commissioning.target(folder())))
@@ -88,23 +88,12 @@ function register(context, deps) {
       description: `${d.ip || "no IP"}  ${d.type}`, tooltip: `${d.mac}\n${d.role}`, contextValue: "device", device: d,
       command: { command: "tiaScl.useDevice", title: "Use", arguments: [d] } }));
     if (node) return [];
-    const { ip, interface: pc } = target();
     const run = (label, icon, name) => item(label, icon, { command: { command: name, title: label } });
-    const chain = status();
     return [
-      item("Deploy to PLC", chain.startsWith("\u2713") ? "pass-filled" : "rocket", { description: chain,
-        tooltip: "Your files -> TIA project -> PLC: push, download, check", command: { command: "tiaScl.deploy", title: "Deploy" } }),
-      run("Compare PLC \u2194 project", "git-compare", "tiaScl.comparePlc"),
-      item(`PLC ${ip || "not set"}`, instance?.state === "Run" ? "pass-filled" : "circle-large-outline", {
-        description: instance ? `${instance.state} (PLCSIM ${instance.name})` : "", tooltip: pc,
-        contextValue: "target", command: { command: "tiaScl.setTarget", title: "Change" } }),
       run("Scan accessible devices…", "search", "tiaScl.scan"),
       ...(devices.length ? [item("Accessible devices", "list-tree", { id: "devices", collapsibleState: OPEN })] : []),
-      run("Download to PLC…", "arrow-down", "tiaScl.download"),
-      run("Upload from PLC…", "arrow-up", "tiaScl.upload"),
-      run("Start CPU", "debug-start", "tiaScl.plcStart"),
-      run("Stop CPU", "debug-stop", "tiaScl.plcStop"),
-      run("Restart CPU", "debug-restart", "tiaScl.plcRestart")];
+      run("Compare PLC \u2194 project", "git-compare", "tiaScl.comparePlc"),
+      run("Upload from PLC…", "arrow-up", "tiaScl.upload")];
   }, x => x);
 
   command("tiaScl.setTarget", async (ip, pc) => {
@@ -160,33 +149,33 @@ function register(context, deps) {
   });
   command("tiaScl.plcState", async () => { const all = await runState(); online.refresh(); return all; });
 
-  // "row": a PLC of the Runners view ({instance, address}); without one, the target PLC
-  const control = (name, action, verb) => command(name, async row => {
-    let of = row?.instance ? { name: row.instance, address: row.address } : undefined;
-    if (!of) {
-      if (!state.get("ip") && !await askIp()) return;
-      await runState();
-      if (!instance) {
-        throw new Error(`No PLCSIM Advanced instance has ${state.get("ip")}. Only simulators can be started and stopped from here.`);
-      }
-      of = { name: instance.name, address: state.get("ip") };
-    }
-    if (!await confirm(`${verb} the CPU of ${of.name} (${of.address})?`,
-      action === "start" ? "Its outputs are driven again." : "The program stops running and outputs go to their substitute values.", verb)) return;
-    await long(`${verb} CPU`, ["plc", action, "--name", of.name]);
+  // Start, STOP and restart of the target PLC: PLCSIM instances only
+  const control = (name, action, verb) => command(name, async () => {
+    if (!state.get("ip") && !await askIp()) return;
     await runState();
-    deps.controlled?.();
+    if (!instance) {
+      throw new Error(`No PLCSIM Advanced instance has ${state.get("ip")}. Only simulators can be started and stopped from here.`);
+    }
+    if (!await confirm(`${verb} the CPU of ${instance.name} (${state.get("ip")})?`,
+      action === "start" ? "Its outputs are driven again." : "The program stops running and outputs go to their substitute values.", verb)) return;
+    await long(`${verb} CPU`, ["plc", action, "--name", instance.name]);
+    await runState();
     online.refresh();
+    deps.downloaded?.();  // the state shown is out of date
     return instance;
   });
   control("tiaScl.plcStart", "start", "Start");
   control("tiaScl.plcStop", "stop", "Stop");
   control("tiaScl.plcRestart", "restart", "Restart");
 
-  // "what" ("changes", "all" or "hardware") instead of asking which
-  command("tiaScl.download", what => alone(async () => {
+  // "what" ("changes", "all" or "hardware") instead of asking which; "plc": the PLC of a project with several
+  command("tiaScl.download", (what, plc) => alone(async () => {
     const project = chosenProject() || await pickProject();
-    const to = project && await need();
+    if (!project) return;
+    const chosen = await choosePlc(plc);  // with several PLCs: named or asked for, never the first
+    if (!chosen) return;
+    const name = chosen.name || device();
+    const to = await need();
     if (!to) return;
     const kinds = [
       { id: "changes", label: "Software changes", words: ["--changes"], detail: "only the changed blocks" },
@@ -194,10 +183,10 @@ function register(context, deps) {
       { id: "hardware", label: "Hardware and software", words: ["--hardware"], detail: "the device configuration too" }];
     const how = kinds.find(k => k.id === what) || await vscode.window.showQuickPick(kinds, { title: "Download what?" });
     if (!how) return;
-    if (!await confirm(`Download to the PLC at ${to.ip}?`,
-      `${how.label} of ${project}\nthrough ${to.interface}.\n\nThe CPU may stop and is started again. What it runs now is replaced. ` +
+    if (!await confirm(`Download ${name ? `${name} ` : ""}to the PLC at ${to.ip}?`,
+      `${how.label} of ${name ? `${name} in ` : ""}${project}\nthrough ${to.interface}.\n\nThis sends what the TIA project holds: push changed files first (Deploy does both).\n\nThe CPU may stop and is started again. What it runs now is replaced. ` +
       `The address is the one configured in the project: check that it is ${to.ip}.`, "Download")) return;
-    const words = ["download", "--project", project, "--interface", to.interface, ...how.words];
+    const words = ["download", "--project", project, "--interface", to.interface, ...(name ? ["--device", name] : []), ...how.words];
     return reports.run(context, `Download to the PLC at ${to.ip}`, async page => {
     let result = await bridge(words, page.step);
     // an unknown certificate does not raise: TIA reports it in what it says about the download

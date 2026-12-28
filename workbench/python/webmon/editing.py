@@ -161,9 +161,9 @@ def apply(plc, tia, change, work, log):
         if change.get("ip"):
             log(f"Setting the address to {change['ip']}…")
             plc.set_ip(change["ip"], mask=change.get("mask") or None)
-        for name, value in (change.get("settings") or {}).items():
-            log(f"Setting {name} = {value}…")
-            tia.run("device", "attribute", name, str(value))
+        for setting in change.get("settings") or []:
+            log(f"Setting {setting['item']}.{setting['name']} = {setting['value']}…")
+            tia.set_setting(setting["name"], str(setting["value"]), setting["item"], plc.name)
         module = change.get("module")
         if module:
             log(f"Plugging {module['type']} into slot {module['slot']}…")

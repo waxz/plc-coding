@@ -2,7 +2,7 @@
   "name": "tia-scl",
   "displayName": "TIA SCL",
   "description": "SCL colouring, go to definition, offline checks, and check and compile with TIA Portal",
-  "version": "0.37.0",
+  "version": "0.38.0",
   "publisher": "local",
   "private": true,
   "engines": {
@@ -378,18 +378,6 @@
         "icon": "$(close)"
       },
       {
-        "command": "tiaScl.runnersScan",
-        "title": "Scan for PLCs",
-        "category": "TIA SCL",
-        "icon": "$(search)"
-      },
-      {
-        "command": "tiaScl.useRunner",
-        "title": "Make Active Runner",
-        "category": "TIA SCL",
-        "icon": "$(check)"
-      },
-      {
         "command": "tiaScl.openSource",
         "title": "Open Source Folder",
         "category": "TIA SCL",
@@ -401,18 +389,75 @@
         "category": "TIA SCL"
       },
       {
-        "command": "tiaScl.pickRunner",
-        "title": "Choose the Project Runner",
+        "command": "tiaScl.setFolder",
+        "title": "Choose the Working Folder",
         "category": "TIA SCL"
       },
       {
-        "command": "tiaScl.runnerDeploy",
-        "title": "Deploy to the Project Runner",
+        "command": "tiaScl.plcDeploy",
+        "title": "Deploy (push, then download)",
+        "category": "TIA SCL",
+        "icon": "$(rocket)"
+      },
+      {
+        "command": "tiaScl.plcDownloadChanges",
+        "title": "Software (only changes)",
         "category": "TIA SCL"
       },
       {
-        "command": "tiaScl.runnerDownload",
-        "title": "Download through the Project Runner",
+        "command": "tiaScl.plcDownloadAll",
+        "title": "Software (all)",
+        "category": "TIA SCL"
+      },
+      {
+        "command": "tiaScl.plcDownloadHardware",
+        "title": "Hardware and software",
+        "category": "TIA SCL"
+      },
+      {
+        "command": "tiaScl.plcCompare",
+        "title": "Compare with the Project",
+        "category": "TIA SCL",
+        "icon": "$(git-compare)"
+      },
+      {
+        "command": "tiaScl.plcCompareOnline",
+        "title": "Compare PLC with Project (online)",
+        "category": "TIA SCL"
+      },
+      {
+        "command": "tiaScl.plcPull",
+        "title": "Pull from the Project",
+        "category": "TIA SCL"
+      },
+      {
+        "command": "tiaScl.plcCompile",
+        "title": "Compile",
+        "category": "TIA SCL"
+      },
+      {
+        "command": "tiaScl.plcPullSettings",
+        "title": "Pull Settings",
+        "category": "TIA SCL"
+      },
+      {
+        "command": "tiaScl.plcPushSettings",
+        "title": "Push Settings",
+        "category": "TIA SCL"
+      },
+      {
+        "command": "tiaScl.plcPutGet",
+        "title": "Enable PUT/GET",
+        "category": "TIA SCL"
+      },
+      {
+        "command": "tiaScl.plcOpcUa",
+        "title": "Enable OPC UA Server",
+        "category": "TIA SCL"
+      },
+      {
+        "command": "tiaScl.plcTarget",
+        "title": "Set as Online Target",
         "category": "TIA SCL"
       }
     ],
@@ -456,32 +501,12 @@
       ],
       "view/title": [
         {
-          "command": "tiaScl.deploy",
-          "when": "view == tiaScl.main",
-          "group": "navigation@1"
-        },
-        {
-          "command": "tiaScl.compare",
-          "when": "view == tiaScl.main",
-          "group": "navigation@2"
-        },
-        {
-          "command": "tiaScl.openViewer",
-          "when": "view == tiaScl.main",
-          "group": "navigation@3"
-        },
-        {
           "command": "tiaScl.refresh",
           "when": "view == tiaScl.main",
           "group": "navigation@4"
         }
       ],
       "view/item/context": [
-        {
-          "command": "tiaScl.stage",
-          "when": "viewItem == file",
-          "group": "inline"
-        },
         {
           "command": "tiaScl.stage",
           "when": "viewItem == library",
@@ -501,26 +526,6 @@
           "command": "tiaScl.useDevice",
           "when": "viewItem == device",
           "group": "inline"
-        },
-        {
-          "command": "tiaScl.pull",
-          "when": "viewItem == sourceSection",
-          "group": "inline@2"
-        },
-        {
-          "command": "tiaScl.push",
-          "when": "viewItem == sourceSection",
-          "group": "inline@3"
-        },
-        {
-          "command": "tiaScl.compare",
-          "when": "viewItem == sourceSection",
-          "group": "inline@1"
-        },
-        {
-          "command": "tiaScl.comparePlc",
-          "when": "viewItem == sourceSection",
-          "group": "inline@0"
         },
         {
           "command": "tiaScl.refreshProjects",
@@ -558,34 +563,99 @@
           "group": "instance@1"
         },
         {
-          "command": "tiaScl.runnersScan",
-          "when": "view == tiaScl.main && viewItem == runnersSection",
-          "group": "inline"
-        },
-        {
-          "command": "tiaScl.useRunner",
-          "when": "view == tiaScl.main && viewItem == runner",
-          "group": "inline"
-        },
-        {
-          "command": "tiaScl.plcStart",
-          "when": "view == tiaScl.main && viewItem == plcsim-stop",
-          "group": "inline@1"
-        },
-        {
-          "command": "tiaScl.plcStop",
-          "when": "view == tiaScl.main && viewItem == plcsim-run",
-          "group": "inline@2"
-        },
-        {
-          "command": "tiaScl.plcRestart",
-          "when": "view == tiaScl.main && viewItem =~ /^plcsim-/",
-          "group": "inline@3"
-        },
-        {
           "command": "tiaScl.openSource",
           "when": "view == tiaScl.main && viewItem == sourceFolder",
           "group": "inline"
+        },
+        {
+          "command": "tiaScl.release",
+          "when": "view == tiaScl.main && viewItem == tiaProject",
+          "group": "inline"
+        },
+        {
+          "command": "tiaScl.plcStop",
+          "when": "view == tiaScl.main && viewItem == target-plcsim",
+          "group": "inline@2"
+        },
+        {
+          "command": "tiaScl.plcStart",
+          "when": "view == tiaScl.main && viewItem == target-plcsim",
+          "group": "inline@1"
+        },
+        {
+          "command": "tiaScl.plcRestart",
+          "when": "view == tiaScl.main && viewItem == target-plcsim",
+          "group": "inline@3"
+        },
+        {
+          "command": "tiaScl.plcDeploy",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "inline@1"
+        },
+        {
+          "submenu": "tiaScl.downloadMenu",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "inline@2"
+        },
+        {
+          "command": "tiaScl.plcCompare",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "inline@3"
+        },
+        {
+          "command": "tiaScl.plcDeploy",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "1_load@1"
+        },
+        {
+          "submenu": "tiaScl.downloadMenu",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "1_load@2"
+        },
+        {
+          "command": "tiaScl.plcCompare",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "2_compare@1"
+        },
+        {
+          "command": "tiaScl.plcPull",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "2_compare@2"
+        },
+        {
+          "command": "tiaScl.plcCompareOnline",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "2_compare@3"
+        },
+        {
+          "command": "tiaScl.plcCompile",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "3_build@1"
+        },
+        {
+          "command": "tiaScl.plcPullSettings",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "4_settings@1"
+        },
+        {
+          "command": "tiaScl.plcPushSettings",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "4_settings@2"
+        },
+        {
+          "command": "tiaScl.plcPutGet",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "4_settings@3"
+        },
+        {
+          "command": "tiaScl.plcOpcUa",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "4_settings@4"
+        },
+        {
+          "command": "tiaScl.plcTarget",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "5_target@1"
         }
       ],
       "commandPalette": [
@@ -599,6 +669,70 @@
         },
         {
           "command": "tiaScl.pushNow",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.plcDeploy",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.plcDownloadChanges",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.plcDownloadAll",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.plcDownloadHardware",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.plcCompare",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.plcCompareOnline",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.plcPull",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.plcCompile",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.plcPullSettings",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.plcPushSettings",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.plcPutGet",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.plcOpcUa",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.plcTarget",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.openTags",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.openWatch",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.openTrends",
           "when": "false"
         }
       ],
@@ -622,6 +756,25 @@
           "command": "tiaScl.importTagTable",
           "when": "resourceExtname == .csv || resourceExtname == .xlsx",
           "group": "navigation"
+        },
+        {
+          "command": "tiaScl.stage",
+          "when": "resourceExtname =~ /^\\.(scl|udt|db|awl)$/",
+          "group": "2_workspace"
+        }
+      ],
+      "tiaScl.downloadMenu": [
+        {
+          "command": "tiaScl.plcDownloadChanges",
+          "group": "1@1"
+        },
+        {
+          "command": "tiaScl.plcDownloadAll",
+          "group": "1@2"
+        },
+        {
+          "command": "tiaScl.plcDownloadHardware",
+          "group": "1@3"
         }
       ]
     },
@@ -687,6 +840,13 @@
           "name": "Project"
         }
       ]
-    }
+    },
+    "submenus": [
+      {
+        "id": "tiaScl.downloadMenu",
+        "label": "Download to device",
+        "icon": "$(arrow-down)"
+      }
+    ]
   }
 }

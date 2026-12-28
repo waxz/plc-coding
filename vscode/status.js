@@ -12,7 +12,7 @@ function icon(name, color) {
 }
 
 class Status {
-  // deps: {start, output, target: () => ip, bridgeUrl: () => url, lastDownload: () => {...}, chain: () => text}
+  // deps: {start, output, target: () => ip, lastDownload: () => {...}}
   constructor(deps) {
     this.deps = deps;
     this.state = undefined;  // {address, kind, state, instance?, error?}
@@ -26,42 +26,42 @@ class Status {
   refresh() { this.changed.fire(); }
   getTreeItem(item) { return item; }
 
+  // the target PLC and its operating state: the head of the Online section
   getChildren(node) {
     if (node) return [];
-    const row = (label, iconPath, description, tooltip, command) =>
-      Object.assign(new vscode.TreeItem(label, OPEN), { iconPath, description, tooltip, command });
+    const row = (label, iconPath, description, tooltip, command, contextValue) =>
+      Object.assign(new vscode.TreeItem(label, OPEN), { iconPath, description, tooltip, command, contextValue });
     const s = this.state;
     const ip = this.deps.target();
-    const rows = [];
-    if (!ip) {
-      rows.push(row("No PLC chosen", icon("circle-large-outline"), "set the target PLC", undefined,
-        { command: "tiaScl.setTarget", title: "Set" }));
-    } else {
-      const running = s?.state === "RUN", stopped = s?.state === "STOP";
-      rows.push(row(running ? "RUN" : stopped ? "STOP" : s ? "state unknown" : "reading…",
-        running ? icon("pass-filled", "testing.iconPassed") : stopped ? icon("error", "testing.iconFailed")
-          : icon("question", "problemsWarningIcon.foreground"),
-        `${ip}${s?.instance ? ` · PLCSIM ${s.instance}` : s?.kind === "real" ? " · real PLC" : ""}`,
-        s?.error ? `Could not read the state: ${s.error}` : "Operating state, read every few seconds (read only)."));
-      if (s?.kind) rows.push(row(s.kind === "plcsim" ? "Simulator" : "Real PLC",
-        icon(s.kind === "plcsim" ? "vm" : "warning", s.kind === "plcsim" ? undefined : "problemsWarningIcon.foreground"),
-        s.confirm === false ? "downloads and writes go ahead" : "a person confirms every download and write",
-        s.confirm === false ? "The bridge runs with --confirm real: PLCSIM goes ahead." : "The bridge asks a person for every download and write to this PLC."));
-    }
-    const url = this.deps.bridgeUrl();
-    if (url) {
-      const how = { totp: "here, with the authenticator code", open: "here too, without a code", off: "only at the TIA PC" }[this.approvals];
-      rows.push(row("Confirmations", icon(this.approvals === "open" ? "unlock" : "shield"),
-        how || "at the TIA PC", this.approvals === "open"
-          ? "The bridge takes approvals from the editor without a code: anyone with the bridge's tokens, an AI agent on this machine included, can allow."
-          : this.approvals === "totp" ? "Allowing here needs the 6-digit code from the authenticator app on your phone; an AI agent on this machine cannot see it."
-            : "Only the window on the TIA PC's screen can allow a change to a real PLC."));
-      if (this.waiting) rows.push(row(`${this.waiting} waiting for you`, icon("bell-dot", "problemsWarningIcon.foreground")));
-    }
+    const set = { command: "tiaScl.setTarget", title: "Set" };
+    if (!ip) return [row("No PLC chosen", icon("circle-large-outline"), "set the target PLC", undefined, set)];
+    const running = s?.state === "RUN", stopped = s?.state === "STOP";
+    const rows = [row(running ? "RUN" : stopped ? "STOP" : s ? "state unknown" : "reading…",
+      running ? icon("pass-filled", "testing.iconPassed") : stopped ? icon("error", "testing.iconFailed")
+        : icon("question", "problemsWarningIcon.foreground"),
+      `${ip}${s?.instance ? ` · PLCSIM ${s.instance}` : s?.kind === "real" ? " · real PLC" : ""}`,
+      s?.error ? `Could not read the state: ${s.error}` : "Operating state, read every few seconds (read only). Click to change the target.",
+      set, s?.kind === "plcsim" ? "target-plcsim" : "target")];
+    if (s?.kind) rows.push(row(s.kind === "plcsim" ? "Simulator" : "Real PLC",
+      icon(s.kind === "plcsim" ? "vm" : "warning", s.kind === "plcsim" ? undefined : "problemsWarningIcon.foreground"),
+      s.confirm === false ? "downloads and writes go ahead" : "a person confirms every download and write",
+      s.confirm === false ? "The bridge runs with --confirm real: PLCSIM goes ahead." : "The bridge asks a person for every download and write to this PLC."));
     const last = this.deps.lastDownload();
     if (last) rows.push(row("Last download", icon("arrow-down"), `${last.when} · ${last.state}`, last.target));
-    const chain = this.deps.chain();
-    if (chain) rows.push(row("Deploy", icon(chain.startsWith("✓") ? "pass" : "rocket"), chain));
+    return rows;
+  }
+
+  // who confirms, for the Bridge section
+  confirmations() {
+    const row = (label, iconPath, description, tooltip) =>
+      Object.assign(new vscode.TreeItem(label, OPEN), { iconPath, description, tooltip });
+    const how = { totp: "here, with the authenticator code", open: "here too, without a code", off: "only at the TIA PC" }[this.approvals];
+    const rows = [row("Confirmations", icon(this.approvals === "open" ? "unlock" : "shield"),
+      how || "at the TIA PC", this.approvals === "open"
+        ? "The bridge takes approvals from the editor without a code: anyone with the bridge's tokens, an AI agent on this machine included, can allow."
+        : this.approvals === "totp" ? "Allowing here needs the 6-digit code from the authenticator app on your phone; an AI agent on this machine cannot see it."
+          : "Only the window on the TIA PC's screen can allow a change to a real PLC.")];
+    if (this.waiting) rows.push(row(`${this.waiting} waiting for you`, icon("bell-dot", "problemsWarningIcon.foreground")));
     return rows;
   }
 

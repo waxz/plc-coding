@@ -111,6 +111,12 @@ def handle(words):
         return {"identical": True, "differences": []}
     if words[0] == "devices":
         return DEVICES
+    if words[:2] == ["device", "setting"]:  # one item's: item name value
+        hit = [a for a in ATTRIBUTES if (a["item"], a["name"]) == (plain[2], plain[3])]
+        if not hit:
+            raise ValueError(f"{plain[2]} has no setting {plain[3]}")
+        hit[0]["value"] = plain[4]
+        return hit
     if words[0] == "device":
         if words[1] == "attribute" and len(plain) >= 4:  # set: name value
             hit = [a for a in ATTRIBUTES if a["name"] == plain[2]]

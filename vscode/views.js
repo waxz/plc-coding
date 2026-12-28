@@ -1,5 +1,5 @@
 "use strict";
-// The side bar: one tree of sections - online, the project, the pulled TIA source, the library, other files.
+// The side bar: one tree of sections - the folder, softplc, the TIA project, online, the bridge, monitor, library.
 const vscode = require("vscode");
 const fs = require("fs");
 const path = require("path");
@@ -65,61 +65,36 @@ class Files {
   }
 }
 
-class Project {
-  // runner: () => "softplc" | "bridge"; root: () => the open folder
-  constructor(projectFile, bridgeUrl = () => "", runner = () => "softplc", root = () => undefined) {
-    this.runner = runner;
-    this.root = root;
-    this.projectFile = projectFile;  // () => the chosen .ap21, or undefined
-    this.bridgeUrl = bridgeUrl;  // () => the bridge's URL, or "" for TIA Portal on this machine
+// The working folder: the one everything else works on, and where in it the PLC sources are.
+class Workspace {
+  constructor() {
     this.changed = new vscode.EventEmitter();
     this.onDidChangeTreeData = this.changed.event;
   }
 
   refresh() { this.changed.fire(); }
-
   getTreeItem(item) { return item; }
 
   getChildren(node) {
     if (node) return [];
-    const file = this.projectFile();
-    const row = (label, icon, command, description) => Object.assign(new vscode.TreeItem(label),
-      { iconPath: new vscode.ThemeIcon(icon), command: { command, title: label }, description });
-    const url = this.bridgeUrl();
-    const soft = this.runner() === "softplc";
-    const runnerName = soft ? "softplc" : url ? "TIA Bridge" : "TIA Portal";
-    const source = this.root() ? projectFiles.read(this.root()).sourceFolder : SOURCE;
-    const folder = row("Source folder", "folder", "tiaScl.setSourceFolder", source);
-    folder.contextValue = "sourceFolder";
+    const root = projectFiles.folder();
+    const row = (label, icon, command, description, more) => Object.assign(new vscode.TreeItem(label),
+      { iconPath: new vscode.ThemeIcon(icon), command: { command, title: label }, description }, more);
+    if (!root) return [row("Choose the working folder…", "folder", "tiaScl.setFolder")];
     return [
-      folder,
-      row("Runner", "server-process", "tiaScl.pickRunner", runnerName),
-      row(`Deploy to ${soft ? "softplc" : "the PLC"}`, "rocket", "tiaScl.runnerDeploy",
-        soft ? "compile and keep the program" : "compare, push, then download"),
-      row(`Download to ${soft ? "the instance" : "the PLC"}`, "arrow-down", "tiaScl.runnerDownload",
-        soft ? "run what was deployed" : "asks first"),
-      row(file ? (url ? path.win32.basename(file) : path.basename(file)) : "Select TIA project…", "plug", "tiaScl.selectProject",
-        file ? (url ? file : "") : undefined),
-      row("Import a TIA project into this folder…", "desktop-download", "tiaScl.importProject", "files + tia-project.json"),
-      row("Make a TIA project from these files", "package", "tiaScl.buildProject"),
-      row("Open project viewer", "window", "tiaScl.openViewer", "devices, hardware, code"),
-      row("PLC tags", "symbol-variable", "tiaScl.openTags"),
-      row("Watch table", "eye", "tiaScl.openWatch"),
-      row("Trends", "graph-line", "tiaScl.openTrends"),
-      row("Enable PUT/GET", "unlock", "tiaScl.enablePutGet", "S7 access to absolute addresses"),
-      row("Enable OPC UA server", "broadcast", "tiaScl.enableOpcUa", "symbolic access"),
-      row("Pull project settings", "settings-gear", "tiaScl.pullSettings", "hardware/<station>.json"),
-      row("Push project settings", "cloud-upload", "tiaScl.pushSettings", "what you changed"),
-      row("Compile project", "tools", "tiaScl.compileProject"),
-      row("Check all files", "checklist", "tiaScl.audit", "offline"),
-      row("Release project", "unlock", "tiaScl.release", "close TIA Portal")];
+      row("Folder", "root-folder", "tiaScl.setFolder", path.basename(root),
+        { contextValue: "workFolder", tooltip: `${root}\nsoftplc, TIA, the checks and monitoring work on this folder. Click to choose another.` }),
+      row("Source folder", "folder", "tiaScl.setSourceFolder", projectFiles.read(root).sourceFolder,
+        { contextValue: "sourceFolder", tooltip: "Where the PLC sources are inside the folder. Click to change." }),
+      row("Check all files", "checklist", "tiaScl.audit", "offline")];
   }
 }
 
 // Where TIA Portal is, and through a bridge whether its token is stored and whether it answers.
 class Bridge {
   // url: () => the bridge's URL or ""; probe: async () => {token, connected, detail}
-  constructor(url, probe) {
+  constructor(url, probe, confirmations = () => []) {
+    this.confirmations = confirmations;  // () => rows: who confirms a download or write
     this.url = url;
     this.probe = probe;
     this.state = undefined;  // the last answer, undefined while the first is awaited
@@ -163,7 +138,8 @@ class Bridge {
       row("Token", ...tokenIcon, tokenSays, "tiaScl.bridgeLogin", "Click to log in: the bridge's token is kept on this machine."),
       row("Connection", ...linkIcon, linkSays, "tiaScl.bridgeCheck", s && !s.connected
         ? `${s.detail}\nIs the bridge running? On the TIA PC: .\\scripts\\start-bridge.ps1. Click to check.`
-        : "Asked every few seconds. Click to check now.")];
+        : "Asked every few seconds. Click to check now."),
+      ...this.confirmations()];
   }
 }
 
@@ -206,6 +182,38 @@ class BridgeProjects {
   }
 }
 
+// Values and logic of whatever runs: the watch table and trends, and LAD/FBD blocks as ladder.
+class Monitoring {
+  // blocks: async () => [.xml files of LAD/FBD blocks in the working folder]; source: () => what is read
+  constructor(blocks, source) {
+    this.blocks = blocks;
+    this.source = source;
+    this.changed = new vscode.EventEmitter();
+    this.onDidChangeTreeData = this.changed.event;
+  }
+
+  refresh() { this.changed.fire(); }
+  getTreeItem(item) { return item; }
+
+  async getChildren(node) {
+    if (node?.id === "monitor:ladder") {
+      return node.files.map(file => Object.assign(new vscode.TreeItem(path.basename(file, ".xml")), {
+        iconPath: new vscode.ThemeIcon("type-hierarchy"), resourceUri: vscode.Uri.file(file), tooltip: `${file}\nclick: the ladder view`,
+        description: path.relative(projectFiles.folder() || "", path.dirname(file)),
+        command: { command: "tiaScl.showLadder", title: "Show Ladder", arguments: [vscode.Uri.file(file)] } }));
+    }
+    if (node) return [];
+    const rows = [Object.assign(new vscode.TreeItem("Watch table and trends"), {
+      iconPath: new vscode.ThemeIcon("graph-line"), description: `from ${this.source()}`,
+      tooltip: "Values from softplc or a PLC: the data source is chosen on the page. The editors' monitoring reads from it too.",
+      command: { command: "tiaScl.openMonitor", title: "Open" } })];
+    const files = projectFiles.folder() ? await this.blocks().catch(() => []) : [];
+    if (files.length) rows.push(Object.assign(new vscode.TreeItem("LAD blocks", vscode.TreeItemCollapsibleState.Collapsed),
+      { id: "monitor:ladder", files, iconPath: new vscode.ThemeIcon("type-hierarchy"), description: "ladder view" }));
+    return rows;
+  }
+}
+
 // The sections in one tree: separate views would leave their closed headers at the bottom of the side bar.
 class Sections {
   // sections: [{id, label, icon, open, provider, context}]
@@ -232,4 +240,4 @@ class Sections {
   }
 }
 
-module.exports = { Sections, Bridge, Project, BridgeProjects, Files, filesUnder, SOURCE, CODE, SKIP };
+module.exports = { Sections, Bridge, Workspace, Monitoring, BridgeProjects, Files, filesUnder, SOURCE, CODE, SKIP };

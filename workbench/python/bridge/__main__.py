@@ -13,6 +13,7 @@ import argparse
 import getpass
 import json
 import sys
+import uuid
 import urllib.error
 import urllib.request
 
@@ -163,7 +164,7 @@ def main(argv=None):
 
 
 def plc_action(arguments):
-    from tia import TiaError
+    from tia import BridgeTurn, TiaError
     from .client import HttpTia
     try:
         with HttpTia(arguments.url, keep_lease=True) as tia:  # shares this user's lease (editor, scripts)
@@ -180,8 +181,9 @@ def plc_action(arguments):
                         print(f"   ({entry['error']})")
                 return 0
             if arguments.action == "reach":
-                tia.run("project", "use", arguments.project)
-                found = tia.reach(arguments.address, arguments.device)
+                with BridgeTurn(uuid.uuid4().hex, url=arguments.url):  # no other job switches the project meanwhile
+                    tia.run("project", "use", arguments.project)
+                    found = tia.reach(arguments.address, arguments.device)
                 for item in found["interfaces"]:
                     mark = "reached" if item["reached"] else "no     "
                     print(f"{mark} {item['interface']}  {item['state']} {item.get('reason', '')}".rstrip())

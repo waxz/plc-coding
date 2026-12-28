@@ -30,7 +30,7 @@ def main(name="MonitorDemo", sources=("Demo.scl",), tags=("IO.xml",), folder=SOU
         tia.set_simulation(True)
         plc = tia.add_device(CPU, "PLC_1")
         plc.set_ip(args.plc_ip, mask="255.255.255.0")
-        tia.run("device", "attribute", "ProtectionEnablePutGetCommunication", "true", "--device", "PLC_1")
+        tia.set_setting("ProtectionEnablePutGetCommunication", "true", device="PLC_1")
         for table in tags:
             plc.tags.import_files(folder / table)
         plc.import_sources(*(folder / source for source in sources))

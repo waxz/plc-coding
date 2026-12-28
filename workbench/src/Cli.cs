@@ -32,6 +32,7 @@ Project
   device plug <typeIdentifier> <name> <slot> [--device <plc>]   add a module to the PLC's rack
   device ip <address> [--mask <mask>] [--device <plc>]          address of the PLC's first interface
   device attribute [<text>] | <name> <value> [--device <plc>]   list or set CPU and module settings
+  device setting <item> <name> <value> [--device <plc>]         set a setting of one item: modules share names
 
 PLC software (--device <plc> when the project has more than one; --unit <name> for a software unit)
   units list

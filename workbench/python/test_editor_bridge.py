@@ -102,6 +102,53 @@ class EditorBridgeTests(unittest.TestCase):
             shared.release()
         self.assertIn(["project", "use", r"C:\Projects\Line1\Line1.ap21"], self.requests())
 
+    def projects_used(self):
+        """(command, the project it ran on) of every project command the bridge's TIA Portal got."""
+        now, found = None, []
+        for words in self.requests():
+            if words[:2] == ["project", "use"]:
+                now = words[2]
+            elif words[:2] == ["project", "close"]:
+                now = None
+            elif words[:2] == ["project", "save"]:
+                found.append(now)
+        return found
+
+    def test_a_second_process_waits_instead_of_switching_the_project(self):
+        import subprocess
+        code = ("import sys, tia\nwith tia.session(sys.argv[1]) as s:\n s.save_project()")
+        with tia.session(r"C:\A.ap21") as session:
+            other = subprocess.Popen([sys.executable, "-c", code, r"C:\B.ap21"], cwd=Path(__file__).parent,
+                                     stderr=subprocess.PIPE, text=True)
+            self.assertIn("Waiting for another job", other.stderr.readline())
+            session.save_project()
+        other.stderr.read()
+        self.assertEqual(0, other.wait(30))
+        other.stderr.close()
+        self.assertEqual([r"C:\A.ap21", r"C:\B.ap21"], self.projects_used())
+
+    def test_the_editor_opens_its_project_again_after_another_process(self):
+        shared = tia.shared_session(idle=60)
+        try:
+            for _ in range(2):  # alone, the project stays open: opened once
+                with shared.open(r"C:\A.ap21"):
+                    pass
+            self.assertEqual(1, self.requests().count(["project", "use", r"C:\A.ap21"]))
+            with tia.session(r"C:\B.ap21"):
+                pass
+            with shared.open(r"C:\A.ap21") as session:
+                session.save_project()
+        finally:
+            shared.release()
+        self.assertEqual([r"C:\A.ap21"], self.projects_used())
+
+    def test_a_job_inside_another_is_refused_and_the_turn_is_given_back(self):
+        with self.assertRaisesRegex(tia.TiaError, "inside another"):
+            with tia.session(r"C:\A.ap21"), tia.session(r"C:\B.ap21"):
+                pass
+        with tia.session(r"C:\B.ap21") as session:  # and the next job can start
+            session.info()
+
     def test_projects_and_plcsim_come_from_the_pc(self):
         found = vscode_bridge.run(argparse.Namespace(command="projects"), print)
         self.assertEqual([str(self.here / "projects" / "Line1" / "Line1.ap21")], found["projects"])
@@ -192,7 +239,7 @@ class EditorBridgeTests(unittest.TestCase):
         self.assertTrue(result["saved"])
         self.assertEqual(["OPC UA_1.OpcUaServer: False -> True"], result["changed"])
         steps = [" ".join(r[:3]) for r in self.requests()[start:] if r[0] != "file"]
-        self.assertIn("device attribute OpcUaServer", steps)
+        self.assertIn("device setting OPC UA_1", steps)
         compiled = next(i for i, step in enumerate(steps) if step.startswith("compile --hardware"))
         archived = next(i for i, step in enumerate(steps) if step.startswith("project archive"))
         self.assertLess(archived, compiled)  # back up the saved project first, then change
@@ -237,8 +284,8 @@ class EditorBridgeTests(unittest.TestCase):
         start = len(self.requests())
         result = tia_project.apply_settings(r"C:\Projects\Line1\Line1.ap21", list(tia_project.QUICK["opcua"].items()))
         self.assertTrue(result["saved"])
-        names = [r[2] for r in self.requests()[start:] if r[:2] == ["device", "attribute"]]
-        self.assertEqual(["OpcUaServer", "OpcUaPurchasedLicense"], names)
+        names = [r[2] for r in self.requests()[start:] if r[:2] == ["device", "setting"]]
+        self.assertEqual(["OPC UA_1", "PLC_1"], names)  # each on the item that has it
 
     def test_the_watch_table_uses_s7_and_opc_ua_through_the_bridge(self):
         from webmon.hybrid import HybridLink

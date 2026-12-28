@@ -212,9 +212,44 @@ namespace OpennessCli
                 }
                 case "attribute":
                     return Attribute(session, args);
+                case "setting":
+                    return Setting(session, args);
                 default:
-                    throw new UsageException("device add|plug|ip|attribute");
+                    throw new UsageException("device add|plug|ip|attribute|setting");
             }
+        }
+
+        /// <summary>Sets one setting of one item of the PLC's station: many items share setting names.</summary>
+        private static int Setting(Session session, Args args)
+        {
+            var itemName = args.Need(2, "item, as 'device attribute' lists it");
+            var name = args.Need(3, "setting");
+            var value = args.Need(4, "value");
+            var plc = Plc.Find(session.Project, args.Get("device"));
+            var items = Plc.Items(plc.Device.DeviceItems).Where(i => i.Name == itemName)
+                .Where(i => ((IEngineeringObject)i).GetAttributeInfos().Any(a => a.Name == name)).ToList();
+            if (items.Count == 0) throw new InvalidOperationException($"{itemName} has no setting {name}");
+            if (items.Count > 1)
+                throw new InvalidOperationException($"{items.Count} items are named {itemName} and have {name}: rename them in TIA Portal first");
+            var item = items[0];
+            Set(item, name, value);
+            var current = item.GetAttribute(name);
+            session.Changed();
+            Console.WriteLine($"{item.Name,-24} {name} = {current}");
+            Reply.Data = new System.Collections.Generic.List<object>
+            {
+                new { item = item.Name, name, value = Convert.ToString(current, System.Globalization.CultureInfo.InvariantCulture),
+                      boolean = current is bool, writable = true }
+            };
+            return 0;
+        }
+
+        private static void Set(Siemens.Engineering.HW.DeviceItem item, string name, string value)
+        {
+            var type = item.GetAttribute(name)?.GetType() ?? typeof(string);
+            item.SetAttribute(name, type.IsEnum
+                ? Enum.Parse(type, value, true)
+                : Convert.ChangeType(value, type, System.Globalization.CultureInfo.InvariantCulture));
         }
 
         /// <summary>Lists the settings of the PLC station whose name contains a text, or sets one.</summary>
@@ -223,6 +258,16 @@ namespace OpennessCli
             var wanted = args[2] ?? "";
             var value = args[3];
             var plc = Plc.Find(session.Project, args.Get("device"));
+            if (value != null)  // by name alone only where one item has it: it was set on every item before
+            {
+                var having = Plc.Items(plc.Device.DeviceItems)
+                    .Where(i => ((IEngineeringObject)i).GetAttributeInfos()
+                        .Any(a => a.Name.Equals(wanted, StringComparison.OrdinalIgnoreCase)))
+                    .Select(i => i.Name).ToList();
+                if (having.Count > 1)
+                    throw new InvalidOperationException($"{having.Count} items have {wanted} ({string.Join(", ", having.Take(6))}): " +
+                                                        "use 'device setting <item> <name> <value>'");
+            }
             var found = 0;
             var listed = new System.Collections.Generic.List<object>();
             foreach (var item in Plc.Items(plc.Device.DeviceItems))
@@ -237,10 +282,7 @@ namespace OpennessCli
                 catch (EngineeringException) { continue; }
                 if (value != null)
                 {
-                    var type = current?.GetType() ?? typeof(string);
-                    item.SetAttribute(info.Name, type.IsEnum
-                        ? Enum.Parse(type, value, true)
-                        : Convert.ChangeType(value, type, System.Globalization.CultureInfo.InvariantCulture));
+                    Set(item, info.Name, value);
                     current = item.GetAttribute(info.Name);
                     session.Changed();
                 }

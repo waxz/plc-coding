@@ -18,7 +18,7 @@ function tempRows(rows) {
 
 // where a new table goes: tia-source/<PLC>/tags of the open folder, or a folder the person picks
 async function tagsFolder() {
-  const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  const root = require("./project").folder();
   if (root) {
     const plc = require("./commissioning").plc(root);
     if (plc) return path.join(root, plc.sources, plc.name, "tags");

@@ -54,7 +54,7 @@ def build(sources, directory, address, interface, trust_plc, download, log):
         tia.set_simulation(True)
         plc = tia.add_device(CPU, "PLC_1")
         plc.set_ip(address, mask="255.255.255.0")
-        tia.run("device", "attribute", "ProtectionEnablePutGetCommunication", "true", "--device", "PLC_1")
+        tia.set_setting("ProtectionEnablePutGetCommunication", "true", device="PLC_1")
         log("Generating blocks from the SCL…")
         plc.import_sources(*sources)
         log("Compiling…")

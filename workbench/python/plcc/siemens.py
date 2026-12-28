@@ -235,7 +235,7 @@ class SiemensAdapter(Adapter):
             elif kind == "ip":
                 self.tia.plc(op["device"]).set_ip(op["address"], op.get("mask"))
             elif kind == "attribute":
-                self.tia.run("device", "attribute", op["name"], str(op["value"]), "--device", op["device"])
+                self.tia.set_setting(op["name"], str(op["value"]), op.get("item"), op["device"])
             report.done.append(f"hardware: {kind} {op.get('name') or op.get('address')}")
 
     # ---- compile ----

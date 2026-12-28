@@ -249,6 +249,7 @@ class FakePlc:
 
     def __init__(self, sources):
         self.sources, self.errors = dict(sources), 0
+        self.exports, self.stuck = [], set()  # the export commands asked for; blocks TIA will not export
         self.blocks = SimpleNamespace(list=lambda: [{"name": n, "folder": "", "language": "SCL"} for n in self.sources])
         self.types = SimpleNamespace(list=lambda: [])
         self.gone = []
@@ -256,8 +257,13 @@ class FakePlc:
         self.watch = SimpleNamespace(list=lambda name=None: [], export=lambda folder, name=None: [])
         self.blocks.delete = lambda name: (self.gone.append(name), self.sources.pop(name))
 
-    def export_source(self, target, name):
-        Path(target).write_text(self.sources[name], encoding="utf-8")
+    def export_source(self, target, *names):
+        self.exports.append(names)
+        for name in names:
+            if name in self.stuck:  # not compiled, say: TIA writes no file for any of them
+                from tia import TiaError
+                raise TiaError(f"cannot export {name}")
+        Path(target).write_text("".join(self.sources[name] for name in names), encoding="utf-8")
 
     def import_sources(self, path):
         text = Path(path).read_text(encoding="utf-8")
@@ -560,6 +566,36 @@ class SyncTests(unittest.TestCase):
 
     def push(self):
         return project_sync.push(self.tia, self.root, [], "p.ap21", lambda text: None, no_backup)
+
+    def test_blocks_are_exported_together_and_read_back_one_file_each(self):
+        ended = {name: text.rstrip("\n") + "\n\n" for name, text in self.plc.sources.items()}  # as TIA writes them
+        self.plc.sources = dict(ended)
+        self.pull()
+        self.assertEqual([("A", "../B")], self.plc.exports)  # one command for both
+        self.assertEqual(ended["A"], self.file.read_text())
+        self.assertEqual(ended["../B"], (self.file.parent / "_B.scl").read_text())
+
+    def test_one_that_does_not_export_does_not_take_the_others_with_it(self):
+        self.plc.stuck = {"../B"}
+        report = self.pull()
+        self.assertEqual([("A", "../B"), ("A",), ("../B",)], self.plc.exports)
+        self.assertEqual(1, len(report["added"]))
+        self.assertEqual(1, len(report["skipped"]))
+
+    def test_an_edit_made_while_a_push_compiles_is_kept(self):
+        self.pull()
+        self.file.write_text(block("A", 2))
+        compiled = self.plc.compile
+        self.plc.compile = lambda: (self.file.write_text(block("A", 3)), compiled())[1]
+        outcome = self.push()
+        relative = "tia-source/PLC_1/blocks/A.scl"
+        self.assertEqual((True, [relative]), (outcome["saved"], outcome["edited"]))
+        self.assertEqual(block("A", 3), self.file.read_text())  # the edit
+        self.assertEqual(block("A", 2), self.plc.sources["A"])  # what was sent
+        self.assertEqual([relative], project_sync.Folder(self.root).changed())  # so the next push sends it
+        self.plc.compile = compiled
+        self.assertNotIn("edited", self.push())
+        self.assertEqual(block("A", 3), self.plc.sources["A"])
 
     def test_pull_keeps_what_was_changed_here_and_reports_a_conflict(self):
         self.assertEqual(2, len(self.pull()["added"]))

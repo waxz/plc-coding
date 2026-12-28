@@ -1,4 +1,4 @@
-"""The project's source folder and runner: changing them keeps the sync record whole."""
+"""The project's source folder: changing it keeps the sync record whole."""
 import json
 import tempfile
 import unittest
@@ -51,14 +51,6 @@ class SourceFolder(unittest.TestCase):
             with self.assertRaises(ValueError, msg=wrong):
                 project_sync.move_source(self.root, wrong)
         self.assertTrue((self.root / "tia-source").is_dir())
-
-    def test_the_runner_is_kept_in_the_project_file(self):
-        self.assertFalse(plcs.set_runner(self.root, "bridge"))  # no PLC known yet: no file
-        (self.root / "tia-source/PLC_1").mkdir(parents=True)
-        self.assertTrue(plcs.set_runner(self.root, "bridge"))
-        self.assertEqual("bridge", plcs.read(self.root)["runner"])
-        with self.assertRaises(ValueError):
-            plcs.set_runner(self.root, "cloud")
 
 
 if __name__ == "__main__":

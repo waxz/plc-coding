@@ -135,8 +135,6 @@ def run(arguments, say):
         from sclang import plcs
         if arguments.source:
             return project_sync.move_source(arguments.root, arguments.source)
-        if arguments.runner:
-            return {"runner": arguments.runner, "saved": plcs.set_runner(arguments.root, arguments.runner)}
         if arguments.write:
             found, written = plcs.write(arguments.root)
         else:
@@ -208,6 +206,14 @@ def run(arguments, say):
         import tia_project
         return tia_project.apply_settings(arguments.project, list(tia_project.QUICK[arguments.what].items()),
                                           arguments.device, say)
+    if arguments.command == "checksum":
+        import checksum
+        found = []
+        for project in filter(None, (arguments.project, arguments.against)):
+            say(f"Reading {project}…")
+            with session(project) as tia:
+                found.append(tia.checksum(project) if hasattr(tia, "checksum") else checksum.of_project(tia, say=say))
+        return found[0] if len(found) == 1 else checksum.compare(*found)
     if arguments.command == "download":
         return download(arguments, say)
     if arguments.command == "upload":
@@ -217,7 +223,7 @@ def run(arguments, say):
         say("Starting TIA Portal and opening the project…")
         with session(arguments.project) as tia:
             say(f"Comparing the project with the PLC at {arguments.address}…")
-            differences, why = version.plc_differences(tia, arguments.address)
+            differences, why = version.plc_differences(tia, arguments.address, device=arguments.device)
         return {"address": arguments.address, "error": why, "differences": differences or []}
     if arguments.command in ("pull", "compare", "push"):
         say("Starting TIA Portal and opening the project…")
@@ -226,7 +232,7 @@ def run(arguments, say):
                 from webmon import version
                 report = project_sync.compare(tia, arguments.root, arguments.device, say)
                 say(f"Comparing the project with the PLC at {arguments.address}…")
-                differences, why = version.plc_differences(tia, arguments.address)
+                differences, why = version.plc_differences(tia, arguments.address, device=arguments.device)
                 report["rows"] = version.with_plc(report["rows"], differences)
                 report["plc"] = {"address": arguments.address, "error": why,
                                  "differences": None if differences is None else len(differences)}
@@ -401,6 +407,10 @@ def download(arguments, say):
     from tia import session
     say("Starting TIA Portal…")
     with session(arguments.project) as tia:
+        if not arguments.device:  # never one of several PLCs unasked
+            names = [p["name"] for p in tia.project_info()["plcs"]]
+            if len(names) > 1:
+                raise ValueError(f"Not downloaded: the project has several PLCs ({', '.join(names)}); choose one")
         plc = tia.plc(arguments.device)
         compiled, said = [], []
         for hardware in (True, False):
@@ -457,46 +467,6 @@ def state_reader(client):
         from bridge.plc import PlcService
         return PlcService().state(where)
     return state_of
-
-
-def runners(every=5.0, stop=None, read=None, write=None, state_of=None):
-    """For the editor's Runners view, until stdin closes: reads {"addresses": [ip, ...]}, prints
-    {"states": {ip: {state, kind, instance?, error?}}} every few seconds."""
-    read = read or sys.stdin.readline
-    write = write or (lambda message: print(json.dumps(message), flush=True))
-    stop = stop or threading.Event()
-    if state_of is None:
-        url, client = os.environ.get("PLC_BRIDGE_URL", "").strip(), None
-        if url:
-            from bridge.client import HttpTia
-            client = HttpTia(url, keep_lease=False, lease=False)
-        state_of = state_reader(client)
-    wanted, asked = [], threading.Event()
-
-    def listen():
-        for line in iter(read, ""):
-            try:
-                wanted[:] = [str(a) for a in json.loads(line)["addresses"]]
-                asked.set()
-            except (ValueError, KeyError, TypeError):
-                pass
-        stop.set()
-        asked.set()
-
-    threading.Thread(target=listen, daemon=True).start()
-    while not stop.is_set():
-        asked.wait(every)
-        asked.clear()
-        if stop.is_set() or not wanted:
-            continue
-        found = {}
-        for address in list(wanted):
-            try:
-                found[address] = state_of(address)
-            except Exception as error:
-                found[address] = {"address": address, "state": "?", "error": str(error)[:200]}
-        write({"states": found})
-    return 0
 
 
 def monitor(address, every=3.0, stop=None, read=None, write=None):
@@ -622,6 +592,7 @@ def parser():
         command.add_argument("--" + name, action="store_true")
     command = commands.add_parser("plcdiff")
     command.add_argument("--project", required=True)
+    command.add_argument("--device")
     command.add_argument("--address", required=True)
     command = commands.add_parser("config")
     command.add_argument("--project", required=True)
@@ -655,6 +626,9 @@ def parser():
     command.add_argument("what", choices=("putget", "opcua"))
     command.add_argument("--project", required=True)
     command.add_argument("--device")
+    command = commands.add_parser("checksum", help="one checksum per project and PLC; with --against, what differs")
+    command.add_argument("--project", required=True)
+    command.add_argument("--against", help="a second project")
     command = commands.add_parser("build")
     command.add_argument("--root", required=True)
     command.add_argument("--into", required=True)
@@ -665,7 +639,6 @@ def parser():
     command.add_argument("--trust-plc", action="store_true")
     commands.add_parser("web").add_argument("--project")
     commands.add_parser("monitor").add_argument("--address")
-    commands.add_parser("runners")  # states of several PLCs, for the Runners view
     command = commands.add_parser("watch")  # the monitor's values (plc_watch.py)
     command.add_argument("--source", required=True)
     command.add_argument("--root")
@@ -682,7 +655,6 @@ def parser():
     command.add_argument("--root", required=True)
     command.add_argument("--write", action="store_true")
     command.add_argument("--source", help="change the source folder, moving what is there")
-    command.add_argument("--runner", choices=("softplc", "bridge"))
     commands.add_parser("audit").add_argument("--root", required=True)
     command = commands.add_parser("resolve")
     command.add_argument("--root", required=True)
@@ -716,8 +688,6 @@ def main(argv):
         return web(arguments.project)
     if arguments.command == "monitor":
         return monitor(arguments.address)
-    if arguments.command == "runners":
-        return runners()
     if arguments.command == "watch":
         import plc_watch
         try:

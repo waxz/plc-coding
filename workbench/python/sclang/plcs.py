@@ -58,9 +58,6 @@ def write(root):
     return found, True
 
 
-RUNNERS = ("softplc", "bridge")  # "runner" of the project file: what runs the program
-
-
 def source_of(root):
     """The source folder of a project, relative with "/": plc-project.json's, else tia-project.json's."""
     try:
@@ -85,18 +82,6 @@ def _named(root):
         found["plcs"] = [{"name": n, "folder": n} for n in names]
         found["sourceFolder"] = source_of(root)
     return found
-
-
-def set_runner(root, runner):
-    """Records the runner in the project file, which is made if the folder's PLCs are known. False if not."""
-    if runner not in RUNNERS:
-        raise ValueError(f"the runner is one of {', '.join(RUNNERS)}")
-    data = read(root) or _named(root)
-    if not data["plcs"]:
-        return False
-    data["runner"] = runner
-    _save(root, data)
-    return True
 
 
 def _save(root, data):

@@ -264,7 +264,7 @@ function Workbench(tabs, body, monitorView, { canWatch, watch, status, find, pat
         : node("input", { value: s.value, readOnly: !object.editable });
       input.onchange = () => {
         const value = s.boolean ? String(input.checked) : input.value;
-        value.toLowerCase() === s.value.toLowerCase() ? changed.delete(s.name) : changed.set(s.name, value);
+        value.toLowerCase() === s.value.toLowerCase() ? changed.delete(s) : changed.set(s, value);
         dirty(tab);
       };
       return node("tr", {}, node("td", { textContent: s.item }), node("td", { textContent: s.name }), node("td", {}, input));
@@ -272,7 +272,7 @@ function Workbench(tabs, body, monitorView, { canWatch, watch, status, find, pat
     filter.oninput = () => [...rows.children].forEach(r => r.hidden = !r.textContent.toLowerCase().includes(filter.value.toLowerCase()));
     const change = () => ({ kind: "hardware",
       ip: ip.value !== (port?.address ?? "") || mask.value !== (port?.mask ?? "") ? ip.value : "", mask: mask.value,
-      settings: Object.fromEntries(changed),
+      settings: [...changed].map(([s, value]) => ({ item: s.item, name: s.name, value })),
       module: type.value || name.value || slot.value ? { type: type.value.trim(), name: name.value.trim(), slot: slot.value.trim() } : null });
     return [bar(saveButton(object, () => save(tab, change()))),
       node("h4", { textContent: "Rack" }),

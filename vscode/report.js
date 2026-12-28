@@ -80,7 +80,7 @@ async function run(context, title, work) {
   const part = {
     step(text) { view.steps.push(text); paint(context); },
     section(section) {
-      const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+      const root = require("./project").folder();
       section.rows = explain(section.rows, root ? ioTags(root) : []).sort((a, b) => (RANK[a.severity] ?? 2) - (RANK[b.severity] ?? 2));
       view.sections.push(section);
       paint(context);

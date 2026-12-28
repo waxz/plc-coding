@@ -51,7 +51,7 @@ Only when `tiaScl.bridge` is set ([which to use](#where-tia-portal-runs-on-this-
    Get-Content $env:LOCALAPPDATA\plc-coding\bridge.token | Set-Clipboard
    ```
 
-3. **Log in:** click the **Token** row in the **Bridge** section at the top of the side bar. A terminal asks for the token; paste it (the input stays hidden; right-click if Ctrl+V does nothing) and press Enter. At the two **CF Access** prompts press Enter, unless the bridge is behind Cloudflare Access.
+3. **Log in:** click the **Token** row in the **Bridge** section of the side bar. A terminal asks for the token; paste it (the input stays hidden; right-click if Ctrl+V does nothing) and press Enter. At the two **CF Access** prompts press Enter, unless the bridge is behind Cloudflare Access.
 4. **Developer: Reload Window.**
 
 The same from a terminal, in `workbench/python` (`py` on Windows, `python3` elsewhere):
@@ -114,53 +114,29 @@ One tree:
 
 | Section | What it holds |
 |---|---|
-| **Bridge** (top) | where TIA Portal is; through a bridge, whether the token is set and the connection works, and the login |
-| **Online** | the target PLC, scan, download, upload, start / stop / restart |
-| **TIA Project** | the chosen project; viewer, tags, watch table, trends, compile |
-| **TIA Source** | what was pulled, under `tia-source/`, marked *changed* or *conflict*; pull and push on its row |
+| **Folder** | the working folder, which everything works on; the source folder inside it; check all files |
+| **softplc** | one instance per PLC with its buttons; check the program; tests |
+| **TIA Project** | the project; one node per PLC with its blocks, data types, tags and watch tables; import, make, viewer |
+| **Online** | the target PLC and its state, start / STOP / restart (PLCSIM), scan, compare, upload |
+| **Monitor** | watch table and trends, LAD blocks |
+| **Bridge** | where TIA Portal is; token, connection, who confirms |
 | **Library** | reusable blocks (`library/` of the tools: TCP client, MQTT publisher) |
-| **Workspace Files** | the other SCL files of the open folder |
 
-**Only the TIA source and the library are pushed.** A workspace file is first sent to the TIA source
-(arrow button); if the block there differs you compare and merge, or overwrite. A library entry has
-both buttons: send to the TIA source, or push.
+**Folder:** the folder open in the editor, unless you choose another. softplc, TIA, the checks and monitoring all use it. A change of **source folder** (`tia-source` unless changed) **moves** an existing folder with its pull record.
 
-## Runners
+**A PLC's node** (TIA Project) is where you say which sources go to which PLC. Its buttons are **Deploy** (compare, push, then download), **Download to device** (software changes, all software, or hardware and software) and **Compare**. A right-click adds Pull, Compile, settings, PUT/GET, OPC UA and **Set as Online Target**. Every download asks first.
 
-The top section of the side bar lists what can run a program, with each PLC's live state:
+**Only the TIA source and the library are pushed.** Another `.scl` file is first sent to the TIA source (right-click it in the Explorer); if the block there differs you compare and merge, or overwrite.
 
-- **softplc:** one instance per PLC (see below).
-- **TIA Bridge** (or **TIA Portal** on this machine): PLCSIM Advanced instances, the addresses in `plc-project.json` (`"bridge": {"address": "…"}` per PLC), the chosen target PLC and devices found on the network.
-- **Scan** (the button on the Runners header) lists PLCSIM's instances, scans the network and looks for OPC UA servers on known hosts.
-- **Start, STOP, Restart** are on each row. For a PLCSIM instance they ask first. A real CPU has none: it cannot be started or stopped from here.
-- The **active runner** is the project's runner (see below).
-
-States are read every few seconds without taking the bridge's lease. A scan, a Start or a Stop does take it.
+**Monitoring in the editors** reads what the Monitor page is set to: softplc (the instance of the file's PLC), or a PLC. With several PLCs it takes the file's own PLC's address (`"bridge": {"address": "…"}` in `plc-project.json`), never another's.
 
 ## A TIA project with several PLCs
 
 **Import a TIA project** reads every PLC: each gets `tia-source/<PLC>/`, its hardware and commissioning files, and an entry under `plcs` in `tia-project.json`; `plc-project.json` is written beside it. **Make a TIA project from these files** builds them all into one project and compiles each. A folder with one PLC keeps the format it had.
 
-Compile, Check, Compare, Push, the project settings and the target work on one PLC at a time: name it in the setting `tiaScl.device`. Without it they stop and ask for it; nothing picks a PLC for you. Pull takes all of them.
+Deploy, Download, Compile, Compare, Pull and the settings work on one PLC at a time: use its node in the TIA Project tree. Run from the Command Palette they ask which PLC; nothing picks one for you. The setting `tiaScl.device` holds the current one.
 
-Not covered: PLC-to-PLC connections and subnets are not rebuilt, and Deploy and Download have not been tried with several PLCs.
-
-## The project's runner and source folder
-
-At the top of the **TIA Project** section:
-
-- **Source folder:** where the PLC sources are, `tia-source` unless you change it. The button on the row opens it in the Explorer. A click changes it: an existing folder is **moved** there together with the pull record, and a folder that already exists is used as it is.
-- **Runner:** softplc or the TIA Bridge (TIA Portal on this machine). It is saved as `"runner"` in `plc-project.json`, so it goes with the project.
-- **Deploy** and **Download** go to that runner:
-
-| | softplc | TIA Bridge / TIA Portal |
-|---|---|---|
-| Deploy | compiles and keeps the program | compares, pushes into the project, then downloads after you confirm |
-| Download | runs what was deployed; memory is lost | downloads the changes to the PLC, after you confirm |
-
-With several PLCs you are asked which one. For TIA this also sets `tiaScl.device` and the target address from `plc-project.json` (`"bridge": {"address": "…"}`).
-
-**Monitoring in the editors** follows the file: softplc's instance for the file's PLC, or that PLC's address through TIA. With several PLCs a file is never monitored against another PLC's address. With one PLC, a Monitor page pointed at another machine still decides, as before.
+Not covered: HMI devices, device groups, PLC-to-PLC connections and subnets are not rebuilt, and Deploy and Download have not been tried with several PLCs.
 
 ## One way to change things
 
@@ -248,7 +224,7 @@ The side bar's **softplc (this machine)** section runs one project folder's prog
 - **Check program:** compiles offline first (types, members, tags, addresses; errors go to Problems and nothing runs), then what loads, the OB order, and one cycle.
 - **LAD blocks:** every LAD/FBD block of the folder; a click opens its ladder view.
 - **Run all tests,** or ▶ on one script (`tests/*.txt`, `*_test.txt`, `*.plctest` in that folder; the same `set / expect / wait` scripts the bridge runs on PLCSIM). They run in simulated time, so a 10 s script takes milliseconds. A failing step is marked on its line.
-**Instances** (under **Runners**): one row per PLC (`tia-source/<PLC>/`; a folder without it is one PLC). Each runs in real time with its own OPC UA port, from `tiaScl.softplcPort` (4841) upwards, tags named as on PLCSIM. As with a PLC, it runs what was downloaded to it, not the files you are editing:
+**Instances:** one row per PLC (`tia-source/<PLC>/`; a folder without it is one PLC). Each runs in real time with its own OPC UA port, from `tiaScl.softplcPort` (4841) upwards, tags named as on PLCSIM. As with a PLC, it runs what was downloaded to it, not the files you are editing:
 
 | Button on the row | What it does |
 |---|---|
@@ -290,9 +266,7 @@ A pass here is a first check. The TIA compile and PLCSIM are still the checks be
 
 ## Tags, watch table and trends
 
-They are pages of the project viewer: open them from **TIA Project** in the side bar, or from the
-viewer's top bar. **PLC tags** lists every tag, to filter, watch, or open its table and edit it.
-**Watch table** and **Trends** have a page each; **Online & monitor** shows both together.
+Tag tables are the files under each PLC's **PLC tags** node. **Watch table and trends** is under **Monitor**. The project viewer (**Open project viewer**) has its own tag, watch and trend pages.
 
 ## Online
 
@@ -328,7 +302,7 @@ HMI devices, technology objects, watch tables, more than one PLC.
 
 ## One chain: your files -> TIA project -> PLC
 
-**Deploy to PLC** (top of the side bar, and the rocket button) pushes your changed files into the
+**Deploy** (the rocket on a PLC's node) pushes your changed files into the
 project, downloads the changes to the PLC and compares again. It asks once, before the PLC is touched;
 the project is saved (after a backup) by then. It stops if the TIA project holds changes your files do
 not have, or if the PLC cannot be compared. Its row shows where the chain stands: files to push, PLC
@@ -337,7 +311,7 @@ differs, or in sync.
 **Compare** is one table: each object with *your file*, the *TIA project* and the *PLC*. TIA says only
 whether an object differs from the PLC, not how.
 
-**Compare PLC \u2194 project** (side bar, and the first button of TIA Source) lists the objects that differ,
+**Compare PLC \u2194 project** (side bar, and a button on the PLC's node) lists the objects that differ,
 and lets you pick a side: *Download* the project to the PLC, or *Upload* the PLC into a new project
 (`<project folder>_from_plc`) that you then work on. Once they agree it goes on to your files.
 
@@ -350,7 +324,7 @@ The PLC can be compared only at the address the project holds for it: TIA ignore
 
 ## Going online needs the same version
 
-**Connect** first compares: the files under TIA Source are pushed to the project, and TIA compares the
+**Connect** first compares: the files under the PLC's node in **TIA Project** are pushed to the project, and TIA compares the
 project with the program in the PLC at the address typed. Only when both match does the viewer go
 online. The top bar shows the result; click it to check again. The first check takes about a minute
 while TIA Portal starts, later ones about a second. It compares the PLC program, not the hardware
@@ -395,7 +369,7 @@ Names, as measured with TIA V21:
 **Compare** (and Pull and Push, which open it first) lists every object against the TIA project:
 *changed here*, *changed in TIA*, *changed on both sides*, *only here*, *only in TIA*. Click a row for
 the two versions side by side, then press **Pull from TIA** or **Push checked to TIA**. It compares
-with the project, not with what the PLC runs. Changed files are highlighted under TIA Source.
+with the project, not with what the PLC runs. Changed files are highlighted under the PLC's node in **TIA Project**.
 
 ## Pull and push
 
@@ -422,7 +396,7 @@ The extension and the editor can run on the Windows PC with TIA Portal, or on an
 | `https://tia-pc.example.com` | on the bridge's PC, through Cloudflare | paths on that PC, listed by the bridge |
 | `http://127.0.0.1:8765` | the same, from an editor on the PC itself | as above |
 
-The **Bridge** section at the top of the side bar shows which applies; click its first row to change it. With a bridge set, it also shows, asked every 10 seconds:
+The **Bridge** section of the side bar shows which applies; click its first row to change it. With a bridge set, it also shows, asked every 10 seconds:
 
 | Row | Green | Red | Yellow |
 |---|---|---|---|
@@ -448,7 +422,7 @@ Through the bridge, every button works on the PC:
 | PLC tags, Watch table, Trends | each variable goes the way it can: **S7** where it has an absolute address (tags in %I/%Q/%M, DBs without optimized access; needs PUT/GET), **OPC UA by symbol** for members of optimized DBs, and for all of them when the PLC refuses S7 |
 
 **The sidebar, through the bridge:**
-- **PLC Status:** RUN or STOP, read every few seconds without disturbing anything; whether the target is a simulator or a real PLC; the bridge; how confirmations work; the last download.
+- **Online:** RUN or STOP, read every few seconds without disturbing anything; whether the target is a simulator or a real PLC; the last download. **Bridge** says how confirmations work.
 - **Projects on TIA PC:** the projects under the bridge's folders. A click opens one, and the current one is marked.
 - **Confirmations:** when a download or write to a real PLC waits for a person, and the bridge allows answers from the editor (`-RemoteApproval totp` or `open`), the extension shows the same details as the PC's window, in a modal dialog. In `totp` mode, Allow then asks for the 6-digit code from your authenticator app.
 

@@ -4,7 +4,7 @@ const vscode = require("vscode");
 
 let panel, server, address, wanted, url;
 
-const root = () => require("vscode").workspace.workspaceFolders?.[0]?.uri.fsPath || "";
+const root = () => require("./project").folder() || "";
 const token = require("crypto").randomBytes(24).toString("hex");  // only we may give the server jobs
 
 // tia-source/<PLC>/watch of the open folder, or tia-source/watch when no one PLC is meant

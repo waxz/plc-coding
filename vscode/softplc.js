@@ -35,7 +35,7 @@ class SoftPlc {
   }
 
   // the folder softplc runs: one project. The one chosen, else the folder that is open.
-  root() { return this.deps.memory.get("softplcFolder") || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath; }
+  root() { return this.deps.memory.get("workFolder") || this.deps.memory.get("softplcFolder") || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath; }
   tests() { return vscode.workspace.findFiles(new vscode.RelativePattern(this.root(), TESTS), SKIP, 200).then(found => found.map(u => u.fsPath).sort()); }
 
   async ladderBlocks() {
@@ -48,13 +48,9 @@ class SoftPlc {
     return blocks.sort();
   }
 
-  async choose() {
-    const picked = await vscode.window.showOpenDialog({ title: "Folder softplc runs: one project's sources and tag tables",
-      canSelectFiles: false, canSelectFolders: true, canSelectMany: false,
-      defaultUri: this.root() ? vscode.Uri.file(this.root()) : undefined });
-    if (!picked) return;
+  // the working folder changed: what ran and what was found belong to the old one
+  reset() {
     this.shutdownAll();
-    await this.deps.memory.update("softplcFolder", picked[0].fsPath);
     this.checked = undefined;
     this.results.clear();
     this.problems.clear();
@@ -108,8 +104,8 @@ class SoftPlc {
     if (node) return [];
     if (!this.root()) return [row("Open a project folder", icon("folder"), "")];
     this.scripts = await this.tests();
-    const rows = [row(`Folder ${path.basename(this.root())}`, icon("folder-opened"), "change…",
-      { command: "tiaScl.softplcFolder", title: "Choose" }, { tooltip: `${this.root()}\nsoftplc loads every source and tag table under it. Click to choose another.` })];
+    const listed = await this.instances().catch(() => this.plcs);
+    const rows = listed.map(plc => this.instanceRow(row, plc));
     const checked = this.checked;
     rows.push(row("Check program", icon(checked && (checked.problems.length || checked.state !== "RUN") ? "warning" : "checklist"),
       checked ? `${checked.blocks.length} blocks, ${checked.problems.length} refused` : "what loads, one cycle",
@@ -118,11 +114,6 @@ class SoftPlc {
     rows.push(row("Run all tests", icon("run-all"),
       done.length ? `${done.filter(r => r.passed).length}/${done.length} scripts passed` : `${this.scripts.length} scripts, simulated time`,
       { command: "tiaScl.softplcTest", title: "Run all" }));
-    rows.push(row("Monitor", icon("graph-line"), "watch table, trends",
-      { command: "tiaScl.openMonitor", title: "Open" }, { tooltip: "Values from softplc, or from a PLC: the data source is a URL" }));
-    this.ladders = await this.ladderBlocks();
-    if (this.ladders.length) rows.push(row("LAD blocks", icon("type-hierarchy"), "ladder view", undefined,
-      { id: "softplc:ladder", collapsibleState: OPEN }));
     if (this.scripts.length) rows.push(row("Tests", icon("beaker"), "", undefined, { id: "softplc:tests", collapsibleState: OPEN }));
     return rows;
   }
@@ -354,10 +345,10 @@ function register(context, deps) {
       deps.output.appendLine(error.message);
       const elsewhere = /declared twice|no blocks found/.test(error.message);  // the wrong folder
       vscode.window.showErrorMessage(`softplc: ${error.message.split("\n")[0].slice(0, 300)}`,
-        ...(elsewhere ? ["Choose folder…"] : [])).then(pick => { if (pick) soft.choose(); });
+        ...(elsewhere ? ["Choose folder…"] : [])).then(pick => { if (pick) vscode.commands.executeCommand("tiaScl.setFolder"); });
     }
   }));
-  command("tiaScl.softplcFolder", () => soft.choose());
+  command("tiaScl.softplcFolder", () => vscode.commands.executeCommand("tiaScl.setFolder"));
   command("tiaScl.softplcCheck", () => soft.check());
   command("tiaScl.softplcTest", uri => soft.test(uri));
   for (const [name, method] of [["Start", "start"], ["Stop", "stop"], ["Restart", "restart"], ["Off", "off"],

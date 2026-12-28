@@ -36,7 +36,7 @@ def answers(address):
         return False
 
 
-def plc_differences(tia, address, found=None, reachable=answers):
+def plc_differences(tia, address, found=None, reachable=answers, device=None):
     """(what differs between the open project and the PLC, None) or (None, why it cannot be said)."""
     from tia import TiaError
     from webmon import scan
@@ -54,7 +54,8 @@ def plc_differences(tia, address, found=None, reachable=answers):
     failures = []
     for interface in adapters(address, found if found is not None else scan.interfaces())[:3]:
         try:
-            result = tia.run("compare-online", "--interface", interface, "--trust-plc")
+            result = tia.run("compare-online", "--interface", interface, "--trust-plc",
+                             *(["--device", device] if device else []))
             return result["differences"], None
         except TiaError as error:
             failures.append(str(error).strip().splitlines()[-1])

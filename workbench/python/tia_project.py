@@ -42,10 +42,12 @@ def commissioning_of(root, config=None):
     return json.loads(path.read_text(encoding="utf-8")) if config.get("commissioning") and path.is_file() else {}
 
 
-def _cpu(device):
-    """(the CPU, the modules) among the items of a station."""
-    items = [i for i in device["items"] if "6ES7 590-" not in i["type_identifier"]]  # the rail comes with the CPU
-    cpu = next((i for i in items if i["addresses"]), None)
+def _cpu(device, name=None):
+    """(the CPU, the modules) among the items of a station. The CPU is the item of that name."""
+    items = [i for i in device["items"] if "6ES7 590-" not in (i["type_identifier"] or "")  # the rail comes with the CPU
+             and not str(i["type_identifier"]).startswith("System:Rack")]  # and so does the rack
+    cpu = next((i for i in items if i["name"] == name and i["addresses"]), None) \
+        or next((i for i in items if i["addresses"]), None)
     if not cpu:
         raise ValueError(f"{device['name']} has no CPU with a network address")
     return cpu, [i for i in items if i is not cpu]
@@ -63,29 +65,49 @@ def project_name(project):
     return PureWindowsPath(project).stem if bridge_url() or "\\" in str(project) else Path(project).stem
 
 
-def _fresh_settings(tia, work, cpu, device, modules):
-    tia.create_project(work, "Fresh")
-    plc = tia.add_device(cpu["type_identifier"], cpu["name"], device["name"])
+def _plug(plc, modules, say):
+    """Plugs what TIA takes; returns the failures. Some listed items (a bus adapter, say) come by themselves."""
+    from tia import TiaError
+    failed = []
     for module in modules:
-        plc.plug_module(module["type_identifier"], module["name"], module["slot"])
-    new = _settings(tia, cpu["name"])
-    tia.run("project", "close", check=False)
-    return new
+        type_identifier = module.get("type_identifier") or module.get("type")
+        if not type_identifier or type_identifier.startswith("System:Rack"):
+            continue
+        say(f"Plugging {module['name']} into slot {module['slot']}…")
+        try:
+            plc.plug_module(type_identifier, module["name"], module["slot"])
+        except TiaError as error:
+            failed.append(f"{module['name']} not plugged into slot {module['slot']}: {str(error).splitlines()[0][:160]}")
+    return failed
 
 
-def _scratch_settings(cpu, device, modules):
+def _fresh_settings(tia, work, cpu, device, modules, say):
+    tia.create_project(work, "Fresh")
+    try:
+        plc = tia.add_device(cpu["type_identifier"], cpu["name"], device["name"])
+        for failure in _plug(plc, modules, lambda text: None):
+            say(f"{cpu['name']}: {failure}")
+        return _settings(tia, cpu["name"])
+    finally:
+        tia.run("project", "close", check=False)
+
+
+def _scratch_settings(cpu, device, modules, say=lambda text: None):
     """The settings of a new CPU of this type, from a scratch project."""
-    from tia import Tia, bridge_url, session
+    from tia import Tia, TiaError, bridge_url, session
     if bridge_url():  # TIA Portal is on the bridge's PC: the scratch project goes in its work folder
         import uuid
         work = f"plc-coding/fresh-{uuid.uuid4().hex[:8]}"
         with session(None) as tia:
             try:
-                return _fresh_settings(tia, work, cpu, device, modules)
+                return _fresh_settings(tia, work, cpu, device, modules, say)
             finally:
-                tia.run("file", "delete", work, check=False)
+                try:  # a leftover folder must not hide what went wrong, or fail what went well
+                    tia.run("file", "delete", work, check=False)
+                except TiaError as error:
+                    say(f"{work} stays on the TIA PC: {str(error).splitlines()[0]}")
     with tempfile.TemporaryDirectory() as work, Tia() as tia:
-        return _fresh_settings(tia, work, cpu, device, modules)
+        return _fresh_settings(tia, work, cpu, device, modules, say)
 
 
 def _describe(root, device, cpu, modules, mine, new, numbers, say):
@@ -146,15 +168,16 @@ def capture(project, root, say=lambda text: None):
         if not names:
             raise ValueError("the project has no PLC")
         simulation = bool(tia.run("project", "simulation")["enabled"])
+        devices = tia.devices()  # once: a big project takes seconds for it
         for name in names:
-            device = next(d for d in tia.devices() if any(i["name"] == name for i in d["items"]))
-            cpu, modules = _cpu(device)
+            device = next(d for d in devices if any(i["name"] == name for i in d["items"]))
+            cpu, modules = _cpu(device, name)
             numbers = {b["name"]: b["number"] for b in tia.plc(name).blocks.list()}
             read.append((device, cpu, modules, _settings(tia, name), numbers))
     described, hardware = [], []
     for device, cpu, modules, mine, numbers in read:
         say(f"Comparing {cpu['name']} with a new CPU of the same type, to keep only what was changed…")
-        entry, full = _describe(root, device, cpu, modules, mine, _scratch_settings(cpu, device, modules), numbers, say)
+        entry, full = _describe(root, device, cpu, modules, mine, _scratch_settings(cpu, device, modules, say), numbers, say)
         described.append(entry)
         hardware.append(full)
     from sclang import plcs
@@ -319,31 +342,33 @@ def build(root, into, say=lambda text: None):
 
 def _build_plc(tia, root, config, wanted, sources, work, say, for_import, warnings_set):
     """Adds one PLC to the open project, fills it and compiles it."""
+    from tia import OldTool, TiaError
     from vscode_bridge import findings
     hardware = hardware_of(root, wanted)
     commissioning = commissioning_of(root, wanted)
     plc = tia.add_device(wanted["type"], wanted["name"], wanted.get("station"))
     address = (commissioning.get("interfaces") or [{}])[0]
     plc.set_ip(address.get("address") or wanted["address"], mask=address.get("mask") or wanted.get("mask") or None)
-    for module in (hardware or wanted).get("modules", []):
-        say(f"Plugging {module['name']} into slot {module['slot']}…")
-        plc.plug_module(module["type"], module["name"], module["slot"])
+    warnings_set += [f"{wanted['name']}: {f}" for f in _plug(plc, (hardware or wanted).get("modules", []), say)]
     if hardware:  # every setting is in the file; set those a new CPU has otherwise
-        fresh = {(i, n): v for i, values in _all_settings(tia, wanted["name"]).items() for n, v in values.items()}
-        for item, values in hardware.get("settings", {}).items():
-            for setting, value in values.items():
-                if (item, setting) in fresh and str(fresh[(item, setting)]) == str(value):
-                    continue
-                say(f"Setting {setting} = {value}…")
-                try:
-                    tia.run("device", "attribute", setting, str(value), "--device", wanted["name"])
-                except Exception as error:  # reported, not fatal: the round trip shows what did not take
-                    warnings_set.append(f"{item}.{setting} = {value} not set: {str(error).splitlines()[0][:160]}")
+        settings = hardware.get("settings", {})
+        fresh = _all_settings(tia, wanted["name"])
     else:
-        for settings in wanted.get("settings", {}).values():
-            for setting, value in settings.items():
-                say(f"Setting {setting} = {value}…")
-                tia.run("device", "attribute", setting, str(value), "--device", wanted["name"])
+        settings, fresh = wanted.get("settings", {}), None
+    for item, values in settings.items():
+        if fresh is not None and item not in fresh:  # never on another item that has settings of that name
+            warnings_set.append(f"{wanted['name']}: the new station has no {item}: its {len(values)} settings are not set")
+            continue
+        for setting, value in values.items():
+            if fresh is not None and str(fresh[item].get(setting)) == str(value):
+                continue
+            say(f"Setting {item}.{setting} = {value}…")
+            try:
+                tia.set_setting(setting, str(value), item, wanted["name"])
+            except OldTool:
+                raise
+            except TiaError as error:  # reported, not fatal: the comparison shows what did not take
+                warnings_set.append(f"{wanted['name']}: {item}.{setting} = {value} not set: {str(error).splitlines()[0][:160]}")
     tables = sorted((sources / "tags").rglob("*.xml"))
     if tables:
         say(f"Importing {len(tables)} tag table(s)…")
@@ -439,7 +464,7 @@ def changed_settings(root, device=None):
 
 def apply_settings(project, changes, device=None, say=lambda text: None):
     """Sets the values in the project, compiles the hardware, and saves only without errors (after a backup).
-    changes: [(name, value)]. Nothing is downloaded: the PLC uses them after a hardware download."""
+    changes: [(name, value)] or [(name, value, item)]. Nothing is downloaded: the PLC uses them after a hardware download."""
     from tia import TiaError, session
     from vscode_bridge import findings
     import backups
@@ -449,10 +474,10 @@ def apply_settings(project, changes, device=None, say=lambda text: None):
         backup = (lambda p, s: backups.on_the_pc(tia, p, s)) if hasattr(tia, "download") else backups.before
         with backup(project, say) as guard:
             done = []
-            for name, value in changes:
+            for name, value, *item in changes:
                 say(f"Setting {name} = {value}…")
                 try:
-                    done += tia.run("device", "attribute", name, str(value), "--device", plc)
+                    done += tia.set_setting(name, str(value), *item or [None], device=plc)
                 except TiaError as error:
                     tia.run("project", "close", check=False)  # drops what was set before
                     raise ValueError(f"{name} = {value} was refused: {str(error).splitlines()[0]}; nothing was saved") from None
@@ -473,12 +498,7 @@ def push_settings(project, root, device=None, say=lambda text: None):
     mine, changes = changed_settings(root, device)
     if not changes:
         return {"saved": False, "errors": 0, "warnings": 0, "findings": [], "set": [], "unchanged": True}
-    names = [name for _, name, _, _ in changes]
-    duplicate = sorted({n for n in names if names.count(n) > 1})
-    if duplicate:
-        raise ValueError(f"{', '.join(duplicate)}: the same setting changed on several modules; tia-cli sets it by name, "
-                         "so change it on one module at a time")
-    result = apply_settings(project, [(name, new) for _, name, _, new in changes],
+    result = apply_settings(project, [(name, new, item) for item, name, _, new in changes],
                             device or mine.get("cpu", {}).get("name"), say)
     if result["saved"]:  # the edited file is now what the project holds
         config = load(root)

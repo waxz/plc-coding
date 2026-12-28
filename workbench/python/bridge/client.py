@@ -210,6 +210,17 @@ class HttpTia(RemoteTia):
         """A fallback before a write, decided on the PC: {backup, made, removed?, kept?, note?}."""
         return self._job("/v1/backup", {"project": project})
 
+    def checksum(self, project):
+        """checksum.of_project of a project on the PC, computed there."""
+        from tia import OldTool
+        try:
+            return self._job("/v1/checksum", {"project": project})
+        except TiaError as error:
+            if "HTTP 404" in str(error):
+                raise OldTool("the bridge on the TIA PC is older than these tools and has no checksums: update it "
+                              "(scripts/update.ps1) and restart it", 2) from None
+            raise
+
     def plc_state(self, address, rack=0, slot=1):
         """{state: RUN | STOP | ?, kind, instance?, error?}: read only, needs no lease."""
         from urllib.parse import quote

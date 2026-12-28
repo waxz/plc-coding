@@ -275,6 +275,57 @@ def export_text(plc, name, suffix, work):
     return read(target)
 
 
+def reason(error):
+    """Why TIA did not export something, in one line: its first line only says which call failed."""
+    lines = [line.strip() for line in str(error).splitlines() if line.strip()]
+    lines = [line for line in lines if not re.fullmatch(r"\d+ exported, \d+ failed", line)] or lines
+    if any("nconsistent" in line for line in lines):
+        lines.append("Compile it in TIA Portal, save, and pull again.")
+    return " ".join(lines)[:400]
+
+
+def export_batch(plc, listed, work, say):
+    """{name: text} of what can be exported several at a time: every command makes TIA Portal look through the
+    PLC's blocks again, so one per block takes minutes on a large PLC. What is missing here (a block that does
+    not export takes its whole command with it) is exported on its own, which also says why."""
+    from tia import TiaError
+    found = {}
+    for suffix in (".udt", ".scl", ".db", ".awl"):
+        names = [name for _, name, _, its in listed if its == suffix]
+        if len(names) < 2:
+            continue
+        say(f"Exporting {len(names)} {suffix} sources together…")
+        target = Path(work) / f"batch{suffix}"
+        try:
+            plc.export_source(target, *names)
+        except TiaError as error:
+            say(f"Not together ({str(error).splitlines()[0][:120]}): one at a time")
+            continue
+        text = read(target) or ""
+        blocks = split(text)
+        # only when the pieces are all of it and each name is there once: else a text could be cut short
+        if sorted(n.lower() for _, n, _ in blocks) != sorted(n.lower() for n in names) \
+                or "".join("".join(body for _, _, body in blocks).split()) != "".join(text.split()):
+            say("Could not take the file apart: one at a time")
+            continue
+        starts = [0]  # cut where each block begins: what TIA wrote after one stays with it, as in a file of its own
+        for _, _, body in blocks[1:]:
+            starts.append(text.index(body.rstrip("\n"), starts[-1] + 1))
+        texts = {n.lower(): text[start:end] for (_, n, _), start, end in zip(blocks, starts, [*starts[1:], len(text)])}
+        found.update({name: texts[name.lower()] for name in names})
+    ladder = [name for _, name, _, its in listed if its == ".xml"]
+    if len(ladder) >= 5:  # it exports every block, so it pays only from a few on
+        say(f"Exporting {len(ladder)} LAD/FBD blocks together…")
+        into = Path(work) / "batch-blocks"
+        try:
+            files = {Path(f).stem.lower(): Path(f) for f in plc.blocks.export(into, check=False) or []}
+        except TiaError as error:
+            say(f"Not together ({str(error).splitlines()[0][:120]}): one at a time")
+            files = {}
+        found.update({name: stable(read(files[name.lower()])) for name in ladder if name.lower() in files})
+    return found
+
+
 def merge(folder, relative, theirs, report):
     """Brings one object's TIA text into the folder."""
     local_path, base_path = folder.inside(relative), folder.base(relative)
@@ -297,9 +348,11 @@ def merge(folder, relative, theirs, report):
     (folder.state / "theirs" / relative).unlink(missing_ok=True)
 
 
-def exported(tia, folder, device, say):
-    """(plc name, rows): every object of the PLC as {"file", "name", "kind", "text"} or {"name", "skipped"}."""
+def exported(tia, folder, device, say, work=None):
+    """(plc name, rows): every object of the PLC as {"file", "name", "kind", "text"} or {"name", "skipped"}.
+    work: where TIA may write its exports (default: the temporary folder)."""
     from tia import TiaError
+    where = work
     name = device_name(tia, device)
     plc = tia.plc(name)
     known = {(o["kind"], o["name"].lower()): relative for relative, o in folder.manifest["objects"].items()
@@ -317,18 +370,21 @@ def exported(tia, folder, device, say):
         return relative
 
     def rows():
-        with tempfile.TemporaryDirectory() as work:
+        with tempfile.TemporaryDirectory(dir=where) as work:
             listed = list(objects(plc))
+            together = export_batch(plc, listed, work, say)
             for number, (kind, object_name, group, suffix) in enumerate(listed, 1):
                 if not suffix:
                     yield {"name": object_name, "skipped": "protected, or not SCL, STL, LAD, FBD or a data block"}
                     continue
-                say(f"{number}/{len(listed)} {object_name}")
                 relative = place(kind, object_name, group, suffix)
                 try:
-                    text = export_text(plc, object_name, suffix, work)
+                    text = together.get(object_name)
+                    if text is None:
+                        say(f"{number}/{len(listed)} {object_name}")
+                        text = export_text(plc, object_name, suffix, work)
                 except TiaError as error:
-                    yield {"name": object_name, "file": relative, "skipped": str(error).splitlines()[0]}
+                    yield {"name": object_name, "file": relative, "skipped": reason(error)}
                     continue
                 yield {"file": relative, "name": object_name, "kind": kind, "text": text}
             say("Tag tables…")
@@ -340,7 +396,7 @@ def exported(tia, folder, device, say):
                 watched = plc.watch.export(Path(work) / "watch")
             except TiaError as error:  # a tia.exe from before watch tables: say so, and go on
                 watched = []
-                yield {"name": "watch tables", "skipped": str(error).splitlines()[0]}
+                yield {"name": "watch tables", "skipped": reason(error)}
             for file in watched or []:
                 path = Path(file)
                 yield {"file": place("watch", path.stem, "", ".xml"), "name": path.stem, "kind": "watch",
@@ -388,24 +444,28 @@ def pull_all(tia, root, say):
     return report
 
 
+def canonical(xml):
+    """A SimaticML text without ids and order, or None when it is not XML."""
+    def flat(element):
+        children = sorted(flat(child) for child in element)
+        attributes = sorted((k, v) for k, v in element.attrib.items() if k != "ID")
+        return f"{element.tag}{attributes}{(element.text or '').strip()}({''.join(children)})"
+
+    if not (xml or "").lstrip("\ufeff").startswith("<?xml"):
+        return None
+    try:
+        return flat(ElementTree.fromstring(xml.lstrip("\ufeff").encode()))
+    except ElementTree.ParseError:
+        return None
+
+
 def alike(one, other):
     """Whether two texts say the same. A tag table lists its tags in no particular order (a station
     upload sorts them differently), and numbers them by that order."""
     if one == other:
         return True
-    if not (one and other and one.lstrip("\ufeff").startswith("<?xml")):
-        return False
-
-    def canonical(element):
-        children = sorted(canonical(child) for child in element)
-        attributes = sorted((k, v) for k, v in element.attrib.items() if k != "ID")
-        return f"{element.tag}{attributes}{(element.text or '').strip()}({''.join(children)})"
-
-    try:
-        first, second = (ElementTree.fromstring(text.lstrip("\ufeff").encode()) for text in (one, other))
-    except ElementTree.ParseError:
-        return False
-    return canonical(first) == canonical(second)
+    first = canonical(one)
+    return first is not None and first == canonical(other)
 
 
 def compare(tia, root, device, say):
@@ -529,10 +589,11 @@ def current(plc, known, relative, work):
 def _send(tia, plc, folder, wanted, removed, existing, work, say, outcome, guard, device):
     from tia import TiaError
     from vscode_bridge import begin_lines, findings, for_import, refused
-    copies = []
+    copies, sent = [], {}
     for number, relative in enumerate(wanted):
         (Path(work) / str(number)).mkdir()
         copies.append(for_import(folder.inside(relative), Path(work) / str(number)))
+        sent[relative] = read(copies[-1])
     for relative in removed:
         known = folder.manifest["objects"][relative]
         if (known["kind"], known["name"].lower()) in existing:
@@ -579,7 +640,11 @@ def _send(tia, plc, folder, wanted, removed, existing, work, say, outcome, guard
         if (known["kind"], known["name"].lower()) not in kinds:
             continue
         text = current(plc, known, relative, work)  # as TIA formats it
-        write(folder.inside(relative), text)
+        if read(folder.inside(relative)) == sent[relative]:
+            write(folder.inside(relative), text)
+        else:  # edited while TIA compiled: that edit stays, as a change that is not pushed yet
+            outcome.setdefault("edited", []).append(relative)
+            say(f"{relative} was edited during the push: the edit is kept, and not in TIA yet")
         write(folder.base(relative), text)
         (folder.state / "theirs" / relative).unlink(missing_ok=True)  # an overwritten conflict is over
         folder.manifest["objects"][relative] = known
