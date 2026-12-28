@@ -256,12 +256,13 @@ def _network(tia, say):
 def _connect(tia, network, plcs, say, warnings_set, connected_already=(), types=None):
     """Connects the PLCs of the new project as they were: subnets, the controllers' IO systems, then the I-devices
     in them and what they exchange. A controller outside this build is named, not made up. TIA names every IO system
-    alike, and an I-device may be a controller too: an IO system is told by its controller, by its name only if unique."""
+    alike, and an I-device may be a controller too: an IO system is told by its controller, by its name only if unique.
+    Returns the PLCs whose I-device stays without its transfer areas."""
     from tia import TiaError
-    types = types or {}  # {PLC: its type identifier}
+    types, skipped = types or {}, set()  # {PLC: its type identifier}
     mine = [i for i in network if i["plc"] in plcs and i["plc"] not in connected_already]
     if not mine:
-        return
+        return skipped
     say("Connecting the PLCs…")
     controllers = [i for i in network if i.get("io_system")]
 
@@ -301,13 +302,15 @@ def _connect(tia, network, plcs, say, warnings_set, connected_already=(), types=
             name = found[0]["plc"] if found else to.get("controller") or to["name"]
             warnings_set.append(f"{i['plc']}: its controller {name} is not in this build, so TIA reports the I-device as an error")
         if to and not i.get("areas") and "6ES7 21" in types.get(i["plc"], ""):
-            warnings_set.append(f"{i['plc']}: TIA gives no program access to an S7-1200's I-device transfer areas, so they are missing "
-                                "and it does not compile: build with --copy-of <original project>, or make them in TIA Portal")
+            skipped.add(i["plc"])
+            warnings_set.append(f"{i['plc']}: I-device skipped: TIA lets no program make an S7-1200's transfer areas. Its hardware does not "
+                                "compile until you make them in TIA Portal; build with --copy-of <original project> to keep them")
         for area in i.get("areas") or []:
             places = [f"{side}:{a['io']}:{a['start']}" for side in ("local", "partner") if side == "local" or connected
                       for a in area.get(side) or [] if a.get("io") and a.get("start")]
             do(f"transfer area {area['name']}", "area", where(i), area["name"], area["type"], area["direction"],
                area.get("to_partner") or "0", area.get("to_local") or "0", *places)
+    return skipped
 
 
 def capture(project, root, say=lambda text: None):
@@ -630,11 +633,11 @@ def build(root, into, say=lambda text: None, only=(), copy_of=None):
             scratch.mkdir()
             filled.append((entry, said, *_fill_plc(tia, root, entry, folder, scratch, said, for_import, warnings_set, entry["name"] in copied)))
         # connected before the program goes in: it may name an IO system ("Local~PROFINET_IO-System")
-        _connect(tia, config.get("network", []), {e["name"] for e in wanted}, say, warnings_set, copied, {e["name"]: e["type"] for e in wanted})
+        skipped = _connect(tia, config.get("network", []), {e["name"] for e in wanted}, say, warnings_set, copied, {e["name"]: e["type"] for e in wanted})
         for *_, program in filled:
             program()
         for entry, said, plc, failed, _ in filled:  # when all are there and connected: an I-device needs its controller
-            result = _compile_plc(plc, failed, said)
+            result = _compile_plc(plc, failed, said, skipped)
             errors += result["errors"]
             messages += result["messages"]
             found += [f if len(wanted) == 1 else {**f, "message": f"{entry['name']}: {f['message']}"}
@@ -647,7 +650,8 @@ def build(root, into, say=lambda text: None, only=(), copy_of=None):
                 shutil.rmtree(copies, ignore_errors=True)
     found += [{"file": None, "line": None, "severity": "warning", "message": w} for w in warnings_set]
     warnings = sum(f["severity"] == "warning" for f in found)
-    return {"project": str(project), "errors": errors, "warnings": warnings, "findings": found, "messages": messages}
+    return {"project": str(project), "errors": errors, "warnings": warnings, "findings": found, "messages": messages,
+            "i_devices_skipped": sorted(skipped)}
 
 
 def _cultures(folders):
@@ -811,16 +815,35 @@ def _fill_program(plc, wanted, sources, every, work, say, for_import, import_all
     number(plc, wanted.get("blocks", {}), say)
 
 
-def _compile_plc(plc, failed, say):
+NO_AREAS = "There is no IO-controller/device address assignment"
+
+
+def _without_skipped(messages, skipped):
+    """TIA's messages with the error of an I-device without transfer areas as information, for the PLCs known to be so,
+    and how many. Compiling one PLC reports those of others on its subnet too: the headings above tell whose it is."""
+    out, above, count = [], {}, 0
+    for message in messages:
+        depth = message.get("depth", 0)
+        above = {d: text for d, text in above.items() if d < depth}
+        text = message.get("text", "")
+        if NO_AREAS in text and str(message.get("state", "")).lower() == "error" and skipped & set(above.values()):
+            message, count = {**message, "state": "Information"}, count + 1
+        above[depth] = text.strip()
+        out.append(message)
+    return out, count
+
+
+def _compile_plc(plc, failed, say, skipped=frozenset()):
     from vscode_bridge import findings
     messages, found, errors = [], failed, len(failed)
     for kind in (True, False):
         say(f"Compiling the {'hardware' if kind else 'software'}…")
         result = plc.compile(hardware=kind)
-        errors += result["errors"]
+        told, known = _without_skipped(result["messages"], skipped)
+        errors += max(0, result["errors"] - known)
         messages += result["messages"]
         # the station's compile says again what the software's says
-        found += [f for f in findings(result["messages"], {})
+        found += [f for f in findings(told, {})
                   if "Compiling finished (" not in f["message"] and f not in found]
     return {"errors": errors, "messages": messages, "findings": found}
 

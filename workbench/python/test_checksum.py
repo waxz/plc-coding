@@ -281,6 +281,24 @@ class Build(unittest.TestCase):
         self.assertEqual(1, len(warned))
         self.assertIn("--copy-of", warned[0])
 
+    def test_only_the_known_i_device_error_is_skipped(self):
+        from types import SimpleNamespace
+        no_areas = "Error in I-device: There is no IO-controller/device address assignment."
+
+        def station(plc, *errors):
+            return [{"state": "Error", "text": "S  ", "depth": 2}, {"state": "Error", "text": f"{plc}  ", "depth": 4},
+                    {"state": "Error", "text": "PROFINET interface_1  ", "depth": 5},
+                    *({"state": "Error", "text": e, "depth": 6} for e in errors)]
+
+        def compiled(messages, errors):
+            clean = {"errors": 0, "messages": []}
+            plc = SimpleNamespace(compile=lambda hardware: {"errors": errors, "messages": messages} if hardware else clean)
+            result = tia_project._compile_plc(plc, [], lambda t: None, {"Line", "Next"})
+            return result["errors"], [f["message"] for f in result["findings"]]
+        self.assertEqual((0, []), compiled(station("Line", no_areas) + station("Next", no_areas), 2))
+        self.assertEqual((1, ["Another error"]), compiled(station("Line", no_areas, "Another error"), 2))
+        self.assertEqual((1, [no_areas]), compiled(station("Line", no_areas) + station("Main", no_areas), 2))  # not a known one
+
     def test_plcs_are_connected_as_they_were(self):
         from types import SimpleNamespace
         network = [{"plc": "Main", "interface": 1, "subnet": "PN", "io_system": {"name": "IO", "number": "100"}, "areas": []},
