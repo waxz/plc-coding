@@ -24,7 +24,7 @@ On Windows:
 powershell -ExecutionPolicy Bypass -File scripts\install-extension.ps1
 ```
 
-**Log in to the bridge** (once, when the extension uses one): click **Log in to bridge…** in the extension's side bar and paste the token. On the TIA PC, `Get-Content $env:LOCALAPPDATA\plc-coding\bridge.token | Set-Clipboard` copies it. [Token settings](vscode/README.md#log-in-to-the-bridge-the-token).
+**Log in to the bridge** (once, when the extension uses one): click the **Token** row under **Bridge** at the top of the extension's side bar and paste the token. On the TIA PC, `Get-Content $env:LOCALAPPDATA\plc-coding\bridge.token | Set-Clipboard` copies it. [Token settings](vscode/README.md#log-in-to-the-bridge-the-token).
 
 **`tia.exe` and the HTTP bridge** (on the Windows PC with TIA Portal V21; [requirements and options](workbench/README.md#build)):
 

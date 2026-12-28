@@ -171,17 +171,37 @@ async function setBridge() {
   await vscode.workspace.getConfiguration("tiaScl").update("bridge", value.trim().replace(/\/$/, ""), vscode.ConfigurationTarget.Global);
 }
 
-function bridgeTerminal(args, title) {
+// One terminal for the login, however often it is asked for. The one before is closed, not typed into: it may
+// still wait at a hidden prompt, which would take the new command for the token.
+function bridgeLogin() {
   const url = bridgeUrl();
   if (!url) return vscode.window.showWarningMessage("Set the bridge URL first (TIA SCL: Set Bridge URL…).");
   const { folder, python } = tools();
+  for (const old of vscode.window.terminals) if (old.name.startsWith("plc-coding bridge")) old.dispose();
   // PowerShell runs a quoted program only after "&" (cmd does not know "&" there): on Windows, ask for PowerShell
   const windows = process.platform === "win32";
   const terminal = vscode.window.createTerminal(
-    { name: title, cwd: path.join(folder, "python"), shellPath: windows ? "powershell.exe" : undefined });
+    { name: "plc-coding bridge login", cwd: path.join(folder, "python"), shellPath: windows ? "powershell.exe" : undefined });
   terminal.show();
   // typed in a terminal: the secrets go from the person to the credentials file, not through the editor
-  terminal.sendText(`${windows ? "& " : ""}"${python}" -m bridge ${args} ${url}`);
+  terminal.sendText(`${windows ? "& " : ""}"${python}" -m bridge login ${url}`);
+}
+
+// the answer as a message: no terminal for a question with a short answer
+async function bridgeCheck() {
+  const url = bridgeUrl();
+  if (!url) return vscode.window.showWarningMessage("Set the bridge URL first (TIA SCL: Set Bridge URL…).");
+  let found;
+  try { found = await bridge(["bridge-status"], () => {}); }
+  catch (error) { return vscode.window.showErrorMessage(`Bridge check: ${error.message}`); }
+  vscode.commands.executeCommand("tiaScl.refreshBridge");
+  const token = { ok: "the token is accepted", missing: "no token is set", wrong: "the bridge refuses the token",
+    untested: "the token is not tested" }[found.token];
+  if (found.connected && found.token === "ok") return vscode.window.showInformationMessage(`Bridge ${url}: connected, ${token}.`);
+  const what = found.connected ? `connected, but ${token}` : `not connected (${found.detail}); ${token}`;
+  const action = found.connected ? "Log In to Bridge…" : undefined;
+  const choice = await vscode.window.showWarningMessage(`Bridge ${url}: ${what}.`, ...(action ? [action] : []));
+  if (choice) bridgeLogin();
 }
 
 // ---- the PLC's settings in the project: two switches, or all of them as a file ----
@@ -903,8 +923,8 @@ function activate(context) {
       return ladder.show(target, args => bridge(args, () => {}), output);
     }),
     vscode.commands.registerCommand("tiaScl.pushSettings", () => pushSettings(context)),
-    vscode.commands.registerCommand("tiaScl.bridgeLogin", () => bridgeTerminal("login", "plc-coding bridge login")),
-    vscode.commands.registerCommand("tiaScl.bridgeCheck", () => bridgeTerminal("check", "plc-coding bridge check")),
+    vscode.commands.registerCommand("tiaScl.bridgeLogin", () => bridgeLogin()),
+    vscode.commands.registerCommand("tiaScl.bridgeCheck", () => bridgeCheck()),
     vscode.workspace.onDidChangeConfiguration(async event => {
       if (!event.affectsConfiguration("tiaScl.bridge")) return;
       refresh();

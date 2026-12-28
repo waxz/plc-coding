@@ -148,9 +148,7 @@ class Bridge {
       row("Token", ...tokenIcon, tokenSays, "tiaScl.bridgeLogin", "Click to log in: the bridge's token is kept on this machine."),
       row("Connection", ...linkIcon, linkSays, "tiaScl.bridgeCheck", s && !s.connected
         ? `${s.detail}\nIs the bridge running? On the TIA PC: .\\scripts\\start-bridge.ps1. Click to check.`
-        : "Asked every few seconds. Click to check in a terminal."),
-      row("Log in to bridge…", "key", undefined, "token", "tiaScl.bridgeLogin",
-        "Opens a terminal that asks for the bridge's token. Needed once for each bridge URL.")];
+        : "Asked every few seconds. Click to check now.")];
   }
 }
 

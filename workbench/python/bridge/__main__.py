@@ -143,11 +143,15 @@ def main(argv=None):
                 print("login asks for secrets: run it in a terminal of your own", file=sys.stderr)
                 return 2
             print(f"Secrets for {credentials.key(arguments.url)} (input is not shown; Enter keeps a stored value)")
-            values = {
-                "bridge_token": getpass.getpass("  bridge token: ").strip(),
-                "cf_access_client_id": getpass.getpass("  CF Access client id (ends in .access): ").strip(),
-                "cf_access_client_secret": getpass.getpass("  CF Access client secret: ").strip(),
-            }
+            try:
+                values = {
+                    "bridge_token": getpass.getpass("  bridge token: ").strip(),
+                    "cf_access_client_id": getpass.getpass("  CF Access client id (ends in .access): ").strip(),
+                    "cf_access_client_secret": getpass.getpass("  CF Access client secret: ").strip(),
+                }
+            except (KeyboardInterrupt, EOFError):  # Ctrl+C at a prompt is an answer, not a failure to report
+                print("\nlogin cancelled: nothing changed")
+                return 2
             print(f"saved to {credentials.save(arguments.url, values)} (readable by you only)")
             return check(arguments.url)
         if arguments.action == "check":

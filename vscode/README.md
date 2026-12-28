@@ -51,7 +51,7 @@ Only when `tiaScl.bridge` is set ([which to use](#where-tia-portal-runs-on-this-
    Get-Content $env:LOCALAPPDATA\plc-coding\bridge.token | Set-Clipboard
    ```
 
-3. **Log in:** click **Log in to bridge…** (key icon) in the **Bridge** section at the top of the side bar. A terminal asks for the token; paste it (the input stays hidden; right-click if Ctrl+V does nothing) and press Enter. At the two **CF Access** prompts press Enter, unless the bridge is behind Cloudflare Access.
+3. **Log in:** click the **Token** row in the **Bridge** section at the top of the side bar. A terminal asks for the token; paste it (the input stays hidden; right-click if Ctrl+V does nothing) and press Enter. At the two **CF Access** prompts press Enter, unless the bridge is behind Cloudflare Access.
 4. **Developer: Reload Window.**
 
 The same from a terminal, in `workbench/python` (`py` on Windows, `python3` elsewhere):
@@ -303,10 +303,10 @@ The **Bridge** section at the top of the side bar shows which applies; click its
 | **Token** | stored and accepted | not set, or refused by the bridge | stored, but the bridge can't be asked |
 | **Connection** | the bridge answers | it doesn't (not running, tunnel down) | still checking |
 
-**Log in to bridge…** is below them. Or run these from the command palette:
+Click **Token** to log in, **Connection** to check. Or run these from the command palette:
 - **TIA SCL: Set Bridge URL…:** empty means TIA Portal on this machine. A window reload applies the change.
-- **TIA SCL: Log In to Bridge…:** opens a terminal running `python -m bridge login <url>`. The secrets are typed there, not in the editor, and kept in a credentials file ([where](#log-in-to-the-bridge-the-token)).
-- **TIA SCL: Check Bridge Connection:** names whatever fails: the bridge token, the Access service token, or the tunnel or bridge being down.
+- **TIA SCL: Log In to Bridge…:** opens a terminal running `python -m bridge login <url>`, closing the one an earlier click opened (so don't start the bridge in it). The secrets are typed there, not in the editor, and kept in a credentials file ([where](#log-in-to-the-bridge-the-token)).
+- **TIA SCL: Check Bridge Connection:** a message says whether the bridge answers and takes the token. `python -m bridge check <url>` in a terminal says more, about Cloudflare Access and the tunnel.
 
 Through the bridge, every button works on the PC:
 
