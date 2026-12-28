@@ -186,7 +186,7 @@ def run(arguments, say):
         return tia_project.capture(arguments.project, arguments.root, say)
     if arguments.command == "build":
         import tia_project
-        return tia_project.build(arguments.root, arguments.into, say, arguments.device or (), arguments.stations_from)
+        return tia_project.build(arguments.root, arguments.into, say, arguments.device or (), arguments.copy_of)
     if arguments.command == "settings-pull":
         import tia_project
         return tia_project.pull_settings(arguments.project, arguments.root, arguments.device, say)
@@ -636,7 +636,8 @@ def parser():
     command.add_argument("--root", required=True)
     command.add_argument("--into", required=True)
     command.add_argument("--device", action="append", help="only this PLC (may be given again); default: all")
-    command.add_argument("--stations-from", metavar="PROJECT", help="copy the PLC stations of this project first (it is only read)")
+    command.add_argument("--copy-of", "--stations-from", metavar="PROJECT",
+                         help="start from a copy of this project and put the files on top (it is only read)")
     command = commands.add_parser("upload")
     command.add_argument("--address", required=True)
     command.add_argument("--interface", required=True)

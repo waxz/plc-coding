@@ -249,23 +249,24 @@ class Build(unittest.TestCase):
         self.assertEqual([("subnet", "Line/1", "PN"), ("area", "Line/1", "A1", "CD", "LocalToPartner", "8", "0", "local:Output:500")], sent)
         self.assertIn("its controller Main is not in this build", warned[0])
 
-    def test_stations_are_copied_from_the_original(self):
+    def test_a_build_on_a_copy_of_the_original(self):
         tia_project.capture(PROJECT, self.root)
         self.pull()
+        same = len(self.requests())
+        tia_project.build(self.root, self.here / "built", copy_of=PROJECT)
+        self.assertFalse([r for r in self.requests()[same:] if r[:2] in (["tags", "import"], ["source", "import"], ["blocks", "import"])])
+        table = next((self.root / "tia-source" / "PLC_1" / "tags").rglob("*.xml"))
+        table.write_text("<Document>changed</Document>")
         start = len(self.requests())
-        built = tia_project.build(self.root, self.here / "built", stations_from=PROJECT)
+        built = tia_project.build(self.root, self.here / "built", copy_of=PROJECT)
         self.assertEqual(0, built["errors"])
+        self.assertIn("Line1.ap21", built["project"])
         steps = [r[:2] for r in self.requests()[start:]]
-        self.assertNotIn(["device", "add"], steps)
-        self.assertNotIn(["device", "plug"], steps)
-        order = [steps.index(s) for s in (["station", "save"], ["project", "new"], ["station", "load"], ["tags", "import"])]
+        for made_new in (["project", "new"], ["device", "add"], ["device", "plug"], ["network", "connect"]):
+            self.assertNotIn(made_new, steps)
+        order = [steps.index(s) for s in (["project", "archive"], ["project", "retrieve"], ["tags", "import"], ["project", "save"])]
         self.assertEqual(sorted(order), order)
-        sent = self.requests()[start:]
-        self.assertIn("Drive", next(r for r in sent if r[:2] == ["station", "save"]))
-        self.assertNotIn("Other", next(r for r in sent if r[:2] == ["station", "save"]))  # its controller is not built
-        self.assertIn(["network", "connect", "Drive/1", "IO", "7", "PLC_1/1"], sent)
-        self.assertIn(["network", "start", "Drive/1", "1", "68"], sent)  # moved by TIA, and put back
-        self.assertFalse([f for f in built["findings"] if "Drive" in f["message"]])
+        self.assertIn(["file", "delete"], steps[order[-1]:])  # the archive, once the copy is saved
 
     def test_languages_come_first_and_a_refused_file_does_not_end_the_build(self):
         from unittest import mock
