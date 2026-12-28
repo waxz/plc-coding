@@ -23,6 +23,8 @@ The folder can be:
 - plcc's legacy layout;
 - any folder of `.scl`, `.db`, `.udt` and `.xml` files.
 
+One folder is one project. A block or data type declared in two source files is refused, naming both.
+
 `serve` publishes every DB member and tag with the names an S7-1500 uses: the Siemens namespace URI, NodeIds such as `"Cmd"."start"`. The bridge's OPC UA client, the web monitor and the test scripts reach it as they reach PLCSIM.
 
 ## How it works
@@ -95,12 +97,12 @@ Extensions are loaded in three ways:
 The side bar's **softplc (this machine)** section has:
 - **Start / Stop:** a real-time run, with OPC UA on `tiaScl.softplcPort` (4841 by default);
 - **Check program;**
-- **Run all tests,** and a ▶ on each script under `tests/` (`.txt` or `.plctest`). A failing step is marked on its line in the script.
+- **Run all tests,** and a ▶ on each script (`tests/*.txt`, `*_test.txt`, `*.plctest`); the folder it runs is chosen in the section's first row. A failing step is marked on its line in the script.
 
 ## Files
 
 - `softplc/`: `program.py` (loading), `interpreter.py`, `cpu.py`, `values.py`, `instructions/`, `extensions.py`, `scripts.py` (the test script format), `script.py` (running one), `opcua.py`, `_frontend.py` (where sclang comes from), `__main__.py`.
-- `tests/test_softplc.py`: 16 tests (`python -m unittest discover -s tests`).
+- `tests/test_softplc.py`: 20 tests (`python -m unittest discover -s tests`).
 - `examples/bridge-test`: the blocks run on PLCSIM on 2026-12-27.
 - Outside this folder: `workbench/python/sclang/lad2scl.py` (LAD → SCL, part of the front end), and `workbench/python/test_softplc_link.py` (the editor's path, and the same script format as the bridge).
 

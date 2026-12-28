@@ -5,6 +5,7 @@ or any folder or list of files (.scl .db .udt; .xml for LAD/FBD blocks and tag t
 LAD/FBD blocks are translated to SCL (sclang/lad2scl.py), so one interpreter runs everything.
 """
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -80,6 +81,12 @@ def load(*paths, numbers=None):
             files.append(path)
     texts = [f for f in files if f.suffix.lower() in SOURCES]
     xmls = [f for f in files if f.suffix.lower() == ".xml"]
+    common = Path(os.path.commonpath([str(f.resolve().parent) for f in files])) if files else None
+
+    def place(path):
+        return Path(path).resolve().relative_to(common).as_posix()
+
+    twice = []
     for path in texts:
         if path.suffix.lower() == ".awl":
             program.problems.append(f"{path.name}: STL is not run")
@@ -88,7 +95,14 @@ def load(*paths, numbers=None):
             block.file = str(path)
             if block.partial:
                 program.problems.append(f"{path.name}: {block.name} has statements the parser skipped")
-            (program.types if block.kind == "UDT" else program.blocks)[block.name.upper()] = block
+            kept = program.types if block.kind == "UDT" else program.blocks
+            first = kept.get(block.name.upper())
+            if first is not None and Path(first.file) != path:
+                twice.append(f"{block.name} ({place(first.file)} and {place(path)})")
+            kept[block.name.upper()] = block
+    if twice:  # running one of them without saying which would test another program than the one meant
+        raise Unsupported(f"declared twice: {'; '.join(twice[:3])}{' and more' if len(twice) > 3 else ''}. "
+                          "This looks like more than one project: run one project's folder")
     for path in xmls:
         data = path.read_bytes()
         rows = addresses.table(data)

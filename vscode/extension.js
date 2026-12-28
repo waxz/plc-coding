@@ -850,7 +850,7 @@ function views(context) {
     vscode.commands.registerCommand("tiaScl.openProject", async file => { await useProject(context, file); projects.refresh(); }),
     vscode.commands.registerCommand("tiaScl.refreshProjects", () => projects.refresh()),
     vscode.commands.registerCommand("tiaScl.refreshStatus", () => plcStatus.refresh()));
-  const soft = softplc.register(context, { start, bridge, output });
+  const soft = softplc.register(context, { start, bridge, output, memory: context.workspaceState });
   tagtable.register(context, { bridge, output });
   const link = new Bridge(bridgeUrl, () => bridge(["bridge-status"], () => {}));
   const asked = setInterval(() => link.refresh(), 10000);  // the login and the bridge's start happen elsewhere

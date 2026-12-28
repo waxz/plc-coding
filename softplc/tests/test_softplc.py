@@ -15,6 +15,7 @@ from softplc import program, script  # noqa: E402
 from softplc.cpu import Cpu
 from softplc.extensions import Extension
 from softplc.instructions import Block
+from softplc.values import Unsupported
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
@@ -130,6 +131,11 @@ END_DATA_BLOCK
         self.assertEqual((1.5, 0xC0200000, 1.5, 0xC004000000000000), tuple(cpu.read(f'"B".{k}') for k in "rdlq"))
         self.assertAlmostEqual(0.1, cpu.read('"B".back'), places=7)
         self.assertEqual((7.0, 3), (cpu.read('"B".n'), cpu.read('"B".i')))  # numbers: converted, as before
+
+    def test_two_projects_in_one_folder_are_refused_by_name(self):
+        fc = 'FUNCTION "Twice" : Void\nBEGIN\nEND_FUNCTION\n'
+        with self.assertRaisesRegex(Unsupported, r"declared twice: Twice \(a\.scl and b\.scl\)"):
+            cpu_of({"a.scl": fc, "b.scl": fc, **main('"Twice"();')})
 
     def test_case_for_exit_repeat_and_arrays(self):
         cpu = self.run_body("""

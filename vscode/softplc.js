@@ -9,15 +9,15 @@ const readline = require("readline");
 
 const NONE = vscode.TreeItemCollapsibleState.None;
 const OPEN = vscode.TreeItemCollapsibleState.Expanded;
-const TESTS = "{**/tests/**/*.txt,**/tests/**/*.plctest,**/*.plctest}";
-const SKIP = "{**/.tia-sync/**,**/node_modules/**,**/.git/**}";
+const TESTS = "{**/tests/**/*.txt,**/*_test.txt,**/*.plctest}";
+const SKIP = "{**/.tia-sync/**,**/node_modules/**,**/.git/**,**/bin/**,**/obj/**}";  // bin, obj: a build's .txt lists
 
 function icon(name, color) {
   return color ? new vscode.ThemeIcon(name, new vscode.ThemeColor(color)) : new vscode.ThemeIcon(name);
 }
 
 class SoftPlc {
-  // deps: {start(args, env) -> child process, bridge(args, report) -> result, output}
+  // deps: {start(args, env) -> child process, bridge(args, report) -> result, output, memory: the workspace's state}
   constructor(deps) {
     this.deps = deps;
     this.serving = undefined;  // the child process of "softplc serve"
@@ -32,7 +32,22 @@ class SoftPlc {
     this.problems = vscode.languages.createDiagnosticCollection("softplc");
   }
 
-  root() { return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath; }
+  // the folder softplc runs: one project. The one chosen, else the folder that is open.
+  root() { return this.deps.memory.get("softplcFolder") || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath; }
+  tests() { return vscode.workspace.findFiles(new vscode.RelativePattern(this.root(), TESTS), SKIP, 200).then(found => found.map(u => u.fsPath).sort()); }
+
+  async choose() {
+    const picked = await vscode.window.showOpenDialog({ title: "Folder softplc runs: one project's sources and tag tables",
+      canSelectFiles: false, canSelectFolders: true, canSelectMany: false,
+      defaultUri: this.root() ? vscode.Uri.file(this.root()) : undefined });
+    if (!picked) return;
+    this.stop();
+    await this.deps.memory.update("softplcFolder", picked[0].fsPath);
+    this.checked = undefined;
+    this.results.clear();
+    this.problems.clear();
+    this.refresh();
+  }
   port() { return vscode.workspace.getConfiguration("tiaScl").get("softplcPort") || 4841; }
   refresh() { this.changed.fire(); }
   getTreeItem(item) { return item; }
@@ -51,8 +66,9 @@ class SoftPlc {
     }
     if (node) return [];
     if (!this.root()) return [row("Open a project folder", icon("folder"), "")];
-    this.scripts = (await vscode.workspace.findFiles(TESTS, SKIP, 200)).map(u => u.fsPath).sort();
-    const rows = [];
+    this.scripts = await this.tests();
+    const rows = [row(`Folder ${path.basename(this.root())}`, icon("folder-opened"), "change…",
+      { command: "tiaScl.softplcFolder", title: "Choose" }, { tooltip: `${this.root()}\nsoftplc loads every source and tag table under it. Click to choose another.` })];
     if (this.state === "running") {
       rows.push(row("RUN", icon("debug-start", "testing.iconPassed"), this.endpoint,
         { command: "tiaScl.softplcStop", title: "Stop" }, { tooltip: `${this.endpoint}\nclick: stop`, contextValue: "softplcRunning" }));
@@ -99,8 +115,8 @@ class SoftPlc {
 
   async test(uri) {
     const root = this.need();
-    const scripts = uri instanceof vscode.Uri ? [uri.fsPath] : (await vscode.workspace.findFiles(TESTS, SKIP, 200)).map(u => u.fsPath).sort();
-    if (!scripts.length) throw new Error("no test scripts: put them under tests/ (.txt or .plctest)");
+    const scripts = uri instanceof vscode.Uri ? [uri.fsPath] : await this.tests();
+    if (!scripts.length) throw new Error("no test scripts: put them under tests/ (.txt), or name them *_test.txt or *.plctest");
     for (const document of vscode.workspace.textDocuments)
       if (document.isDirty && scripts.includes(document.uri.fsPath)) await document.save();
     const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "softplc: running tests" },
@@ -186,9 +202,12 @@ function register(context, deps) {
   const command = (name, run) => context.subscriptions.push(vscode.commands.registerCommand(name, async (...args) => {
     try { return await run(...args); } catch (error) {
       deps.output.appendLine(error.message);
-      vscode.window.showErrorMessage(`softplc: ${error.message.split("\n")[0].slice(0, 300)}`);
+      const elsewhere = /declared twice|no blocks found/.test(error.message);  // the wrong folder
+      vscode.window.showErrorMessage(`softplc: ${error.message.split("\n")[0].slice(0, 300)}`,
+        ...(elsewhere ? ["Choose folder…"] : [])).then(pick => { if (pick) soft.choose(); });
     }
   }));
+  command("tiaScl.softplcFolder", () => soft.choose());
   command("tiaScl.softplcCheck", () => soft.check());
   command("tiaScl.softplcTest", uri => soft.test(uri));
   command("tiaScl.softplcStart", () => soft.start());
