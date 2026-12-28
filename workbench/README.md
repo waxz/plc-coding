@@ -2,6 +2,22 @@
 
 A single .NET Framework 4.8 executable over the installed TIA Portal V21 Openness API.
 
+## Bridge token and login
+
+With the bridge running (`.\scripts\start-bridge.ps1` from the repository root, in a window that stays open), copy its token on the TIA PC:
+
+```powershell
+Get-Content $env:LOCALAPPDATA\plc-coding\bridge.token | Set-Clipboard
+```
+
+Then log in, from `workbench\python`, and paste it at "bridge token" (Enter at the two CF Access prompts):
+
+```powershell
+py -m bridge login http://localhost:8765
+```
+
+"Actively refused it" (WinError 10061) means no bridge is running; the token is saved all the same. More: [token settings](../vscode/README.md#log-in-to-the-bridge-the-token).
+
 ## Build
 
 The full update and start, from the repository root (or `.\scripts\update.ps1`, which stops at a failure; see [the top-level README](../README.md#update-and-run-tia-pc)):

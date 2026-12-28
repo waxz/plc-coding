@@ -124,7 +124,7 @@ class HttpTia(RemoteTia):
                 said = ""
             raise TiaError(f"bridge: HTTP {error.code} {said}".strip(), 2 if error.code in (400, 403, 409) else 1) from None
         except (urllib.error.URLError, OSError) as error:
-            raise TiaError(f"bridge not reachable at {self.url}: {error}") from None
+            raise TiaError(f"bridge not reachable at {self.url}: {error}{credentials.not_running_hint(self.url)}") from None
 
     def _request(self, words):
         job = self._call("POST", "/v1/commands", {"words": [str(w) for w in words]})["id"]

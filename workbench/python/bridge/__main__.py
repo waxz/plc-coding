@@ -50,7 +50,7 @@ def check(url):
             print(f"HTTP {error.code}: {body[:200]}")
         return 1
     except (urllib.error.URLError, OSError) as error:
-        print(f"not reachable: {error}")
+        print(f"not reachable: {error}{credentials.not_running_hint(url)}")
         return 1
 
 

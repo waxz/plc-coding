@@ -37,6 +37,14 @@ def key(url):
     return f"{parsed.scheme}://{parsed.netloc}".lower()
 
 
+def not_running_hint(url):
+    """What to do when nothing answers at url; "" for a bridge on another machine."""
+    if urlparse(url.strip()).hostname not in ("localhost", "127.0.0.1"):
+        return ""
+    return ("\nNo bridge is running at this address. On the TIA PC, start it in a window of its own and leave that "
+            "window open:  .\\scripts\\start-bridge.ps1  (from the repository root)")
+
+
 def _read(file):
     if not file.exists():
         return {}
