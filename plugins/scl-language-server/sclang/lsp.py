@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
-from . import addresses, analyse, completion, ladder, navigate, references
+from . import addresses, analyse, completion, ladder, navigate, online, references
 from .symbols import Symbols
 from .project import Workspace
 
@@ -303,6 +303,14 @@ class Server:
         found = self._cursor(params)
         return found and completion.signature_help(self.workspace, *found[:4])
 
+    def monitor(self, params):
+        """What to watch for live values in the editor (sclang/online.py): SCL sources and LAD blocks."""
+        uri = params["textDocument"]["uri"]
+        path, text = path_of(uri), self.text_of(uri)
+        if path.suffix.lower() == ".xml":
+            return online.monitor_ladder(self.workspace, path, text.encode("utf-8"), params.get("instance"))
+        return online.monitor_source(self.workspace, path, text, params.get("instance"))
+
     def document_symbols(self, params):
         text = self.text_of(params["textDocument"]["uri"])
         lines = split(text)
@@ -388,6 +396,7 @@ class Server:
                                                                        params["item"]["name"], self.opened_texts())]
 
     REQUESTS = {"textDocument/completion": completion, "textDocument/signatureHelp": signature_help,
+                "sclang/monitor": monitor,
                 "textDocument/definition": definition, "textDocument/hover": hover,
                 "textDocument/documentSymbol": document_symbols, "sclang/outline": project_outline,
                 "textDocument/references": references, "workspace/symbol": workspace_symbols,

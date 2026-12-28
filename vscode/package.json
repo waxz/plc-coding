@@ -2,7 +2,7 @@
   "name": "tia-scl",
   "displayName": "TIA SCL",
   "description": "SCL colouring, go to definition, offline checks, and check and compile with TIA Portal",
-  "version": "0.31.1",
+  "version": "0.32.0",
   "publisher": "local",
   "private": true,
   "engines": {
@@ -345,10 +345,26 @@
         "title": "Make Tag Tables from CSV/Excel…",
         "category": "TIA SCL",
         "icon": "$(cloud-download)"
+      },
+      {
+        "command": "tiaScl.toggleOnline",
+        "title": "Monitor On/Off (values beside the code)",
+        "category": "TIA SCL",
+        "icon": "$(eye)"
+      },
+      {
+        "command": "tiaScl.stopOnline",
+        "title": "Stop Monitoring",
+        "category": "TIA SCL"
       }
     ],
     "menus": {
       "editor/title": [
+        {
+          "command": "tiaScl.toggleOnline",
+          "when": "editorLangId == scl",
+          "group": "navigation"
+        },
         {
           "command": "tiaScl.checkFile",
           "when": "editorLangId == scl",

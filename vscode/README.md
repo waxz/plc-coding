@@ -169,6 +169,17 @@ project settings beyond the CPU and interface.
 - **Without the editor:** `python -m tagtable import tags.xlsx -o tia-source/PLC_1/tags`, `python -m tagtable export tags/IO.xml -o io.csv`, `python -m tagtable check tags/*.xml`.
 - **Tested against TIA V21** (2026-12-28): a written table (comments, flags, a constant) imported into a project and exported again came back identical, and TIA's export is written back byte for byte.
 
+## Monitoring in the editor
+
+As TIA's monitor on/off, in both editors. It reads the data source chosen on the Monitor page (softplc until another is chosen) and never writes.
+
+- **SCL:** the eye button in the editor's title bar (**TIA SCL: Monitor On/Off**). Each line shows the values of what it reads and writes; a line with `IF`, `ELSIF`, `WHILE` or `UNTIL` starts with whether the condition is met.
+- **Ladder:** **Show Ladder**, then **Monitor** at the top. Green is power flow, dashed blue is none; a plain line means not known.
+- A function block is read through its instance data block; with several, you are asked which.
+- The status bar shows the data source, or why there are no values. Click it to stop.
+
+Not as in TIA: the values are those at the end of a cycle (a poll), not at the moment the line runs. Temporary variables, a function's parameters and indexes that are not numbers have no value to read. Power after an edge contact or a box output that cannot be read is not known.
+
 ## The ladder view
 
 Open a LAD block's `.xml` (under `blocks/`) and press **Show Ladder** in the editor's title bar, or right-click the file in the Explorer. The networks are drawn beside the XML: contacts, coils, OR branches, timers and calls with their parameters.

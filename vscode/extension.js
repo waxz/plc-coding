@@ -14,10 +14,12 @@ const reports = require("./report");
 const online = require("./online");
 const ladder = require("./ladder");
 const monitor = require("./monitor");
+const liveMonitor = require("./livemonitor");
 const softplc = require("./softplc");
 const tagtable = require("./tagtable");
 
 let audited, output, live, tiaProblems, server, refresh = () => {}, busy = false;
+let editorMonitor;  // livemonitor.js
 
 function tools() {
   const settings = vscode.workspace.getConfiguration("tiaScl");
@@ -880,6 +882,10 @@ function views(context) {
     vscode.commands.registerCommand("tiaScl.refreshStatus", () => plcStatus.refresh()));
   const soft = softplc.register(context, { start, bridge, output, memory: context.workspaceState });
   tagtable.register(context, { bridge, output });
+  // monitoring in the editors reads the Monitor's data source: softplc until another was chosen there
+  editorMonitor = liveMonitor.register(context, { start, output, memory: context.workspaceState,
+    request: (method, params) => server ? server.request(method, params) : Promise.resolve(null),
+    url: () => context.workspaceState.get("monitorConfig")?.url || `opc.tcp://127.0.0.1:${soft.port()}` });
   context.subscriptions.push(vscode.commands.registerCommand("tiaScl.openMonitor", () => monitor.open(context, {
     start, output, memory: context.workspaceState, root: () => soft.root(), bridgeUrl,
     softplcUrl: () => `opc.tcp://127.0.0.1:${soft.port()}`, plc: () => context.workspaceState.get("ip") || "",
@@ -961,7 +967,7 @@ function activate(context) {
     vscode.commands.registerCommand("tiaScl.showLadder", async uri => {
       const target = uri instanceof vscode.Uri ? uri : vscode.window.activeTextEditor?.document.uri;
       if (!target || !target.fsPath.toLowerCase().endsWith(".xml")) throw new Error("open a LAD/FBD block's .xml first");
-      return ladder.show(target, args => bridge(args, () => {}), output);
+      return ladder.show(target, args => bridge(args, () => {}), output, editorMonitor);
     }),
     vscode.commands.registerCommand("tiaScl.pushSettings", () => pushSettings(context)),
     vscode.commands.registerCommand("tiaScl.bridgeLogin", () => bridgeLogin()),

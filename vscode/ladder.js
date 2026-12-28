@@ -5,6 +5,57 @@ const vscode = require("vscode");
 
 const panels = new Map();  // file -> panel
 
+// ---- power flow: true, false or null (not known) before (.pin) and after (.pout) every element ----
+const and3 = (a, b) => a === false || b === false ? false : a === null || b === null ? null : true;
+const or3 = list => list.includes(true) ? true : list.includes(null) ? null : false;
+const not3 = a => a === null ? null : !a;
+const COMPARE = { Eq: (a, b) => a === b, Ne: (a, b) => a !== b, Gt: (a, b) => a > b, Lt: (a, b) => a < b,
+  Ge: (a, b) => a >= b, Le: (a, b) => a <= b };
+
+// value(text): what an operand holds (undefined: not known); output(node): a box's output that carries the power
+function power(node, input, value, output) {
+  node.pin = input;
+  const known = text => { const found = value(text); return found === undefined ? null : found; };
+  let out = input;
+  if (node.t === "series") for (const item of node.items) out = power(item, out, value, output);
+  else if (node.t === "parallel") out = or3(node.branches.map(b => power(b, input, value, output)));
+  else if (node.t === "contact") {
+    const held = known(node.operand);  // an edge contact's memory is not watched
+    out = and3(input, node.kind === "NO" ? held : node.kind === "NC" ? not3(held) : null);
+  } else if (node.t === "not") out = not3(input);
+  else if (node.t === "open") out = null;
+  else if (node.t === "box") {
+    if (COMPARE[node.name]) {
+      const [a, b] = node.inputs.map(([, text]) => known(text));
+      out = and3(input, a === null || b === null ? null : COMPARE[node.name](a, b));
+    } else if (node.eno && node.eno.toUpperCase() !== "ENO") out = output(node);
+  }
+  return node.pout = out;
+}
+const flow = state => state === true ? " on" : state === false ? " off" : "";
+
+// what the drawing reads from the PLC, and what an operand stands for in it
+function reading(plan, drawing) {
+  const named = text => plan.operands[text];
+  const outputName = node => {
+    const instance = node.instance && named(node.instance);
+    return instance ? `${instance.name}."${node.eno.toUpperCase()}"` : null;
+  };
+  const names = new Set(Object.values(plan.operands).filter(o => o.type).map(o => o.name));
+  const walk = node => {
+    if (!node) return;
+    if (node.t === "box" && node.eno && node.eno.toUpperCase() !== "ENO" && outputName(node)) names.add(outputName(node));
+    (node.items || node.branches || []).forEach(walk);
+  };
+  (drawing.blocks || []).forEach(b => b.networks.forEach(n => walk(n.tree)));
+  const literal = text => /^true$/i.test(text) ? true : /^false$/i.test(text) ? false : /^-?\d+(\.\d+)?$/.test(text) ? Number(text) : undefined;
+  return {
+    names: [...names],
+    value: values => text => named(text) ? values[named(text).name] : literal(text || ""),
+    output: values => node => { const found = values[outputName(node)]; return found === undefined ? null : !!found; },
+  };
+}
+
 // ---- layout: every element measures {w, h, f}; f is where the power line runs, from its top ----
 const CELL = { w: 96, h: 58, f: 36 };
 const LINK = 14;  // the margin a parallel needs for its vertical links
@@ -40,44 +91,47 @@ const cut = (text, n) => (text = String(text ?? "")).length > n ? text.slice(0, 
 function draw(node, x, y, marked, out) {
   const m = node.m, fy = y + m.f;
   const line = (x1, y1, x2, y2, cls = "w") => out.push(`<line class="${cls}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`);
+  const before = `w${flow(node.pin)}`, after = `w${flow(node.pout)}`, symbol = `s${flow(node.pout)}`;
+  // "name = value" of an operand while monitoring; a Bool is shown by the colour
+  const live = written => node.live?.(written) ?? "";
   const text = (tx, ty, value, cls, anchor = "middle", full) =>
     out.push(`<text class="${cls}" x="${tx}" y="${ty}" text-anchor="${anchor}">${full ? `<title>${esc(full)}</title>` : ""}${esc(value)}</text>`);
   const open = `<g class="el${marked.has(node.uid) ? " bad" : ""}" data-line="${node.line || 0}">`;
   switch (node.t) {
     case "series": {
-      if (!node.items.length) { line(x, fy, x + m.w, fy); return; }
+      if (!node.items.length) { line(x, fy, x + m.w, fy, before); return; }
       let cx = x;
       for (const item of node.items) { draw(item, cx, fy - item.m.f, marked, out); cx += item.m.w; }
       return;
     }
     case "parallel": {
       let by = y, last = fy;
-      line(x, fy, x + LINK, fy);
-      line(x + m.w - LINK, fy, x + m.w, fy);
+      line(x, fy, x + LINK, fy, before);
+      line(x + m.w - LINK, fy, x + m.w, fy, after);
       for (const branch of node.branches) {
         draw(branch, x + LINK, by, marked, out);
         const bf = by + branch.m.f;
-        line(x + LINK + branch.m.w, bf, x + m.w - LINK, bf);
+        line(x + LINK + branch.m.w, bf, x + m.w - LINK, bf, `w${flow(branch.pout)}`);
         last = bf;
         by += branch.m.h;
       }
-      line(x + LINK, fy, x + LINK, last);
-      line(x + m.w - LINK, fy, x + m.w - LINK, last);
+      line(x + LINK, fy, x + LINK, last, before);
+      line(x + m.w - LINK, fy, x + m.w - LINK, last, after);
       return;
     }
     case "contact": case "coil": {
       out.push(open);
       const cx = x + m.w / 2;
-      line(x, fy, cx - 14, fy);
-      line(cx + 14, fy, x + m.w, fy);
+      line(x, fy, cx - 14, fy, before);
+      line(cx + 14, fy, x + m.w, fy, after);
       if (node.t === "contact") {
-        line(cx - 14, fy - 12, cx - 14, fy + 12, "s");
-        line(cx + 14, fy - 12, cx + 14, fy + 12, "s");
-        if (node.kind === "NC") line(cx - 9, fy + 10, cx + 9, fy - 10, "s");
+        line(cx - 14, fy - 12, cx - 14, fy + 12, symbol);
+        line(cx + 14, fy - 12, cx + 14, fy + 12, symbol);
+        if (node.kind === "NC") line(cx - 9, fy + 10, cx + 9, fy - 10, symbol);
         if (node.kind === "P" || node.kind === "N") text(cx, fy + 5, node.kind, "k");
       } else {
-        out.push(`<path class="s" d="M${cx - 8} ${fy - 12} Q${cx - 16} ${fy} ${cx - 8} ${fy + 12}"/>`);
-        out.push(`<path class="s" d="M${cx + 8} ${fy - 12} Q${cx + 16} ${fy} ${cx + 8} ${fy + 12}"/>`);
+        out.push(`<path class="${symbol}" d="M${cx - 8} ${fy - 12} Q${cx - 16} ${fy} ${cx - 8} ${fy + 12}"/>`);
+        out.push(`<path class="${symbol}" d="M${cx + 8} ${fy - 12} Q${cx + 16} ${fy} ${cx + 8} ${fy + 12}"/>`);
         if (node.kind !== "=") text(cx, fy + 5, node.kind, "k");
       }
       text(cx, y + 14, cut(node.operand || "???", 15), node.operand ? "op" : "op missing", "middle", node.operand);
@@ -87,7 +141,7 @@ function draw(node, x, y, marked, out) {
     }
     case "not": {
       out.push(open);
-      line(x, fy, x + 12, fy); line(x + m.w - 12, fy, x + m.w, fy);
+      line(x, fy, x + 12, fy, before); line(x + m.w - 12, fy, x + m.w, fy, after);
       out.push(`<rect class="s" x="${x + 12}" y="${fy - 10}" width="${m.w - 24}" height="20" rx="3"/>`);
       text(x + m.w / 2, fy + 4, "NOT", "k small");
       out.push(`<rect class="hit" x="${x}" y="${y}" width="${m.w}" height="${m.h}"/></g>`);
@@ -101,8 +155,8 @@ function draw(node, x, y, marked, out) {
     case "box": {
       out.push(open);
       const left = x + 125, right = x + m.w - 125, top = y + 22, rows = m.h - 22 - 12;
-      line(x, fy, left, fy);
-      line(right, fy, x + m.w, fy);
+      line(x, fy, left, fy, before);
+      line(right, fy, x + m.w, fy, after);
       if (node.instance) text((left + right) / 2, y + 14, cut(node.instance, 22), "op", "middle", node.instance);
       out.push(`<rect class="box" x="${left}" y="${top}" width="${right - left}" height="${rows}" rx="2"/>`);
       text((left + right) / 2, top + 15, cut(node.name, 16), "name", "middle", node.name);
@@ -112,13 +166,13 @@ function draw(node, x, y, marked, out) {
         const py = fy + (n + 1) * ROW;
         line(left - 10, py, left, py);
         text(left + 4, py + 4, pin, "pin", "start");
-        text(left - 13, py + 4, cut(value || "…", 13), value ? "op" : "op missing", "end", value);
+        text(left - 13, py + 4, cut(value || "…", 13) + live(value), value ? "op" : "op missing", "end", value);
       });
       node.outputs.forEach(([pin, value], n) => {
         const py = fy + (n + 1) * ROW;
         line(right, py, right + 10, py);
         text(right - 4, py + 4, pin, "pin", "end");
-        text(right + 13, py + 4, cut(value || "…", 13), value ? "op" : "op missing", "start", value);
+        text(right + 13, py + 4, cut(value || "…", 13) + live(value), value ? "op" : "op missing", "start", value);
       });
       out.push(`<rect class="hit" x="${left}" y="${top}" width="${right - left}" height="${rows}"/></g>`);
       return;
@@ -126,10 +180,19 @@ function draw(node, x, y, marked, out) {
   }
 }
 
-function svg(tree, marked) {
+function svg(tree, marked, live) {
   measure(tree);
+  if (live) {
+    power(tree, true, live.value, live.output);
+    const shown = text => { const v = live.value(text); return typeof v === "number" && !/^-?[\d.]+$/.test(text) ? ` = ${Number(v.toPrecision(7))}` : ""; };
+    const give = node => { node.live = shown; (node.items || node.branches || []).forEach(give); };
+    give(tree);
+  } else {
+    const clear = node => { delete node.pin; delete node.pout; delete node.live; (node.items || node.branches || []).forEach(clear); };
+    clear(tree);
+  }
   const out = [], rail = 10, width = tree.m.w + rail + 24, height = tree.m.h + 8;
-  out.push(`<line class="rail" x1="${rail}" y1="2" x2="${rail}" y2="${height - 2}"/>`);
+  out.push(`<line class="rail${live ? " on" : ""}" x1="${rail}" y1="2" x2="${rail}" y2="${height - 2}"/>`);
   draw(tree, rail, 4, marked, out);
   return `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${out.join("")}</svg>`;
 }
@@ -196,6 +259,10 @@ svg { display: block; font-family: var(--vscode-editor-font-family); font-size: 
 .w, .s, .rail { stroke: var(--vscode-foreground); stroke-width: 1.5; fill: none; }
 .rail { stroke-width: 3; }
 .dashed { stroke-dasharray: 3 3; opacity: .6; }
+.w.on, .s.on, .rail.on { stroke: var(--vscode-testing-iconPassed, #1b1); stroke-width: 2.5; }
+.w.off, .s.off { stroke: var(--vscode-textLink-foreground, #25e); stroke-dasharray: 6 4; }
+.bar { position: sticky; top: 0; background: var(--vscode-editor-background); padding: 6px 0; display: flex; gap: 10px; align-items: center; }
+.bar button { color: var(--vscode-button-foreground); background: var(--vscode-button-background); border: none; padding: 4px 10px; cursor: pointer; }
 .box { fill: var(--vscode-editorWidget-background, transparent); stroke: var(--vscode-foreground); stroke-width: 1.5; }
 text { fill: var(--vscode-foreground); }
 .op { fill: var(--vscode-textLink-foreground); }
@@ -208,19 +275,29 @@ text { fill: var(--vscode-foreground); }
 .el:hover .s, .el:hover .box { stroke: var(--vscode-focusBorder); stroke-width: 2.5; }
 .bad .s, .bad .box { stroke: var(--vscode-errorForeground); stroke-width: 2.5; }
 </style></head><body>
+<div class="bar"><button id="monitor">👓 Monitor</button><span id="state"></span></div>
 ${body}
 <p class="ro">Read only: drawn from ${esc(require("path").basename(file))}. Change the block in TIA Portal and pull, or edit the XML. Click an element to see it in the XML.</p>
 <script>
 const vscode = acquireVsCodeApi();
+addEventListener("message", ({ data: m }) => {
+  if (m.nets) document.querySelectorAll(".net").forEach((net, n) => { if (m.nets[n] !== null) net.innerHTML = m.nets[n]; });
+  if (m.state !== undefined) {
+    document.getElementById("state").textContent = m.state;
+    document.getElementById("monitor").textContent = m.on ? "■ Stop monitoring" : "👓 Monitor";
+  }
+});
+vscode.postMessage({ ready: true });
 document.addEventListener("click", event => {
+  if (event.target.id === "monitor") return vscode.postMessage({ monitor: true });
   const at = event.target.closest("[data-line]");
   if (at && +at.dataset.line) vscode.postMessage({ line: +at.dataset.line });
 });
 </script></body></html>`;
 }
 
-// show(uri, run): run(args) gives the helper's result (vscode_bridge.py, run here, no TIA)
-async function show(uri, run, output) {
+// show(uri, run): run(args) gives the helper's result (vscode_bridge.py, run here, no TIA); live: livemonitor.js
+async function show(uri, run, output, live) {
   const file = uri.fsPath;
   let panel = panels.get(file);
   if (panel) panel.reveal(vscode.ViewColumn.Beside, true);
@@ -228,8 +305,30 @@ async function show(uri, run, output) {
     panel = vscode.window.createWebviewPanel("tiaScl.ladder", `Ladder: ${require("path").basename(file, ".xml")}`,
       { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true }, { enableScripts: true });
     panels.set(file, panel);
-    panel.onDidDispose(() => { panels.delete(file); subscriptions.forEach(s => s.dispose()); });
+    panel.onDidDispose(() => { panels.delete(file); live?.remove(file); subscriptions.forEach(s => s.dispose()); });
     panel.webview.onDidReceiveMessage(async message => {
+      if (message.ready && panel.monitoring) panel.refresh?.();
+      if (message.monitor) {
+        if (panel.monitoring) return live.remove(file);
+        let read;
+        const plan = await live.ladder(uri, found => (read = reading(found, panel.drawing)).names, values => {
+          if (values === undefined) {  // stopped: the plain drawing again
+            panel.monitoring = false;
+            panel.webview.postMessage({ state: "", on: false, nets: nets(panel.drawing) });
+            return;
+          }
+          panel.monitoring = true;
+          panel.refresh = () => update(values);
+          update(values);
+        });
+        function update(values) {
+          if (values === null) return panel.webview.postMessage({ state: "no values: see the status bar", on: true, nets: nets(panel.drawing) });
+          panel.webview.postMessage({ state: "power flow from the data source (end of cycle)", on: true,
+            nets: nets(panel.drawing, { value: read.value(values), output: read.output(values) }) });
+        }
+        if (!plan) panel.monitoring = false;
+        return;
+      }
       if (!message.line) return;
       const document = await vscode.workspace.openTextDocument(uri);
       const editor = await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.One, preserveFocus: false });
@@ -247,6 +346,7 @@ async function show(uri, run, output) {
   async function paint() {
     try {
       const drawing = await run(["ladder", "--file", file]);
+      panel.drawing = drawing;
       panel.webview.html = page(file, drawing, vscode.languages.getDiagnostics(uri));
     } catch (error) {
       output?.appendLine(error.message);
@@ -257,4 +357,9 @@ async function show(uri, run, output) {
   return panel;
 }
 
-module.exports = { show, page, svg, measure };
+// one picture per network, in the page's order (null: a network without a drawing)
+function nets(drawing, live) {
+  return (drawing?.blocks || []).flatMap(b => b.networks.map(n => n.tree ? svg(n.tree, new Set(), live) : null));
+}
+
+module.exports = { show, page, svg, measure, power, reading, nets };
