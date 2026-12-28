@@ -249,7 +249,7 @@ def tag_table(arguments):
     """The editor's tag table page: read, check against the PLC's other tables, save as TIA's XML, import CSV
     or Excel, export CSV. Changes nothing but the file it is asked to save."""
     import tagtable
-    from sclang.parser import ELEMENTARY
+    from sclang import addresses as sclang_addresses
 
     def others(path):
         """The rows of the other tag tables beside it (one PLC's tags folder)."""
@@ -271,22 +271,29 @@ def tag_table(arguments):
         return {"tables": [{"name": name or Path(arguments.source).stem, "rows": rows,
                             "findings": tagtable.check(rows)} for name, rows in tables.items()]}
     path = Path(arguments.file) if arguments.file else None
+    types = tagtable.udts(tagtable.udt_folder(path)) if path and arguments.action in ("read", "check", "save") else {}
+
+    def judged(rows):
+        beside = others(path)
+        return {"findings": tagtable.check(rows, beside, types), "spots": tagtable.spots(rows, beside, types)}
+
     if arguments.action == "read":
         name, rows = tagtable.read(path) if path and path.is_file() else (path.stem if path else "Tag table", [])
-        return {"name": name, "rows": rows, "findings": tagtable.check(rows, others(path)),
-                "types": sorted(set(ELEMENTARY.values()) - {"Void"})}
+        return {"name": name, "rows": rows, **judged(rows), "types": tagtable.TAG_TYPES,
+                "sizes": {t: sclang_addresses.TYPE_BITS[t.upper()] for t in tagtable.TAG_TYPES},
+                "udts": [u for u in types.values()]}
     if arguments.action == "export":
         name, rows = tagtable.read(path)
         Path(arguments.to).write_text(tagtable.export_csv(name, rows), encoding="utf-8-sig")
         return {"written": arguments.to, "count": len(rows)}
     rows = rows_given()
-    findings = tagtable.check(rows, others(path))
+    judgement = judged(rows)
     if arguments.action == "check":
-        return {"findings": findings}
+        return judgement
     name = arguments.name or (tagtable.read(path)[0] if path.is_file() else path.stem)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(tagtable.write(name, rows), encoding="utf-8", newline="\n")
-    return {"saved": str(path), "name": name, "count": len(rows), "findings": findings}
+    return {"saved": str(path), "name": name, "count": len(rows), **judgement}
 
 
 def softplc_package():

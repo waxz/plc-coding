@@ -4,10 +4,11 @@
 
 Rules (S7-1200/1500): a bit address has a bit 0..7 and fits Bool only; B, W, D and L addresses are
 8, 16, 32 and 64 bits wide and fit a data type of that width. Measured against TIA: not yet; the
-widths are those of the TIA help's data type pages.
+widths are those of the TIA help's data type pages. A 64-bit tag in I, Q or M is also written with a
+bit address at a byte's start (%M10.0), as a PLC data type is.
 """
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 WIDTH = {"X": 1, "": 1, "B": 8, "W": 16, "D": 32, "L": 64}
 TYPE_BITS = {
@@ -69,12 +70,20 @@ def read(text):
     return Address(area, int(number), byte * 8, WIDTH[size], peripheral), None
 
 
+def span(type_name, address):
+    """The memory a tag of this type at this address takes: a 64-bit one written %M10.0 takes 64 bits."""
+    if address is not None and address.bits == 1 and address.first % 8 == 0 \
+            and TYPE_BITS.get((type_name or "").strip().upper()) == 64:
+        return replace(address, bits=64)
+    return address
+
+
 def fits(type_name, address):
     """None when the data type fits the address, else what is wrong. Unknown types are not judged."""
     wanted = TYPE_BITS.get((type_name or "").strip().upper())
     if wanted is None or address is None:
         return None
-    if wanted == address.bits:
+    if wanted == span(type_name, address).bits:
         return None
     shown = "a bit" if address.bits == 1 else f"{address.bits} bits"
     return f"{type_name} is {'a bit' if wanted == 1 else f'{wanted} bits'} wide, but the address is {shown}"
@@ -108,6 +117,7 @@ def table_findings(data):
         wrong = fits(type_name, where)
         if wrong:
             findings.append({"line": line, "column": 1, "severity": "error", "message": f'"{name}" ({written}): {wrong}'})
+        where = span(type_name, where)
         other = next((t for t in taken if where.overlaps(t[0]) and t[1] != name), None)
         if other:
             findings.append({"line": line, "column": 1, "severity": "warning",

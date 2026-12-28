@@ -167,5 +167,36 @@ class Checks(unittest.TestCase):
         self.assertEqual([(6, "name", "warning")], [(r, f, s) for r, f, s, _ in found])  # "Counter": only in quotes
 
 
+class Memory(unittest.TestCase):
+    UDT = 'TYPE "User_data_type_1"\nVERSION : 0.1\n   STRUCT\n      a : Bool;\n      b : Real;\n      c : Array[0..1] of Bool;\n   END_STRUCT;\n\nEND_TYPE\n'
+
+    def types(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "t.udt").write_text(self.UDT, encoding="utf-8")
+            return tagtable.udts(folder)
+
+    def test_a_udt_lies_as_tia_shows_it(self):
+        udt = self.types()["USER_DATA_TYPE_1"]
+        # TIA's tag table, for a tag at %I2.0: a %I2.0, b %ID4, c %I8.0
+        self.assertEqual([("a", 0), ("b", 16), ("c", 48)], [(m["name"], m["offset"]) for m in udt["members"]])
+        self.assertEqual(64, udt["bits"])
+
+    def test_every_row_of_an_overlap_is_told(self):
+        rows = [{"name": "U", "type": '"User_data_type_1"', "address": "%I2.0"},
+                {"name": "Inside", "type": "Bool", "address": "%I9.0"},
+                {"name": "Long", "type": "LReal", "address": "%M0.0"},
+                {"name": "Reg", "type": "Int", "address": "%MW6"},
+                {"name": "Free", "type": "Int", "address": "%MW8"}]
+        found = tagtable.check(rows, types=self.types())
+        self.assertEqual({(n, "address", "warning") for n in (0, 1, 2, 3)},
+                         {(f["row"], f["field"], f["severity"]) for f in found})
+
+    def test_types_that_do_not_belong_are_said(self):
+        found = tagtable.check([{"name": "S", "type": "String", "address": "%MB0"},
+                                {"name": "N", "type": '"Missing"', "address": "%M4.0"},
+                                {"name": "H", "type": '"User_data_type_1"', "address": "%MW20"}], types=self.types())
+        self.assertLessEqual({(0, "type"), (1, "type"), (2, "address")}, {(f["row"], f["field"]) for f in found})
+
+
 if __name__ == "__main__":
     unittest.main()

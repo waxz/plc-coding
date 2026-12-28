@@ -125,7 +125,10 @@ def load(*paths, numbers=None):
                 if found is None:
                     program.problems.append(f"tag {name}: {problem or 'no address'}")
                     continue
-                program.tags[name.upper()] = Tag(name, type_ or "", found)
+                if (type_ or "").startswith('"'):
+                    program.problems.append(f"tag {name}: a tag of a PLC data type is not run")
+                    continue
+                program.tags[name.upper()] = Tag(name, type_ or "", addresses.span(type_, found))
             continue
         try:
             blocks = ladder.read(data)

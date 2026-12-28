@@ -140,6 +140,11 @@ project settings beyond the CPU and interface.
   - names TIA reserves.
 
   **Save** (or Ctrl+S) writes the XML in exactly the shape TIA exports, so a pull afterwards shows no difference. **Add from CSV/Excel…** appends rows; **Export CSV…** writes TIA's Excel columns.
+- **Data types:** the list under the field offers the elementary types a tag can have (bit strings, integers, Real and LReal, characters, time and date types) and the PLC data types (`.udt`) of the folder. `String`, `WString`, `DTL` and `Date_And_Time` are warned about: use them in a data block.
+- **Addresses follow the type:** changing the type keeps the byte and changes the width (`%MD10` to Bool is `%M10.0`). Type just `I`, `Q` or `M` in the address for the next free place; **Add tag** proposes one. 64-bit types and PLC data types are written `%M10.0`.
+- **Overlaps:** every tag that shares memory is warned about, naming the others, across the tables of the folder.
+- **PLC data type tags:** ▸ beside the row number shows the members and where each lies (standard access layout).
+- **Assignment list:** below the table, like TIA's: each used byte of inputs, outputs and bit memory, with its bits and B, W, DWORD, LWORD columns; this table, the other tables, and shared memory in red. Timers and counters are not listed.
 - **Make Tag Tables from CSV/Excel…** (command palette, or right-click a `.csv`/`.xlsx`) makes one tag table per `Path` column value, in `tia-source/<PLC>/tags/`. It understands the columns of TIA's own Excel export (Name, Path, Data Type, Logical Address, Comment, Hmi Visible, Hmi Accessible, Hmi Writeable) and simpler ones (Tag, Type, Address, Description). A row with a Value and no address becomes a user constant; `I0.0` without the `%` is accepted.
 - **New Tag Table…** makes an empty one.
 - **Without the editor:** `python -m tagtable import tags.xlsx -o tia-source/PLC_1/tags`, `python -m tagtable export tags/IO.xml -o io.csv`, `python -m tagtable check tags/*.xml`.

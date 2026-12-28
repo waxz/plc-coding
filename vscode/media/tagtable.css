@@ -1,0 +1,43 @@
+body { font-family: var(--vscode-font-family); color: var(--vscode-foreground); background: var(--vscode-editor-background); padding: 8px 16px 40px; }
+header { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0 10px; }
+header h1 { font-size: 1.1em; margin: 0 12px 0 0; }
+input[type=text] { font-family: var(--vscode-editor-font-family); font-size: 0.95em; color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, #8885); padding: 2px 4px; width: 100%; box-sizing: border-box; }
+#tablename { width: 18em; }
+button { color: var(--vscode-button-foreground); background: var(--vscode-button-background); border: none; padding: 4px 10px; cursor: pointer; }
+button.secondary { color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
+table { border-collapse: collapse; }
+#tags { width: 100%; }
+#tags th { text-align: left; font-weight: 600; font-size: 0.9em; padding: 4px; border-bottom: 1px solid var(--vscode-panel-border, #8884); }
+#tags td { padding: 2px 4px; border-bottom: 1px solid var(--vscode-panel-border, #8882); vertical-align: middle; }
+td.n { opacity: 0.6; width: 3em; text-align: right; font-size: 0.85em; white-space: nowrap; }
+td.n button { background: transparent; color: inherit; padding: 0 3px; }
+tr.member td { opacity: 0.75; font-family: var(--vscode-editor-font-family); font-size: 0.9em; }
+td.flag { width: 2.2em; text-align: center; }
+td.error input { border-color: var(--vscode-inputValidation-errorBorder, #f14c4c); }
+td.warning input { border-color: var(--vscode-inputValidation-warningBorder, #cca700); }
+#status { margin-left: auto; opacity: 0.8; font-size: 0.9em; }
+#findings { margin-top: 12px; font-size: 0.9em; }
+#findings div { padding: 2px 6px; border-left: 3px solid; margin: 2px 0; cursor: pointer; }
+#findings .error { border-color: var(--vscode-errorForeground); }
+#findings .warning { border-color: var(--vscode-editorWarning-foreground); }
+.dirty { color: var(--vscode-editorWarning-foreground); }
+#suggest { position: fixed; z-index: 10; overflow: auto; background: var(--vscode-dropdown-background, #fff); color: var(--vscode-dropdown-foreground, inherit);
+  border: 1px solid var(--vscode-dropdown-border, #8886); box-shadow: 0 2px 8px #0004; font-family: var(--vscode-editor-font-family); }
+#suggest div { padding: 2px 8px; cursor: pointer; white-space: nowrap; }
+#suggest div.on { background: var(--vscode-list-activeSelectionBackground, #0a66c2); color: var(--vscode-list-activeSelectionForeground, #fff); }
+
+/* the assignment list */
+details { margin-top: 18px; } summary { cursor: pointer; font-weight: 600; }
+#assignment { display: flex; gap: 20px; flex-wrap: wrap; align-items: flex-start; margin-top: 8px; }
+#assignment h2 { font-size: 0.95em; margin: 0 0 4px; }
+#assignment .scroll { max-height: 420px; overflow: auto; }
+#assignment th, #assignment td { border: 1px solid var(--vscode-panel-border, #8886); height: 20px; min-width: 20px; padding: 0 4px; text-align: center; font-size: 0.85em; }
+#assignment th { position: sticky; top: 0; background: var(--vscode-editorWidget-background, #eee); }
+#assignment td.byte { text-align: left; min-width: 52px; }
+#assignment td.wide { min-width: 52px; }
+#assignment td.used { background: color-mix(in srgb, var(--vscode-button-background, #0a66c2) 55%, transparent); }
+#assignment td.other { background: color-mix(in srgb, var(--vscode-button-background, #0a66c2) 22%, transparent); }
+#assignment td.clash { background: color-mix(in srgb, var(--vscode-errorForeground, #e33) 60%, transparent); }
+#assignment tr.gap td { border-left: 0; border-right: 0; height: 6px; }
+.legend span { display: inline-block; width: 11px; height: 11px; margin: 0 4px 0 12px; vertical-align: -1px; }

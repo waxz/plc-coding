@@ -80,6 +80,7 @@ def audit(roots):
                 if wrong:
                     findings.append({"file": str(path), "line": line, "column": 1, "severity": "error",
                                      "message": f'"{name}" ({address}): {wrong}'})
+                where = addresses.span(type_name, where)
                 taken = memory.setdefault(scope(path), [])
                 other = next((t for t in taken if where.overlaps(t[0]) and t[1] != name), None)
                 if other:

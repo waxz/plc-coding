@@ -19,11 +19,12 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 from xml.sax.saxutils import escape
 
 from sclang import addresses
-from sclang.parser import ELEMENTARY
+from sclang.parser import ELEMENTARY, Parser
 from sclang.semantics import NOT_ALONE, REFUSED_TAG
 
 CULTURE = "en-US"
@@ -267,10 +268,152 @@ def export_csv(name, rows):
     return out.getvalue()
 
 
+# ---- data types and memory ----
+TAG_TYPES = ("Bool Byte Word DWord LWord SInt Int DInt LInt USInt UInt UDInt ULInt Real LReal Char WChar "
+             "Time LTime S5Time Date Time_Of_Day LTime_Of_Day LDT").split()  # what a PLC tag can be, besides a UDT
+NOT_FOR_TAGS = ("STRING", "WSTRING", "DTL", "DATE_AND_TIME")
+
+
+def udt_folder(table_path):
+    """Where a tag table's PLC data types are: the folder above tags/, else the table's own."""
+    parent = Path(table_path).parent
+    return parent.parent if parent.name.lower() == "tags" else parent
+
+
+def udts(folder):
+    """{NAME: {name, bits, members: [{name, type, offset, bits}]}} of the .udt and .scl sources under the folder,
+    laid out as a tag of that type lies in I, Q or M (standard access). A UDT with a member whose size is not
+    known has bits None."""
+    blocks = {}
+    for path in sorted(Path(folder).rglob("*")) if folder and Path(folder).is_dir() else []:
+        if path.suffix.lower() not in (".udt", ".scl") or {"bin", "obj", "node_modules"} & set(path.parts):
+            continue
+        try:
+            for block in Parser(path.read_text(encoding="utf-8-sig", errors="replace")).blocks():
+                if block.kind == "UDT" and getattr(block, "type", None):
+                    blocks.setdefault(block.name.upper(), block)
+        except (OSError, RecursionError):
+            continue
+    made = {}
+
+    def size(type_, offset, path, members, seen):
+        """(start, width in bits) of one value placed at or after offset; None when not known."""
+        def note(start, width, shown):
+            if path:
+                members.append({"name": path, "type": shown, "offset": start, "bits": width})
+
+        def word(at):
+            return (at + 15) // 16 * 16
+
+        if isinstance(type_, str):
+            key, length = type_.upper(), getattr(type_, "length", None)
+            if key in ("STRING", "WSTRING"):
+                length = 254 if length is None else length
+                width = (length + 2) * 8 if key == "STRING" else (length + 2) * 16
+                start = word(offset)
+            else:
+                width = {"DTL": 96, "DATE_AND_TIME": 64}.get(key) or addresses.TYPE_BITS.get(key)
+                if width is None:
+                    return None
+                start = offset if width == 1 else (offset + 7) // 8 * 8 if width == 8 else word(offset)
+            note(start, width, str(type_))
+            return start, width
+        if not isinstance(type_, tuple):
+            return None
+        start = word(offset)
+        if type_[0] == "named":
+            inner = blocks.get(type_[1].upper())
+            if inner is None or inner.name.upper() in seen:
+                return None
+            note(start, 0, f'"{inner.name}"')
+            row = members[-1] if path else None
+            placed = size(inner.type, start, path and path + ".", members, seen | {inner.name.upper()}) \
+                if inner.type[0] != "struct" else struct(inner.type[1], start, path, members, seen | {inner.name.upper()})
+            if placed is None:
+                return None
+            if row:
+                row["bits"] = placed[1]
+            return start, placed[1]
+        if type_[0] == "struct":
+            note(start, 0, "Struct")
+            row = members[-1] if path else None
+            placed = struct(type_[1], start, path, members, seen)
+            if placed and row:
+                row["bits"] = placed[1]
+            return placed
+        _, element, bounds = type_
+        if not bounds or None in bounds:
+            return None
+        shown = "Array[" + ", ".join(f"{low}..{high}" for low, high in bounds) + "] of " + \
+            (str(element) if isinstance(element, str) else f'"{element[1]}"' if element[0] == "named" else "Struct")
+        note(start, 0, shown)
+        row = members[-1] if path else None
+        count, inner = 1, bounds[-1][1] - bounds[-1][0] + 1
+        for low, high in bounds:
+            count *= max(0, high - low + 1)
+        if count > 4096:
+            return None
+        at = start
+        for n in range(count):
+            if n and inner and n % inner == 0 and len(bounds) > 1:
+                at = word(at)
+            placed = size(element, at, "", members, seen)
+            if placed is None:
+                return None
+            at = placed[0] + placed[1]
+        width = word(at) - start
+        if row:
+            row["bits"] = width
+        return start, width
+
+    def struct(fields, start, path, members, seen):
+        at = start
+        for var in fields.values():
+            placed = size(var.type, at, f"{path.rstrip('.')}.{var.name}" if path else var.name, members, seen)
+            if placed is None:
+                return None
+            at = placed[0] + placed[1]
+        return start, (at - start + 15) // 16 * 16
+
+    for key, block in blocks.items():
+        members = []
+        placed = struct(block.type[1], 0, "", members, {key}) if block.type[0] == "struct" else None
+        made[key] = {"name": block.name, "bits": placed[1] if placed else None, "members": members if placed else []}
+    return made
+
+
+def occupied(kind, address_text, types=None):
+    """(Address as written, the memory the tag takes) or (None, None)."""
+    where, _ = addresses.read(str(address_text))
+    if where is None:
+        return None, None
+    kind = str(kind).strip()
+    if kind.startswith('"'):
+        udt = (types or {}).get(kind.strip('"').upper())
+        if udt and udt["bits"] and where.bits == 1 and where.first % 8 == 0:
+            return where, replace(where, bits=udt["bits"])
+        return where, where
+    return where, addresses.span(kind, where)
+
+
+def spots(rows, others=(), types=None):
+    """Where the tags lie, for the assignment list: [{row (None: another table), name, type, address, area,
+    first, bits}]."""
+    found = []
+    for n, row in [*((None, r) for r in others), *enumerate(rows)]:
+        if row.get("constant"):
+            continue
+        _, taken = occupied(row.get("type", ""), row.get("address", ""), types)
+        if taken is not None and taken.area != "DB":
+            found.append({"row": n, "name": row.get("name", ""), "type": row.get("type", ""),
+                          "address": row.get("address", ""), "area": taken.area, "first": taken.first, "bits": taken.bits})
+    return found
+
+
 # ---- checks ----
-def check(rows, others=()):
+def check(rows, others=(), types=None):
     """[{row, field, severity, message}]: rows are indexed from 0. others: rows of the PLC's other tables
-    (names and addresses must not clash with them)."""
+    (names and addresses must not clash with them). types: udts() of the PLC, to size and check them."""
     found = []
 
     def say(row, field, message, severity="error"):
@@ -279,9 +422,9 @@ def check(rows, others=()):
     seen, taken = {}, []
     for other in others:
         seen.setdefault(other.get("name", "").upper(), ("other", other.get("name")))
-        where, _ = addresses.read(other.get("address", ""))
-        if where is not None:
-            taken.append((where, other.get("name"), other.get("address"), "another table"))
+        _, span = occupied(other.get("type", ""), other.get("address", ""), types)
+        if span is not None:
+            taken.append((span, None, f'"{other.get("name")}" ({other.get("address")}, another table)'))
     for n, row in enumerate(rows):
         name = str(row.get("name", "")).strip()
         if not name:
@@ -304,6 +447,11 @@ def check(rows, others=()):
             say(n, "type", "a data type is needed")
         elif kind.upper() not in ELEMENTARY and not kind.startswith('"'):
             say(n, "type", f"{kind} is not an elementary data type (a PLC data type is written in quotes)", "warning")
+        elif kind.upper() in NOT_FOR_TAGS and not row.get("constant"):
+            say(n, "type", f"{kind} has no fixed place in %I, %Q or %M: use it in a data block", "warning")
+        udt = types.get(kind.strip('"').upper()) if kind.startswith('"') and types is not None else None
+        if kind.startswith('"') and types is not None and udt is None:
+            say(n, "type", f"no PLC data type {kind} in this folder", "warning")
         if row.get("constant"):
             if not str(row.get("value", "")).strip():
                 say(n, "value", "a constant needs a value")
@@ -322,14 +470,20 @@ def check(rows, others=()):
         if where.area == "DB":
             say(n, "address", "a PLC tag lives in %I, %Q or %M, not in a DB")
             continue
+        if kind.startswith('"') and (where.bits != 1 or where.first % 8):
+            say(n, "address", f"a PLC data type starts at a byte: write %{where.area}{where.first // 8}.0")
         wrong = addresses.fits(kind, where)
         if wrong:
             say(n, "address", wrong)
-        other = next((t for t in taken if where.overlaps(t[0])), None)
-        if other:
-            say(n, "address", f'{address} shares memory with "{other[1]}" ({other[2]}'
-                              + (", " + other[3] if len(other) > 3 else "") + "): writing one changes the other", "warning")
-        taken.append((where, name, address))
+        taken.append((occupied(kind, address, types)[1], n, f'"{name}" ({address})'))
+    for where, n, _ in taken:  # every row is told of all it shares with, earlier and later
+        if n is None:
+            continue
+        shared = [shown for other, m, shown in taken if m != n and where.overlaps(other)]
+        if shared:
+            more = f" and {len(shared) - 3} more" if len(shared) > 3 else ""
+            say(n, "address", f'{rows[n].get("address")} shares memory with {", ".join(shared[:3])}{more}: '
+                              "writing one changes the other", "warning")
     return found
 
 
@@ -362,7 +516,7 @@ def main(argv=None):
             target = output if output.suffix.lower() == ".xml" else output / f"{safe_file_name(name)}.xml"
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(write(name, rows), encoding="utf-8")
-            problems = check(rows)
+            problems = check(rows, types=udts(udt_folder(target)))
             errors += sum(p["severity"] == "error" for p in problems)
             print(f"{target}: {len(rows)} entries, {len(problems)} findings")
             for p in problems:
@@ -377,7 +531,7 @@ def main(argv=None):
     errors = 0
     for n, (path, name, rows) in enumerate(loaded):
         others = [r for m, (_, _, other) in enumerate(loaded) if m != n for r in other]
-        for p in check(rows, others):
+        for p in check(rows, others, udts(udt_folder(path))):
             errors += p["severity"] == "error"
             print(f"{path}: {rows[p['row']]['name'] or '(row ' + str(p['row'] + 1) + ')'} {p['field']}: {p['severity']}: {p['message']}")
     print(f"{len(loaded)} tables: {errors} errors")

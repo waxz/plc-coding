@@ -2,7 +2,7 @@
   "name": "tia-scl",
   "displayName": "TIA SCL",
   "description": "SCL colouring, go to definition, offline checks, and check and compile with TIA Portal",
-  "version": "0.29.1",
+  "version": "0.30.0",
   "publisher": "local",
   "private": true,
   "engines": {
