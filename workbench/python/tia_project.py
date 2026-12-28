@@ -188,14 +188,14 @@ def _network(tia, say):
 
 def _connect(tia, network, plcs, say, warnings_set):
     """Connects the PLCs of the new project as they were: subnets, the controllers' IO systems, then the I-devices
-    in them and what they exchange. A controller outside this build is named, not made up."""
+    in them and what they exchange. A controller outside this build is named, not made up. TIA names every IO system
+    alike, and an I-device may be a controller too: an IO system is told by its controller, by its name only if unique."""
     from tia import TiaError
     mine = [i for i in network if i["plc"] in plcs]
     if not mine:
         return
     say("Connecting the PLCs…")
-    systems = {i["io_system"]["name"] for i in mine if i.get("io_system")}
-    owner = {i["io_system"]["name"]: i["plc"] for i in network if i.get("io_system")}
+    controllers = [i for i in network if i.get("io_system")]
 
     def do(what, *words):
         try:
@@ -204,6 +204,13 @@ def _connect(tia, network, plcs, say, warnings_set):
             warnings_set.append(f"{words[1]}: {what} not made: {str(error).splitlines()[0][:200]}")
 
     where = lambda i: f"{i['plc']}/{i['interface']}"  # noqa: E731
+
+    def controller_of(i):
+        to = i["connected_to"]
+        if "controller" in to:
+            return [c for c in controllers if where(c) == to["controller"]]
+        return [c for c in controllers if c is not i and c["io_system"]["name"] == to.get("name")]
+
     for i in mine:
         if i.get("subnet"):
             do(f"connection to {i['subnet']}", "subnet", where(i), i["subnet"])
@@ -212,13 +219,21 @@ def _connect(tia, network, plcs, say, warnings_set):
             system = i["io_system"]
             do(f"IO system {system['name']}", "iosystem", where(i), system["name"], *([system["number"]] if system.get("number") else []))
     for i in mine:
-        system = (i.get("connected_to") or {}).get("name")
-        if system in systems:
-            do(f"connection to {system}", "connect", where(i), system, *([i["device_number"]] if i.get("device_number") else []))
-        elif system:
-            warnings_set.append(f"{i['plc']}: its controller {owner.get(system, system)} is not in this build, so TIA reports the I-device as an error")
+        to = i.get("connected_to")
+        found = controller_of(i) if to else []
+        connected = len(found) == 1 and found[0]["plc"] in plcs
+        if connected:
+            exact = [where(found[0])] if "controller" in to else []  # an older tia.exe knows the name only
+            number = [i["device_number"]] if i.get("device_number") else ["-"] if exact else []
+            do(f"connection to {to['name']}", "connect", where(i), to["name"], *number, *exact)
+        elif len(found) > 1:
+            warnings_set.append(f"{i['plc']}: not connected, {len(found)} controllers have an IO system named {to['name']}: "
+                                "update tia.exe and extract the project again")
+        elif to:
+            name = found[0]["plc"] if found else to.get("controller") or to["name"]
+            warnings_set.append(f"{i['plc']}: its controller {name} is not in this build, so TIA reports the I-device as an error")
         for area in i.get("areas") or []:
-            places = [f"{side}:{a['io']}:{a['start']}" for side in ("local", "partner") if side == "local" or system in systems
+            places = [f"{side}:{a['io']}:{a['start']}" for side in ("local", "partner") if side == "local" or connected
                       for a in area.get(side) or [] if a.get("io") and a.get("start")]
             do(f"transfer area {area['name']}", "area", where(i), area["name"], area["type"], area["direction"],
                area.get("to_partner") or "0", area.get("to_local") or "0", *places)
@@ -594,7 +609,8 @@ def _fill_plc(tia, root, wanted, sources, work, say, for_import, warnings_set):
             failed.append({"file": None, "line": None, "severity": "error", "message": f"{what} not imported: {text[:400]}"})
 
     # before the settings: with the clock memory on, TIA makes the clock tags itself and then refuses the table's
-    import_all("tag table(s)", plc.tags, _tag_tables(plc, sorted((sources / "tags").rglob("*.xml")), work))
+    tables = _tag_tables(plc, sorted((sources / "tags").rglob("*.xml")), work)
+    import_all("tag table(s)", plc.tags, tables)
     if hardware:  # every setting is in the file; set those a new CPU has otherwise
         settings = hardware.get("settings", {})
         fresh = _all_settings(tia, wanted["name"])
@@ -617,6 +633,8 @@ def _fill_plc(tia, root, wanted, sources, work, say, for_import, warnings_set):
                 if "device add|plug|ip|attribute" in str(result) and "|setting" not in str(result):
                     raise OldTool("the tia.exe in use cannot set one item's setting: update it", 2)
                 warnings_set.append(f"{wanted['name']}: {item}.{setting} = {value} not set: {str(result).splitlines()[0][:160]}")
+    if any(setting.endswith("MemoryByte") for _, setting, _ in sets):  # TIA then adds a second System_Byte(1)
+        import_all("tag table(s) again", plc.tags, [f for f in tables if f.stem in DEFAULT_TABLES])
     numbers = wanted.get("blocks", {})
     if numbers and "Main" not in numbers:  # TIA puts one into a new station: it would run, and hold the number 1
         for block in plc.blocks.list():

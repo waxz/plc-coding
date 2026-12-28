@@ -41,11 +41,13 @@ namespace OpennessCli
                     var name = args.Need(3, "IO system");
                     var connector = Interface(session, args).IoConnectors.FirstOrDefault()
                                     ?? throw new InvalidOperationException("this interface is no IO device");
-                    var system = Interfaces(session).SelectMany(i => i.Network.IoControllers).Select(c => c.IoSystem)
+                    // Several controllers may have an IO system of that name: the last word tells whose it is.
+                    var all = args[5] == null ? Interfaces(session) : new[] { Of(session, args[5]) };
+                    var system = all.SelectMany(i => i.Network.IoControllers).Select(c => c.IoSystem)
                                      .FirstOrDefault(s => s != null && s.Name == name)
                                  ?? throw new InvalidOperationException($"No IO system '{name}'");
                     connector.ConnectToIoSystem(system);
-                    if (args[4] != null) connector.SetAttribute("PnDeviceNumber", Number(args[4]));
+                    if (args[4] != null && args[4] != "-") connector.SetAttribute("PnDeviceNumber", Number(args[4]));
                     break;
                 }
                 case "area": Area(session, args); break;
@@ -58,13 +60,14 @@ namespace OpennessCli
 
         private static int List(Session session)
         {
-            var found = Interfaces(session).Select(i => new
+            var interfaces = Interfaces(session).ToList();
+            var found = interfaces.Select(i => new
             {
                 plc = i.Plc,
                 @interface = i.Number,
                 subnet = i.Network.Nodes.Select(n => n.ConnectedSubnet?.Name).FirstOrDefault(),
                 io_system = Describe(i.Network.IoControllers.Select(c => c.IoSystem).FirstOrDefault()),
-                connected_to = Describe(i.Network.IoConnectors.Select(Connected).FirstOrDefault()),
+                connected_to = Describe(i.Network.IoConnectors.Select(Connected).FirstOrDefault(), interfaces),
                 device_number = i.Network.IoConnectors.Select(c => Get(c, "PnDeviceNumber")).FirstOrDefault(),
                 areas = i.Network.TransferAreas.Select(a => new
                 {
@@ -105,23 +108,30 @@ namespace OpennessCli
             public string Plc;
             public int Number;
             public NetworkInterface Network;
+            public DeviceItem Item;
         }
 
         /// <summary>The network interfaces of every CPU itself, numbered from 1.</summary>
         private static IEnumerable<Found> Interfaces(Session session) =>
             Plc.Known(session.Project).SelectMany(plc => Plc.Items(plc.Device.DeviceItems).Where(i => i.Name == plc.Name)
                 .SelectMany(cpu => Plc.Items(cpu.DeviceItems))
-                .Select(i => i.GetService<NetworkInterface>()).Where(n => n != null && n.Nodes.Any())
-                .Select((n, at) => new Found { Plc = plc.Name, Number = at + 1, Network = n }));
+                .Select(i => new { Item = i, Network = i.GetService<NetworkInterface>() })
+                .Where(i => i.Network != null && i.Network.Nodes.Any())
+                .Select((i, at) => new Found { Plc = plc.Name, Number = at + 1, Network = i.Network, Item = i.Item }));
 
         /// <summary>The interface "plc" or "plc/2" names.</summary>
-        private static NetworkInterface Interface(Session session, Args args)
+        private static NetworkInterface Interface(Session session, Args args) =>
+            Of(session, args.Need(2, "PLC, or PLC/interface number")).Network;
+
+        /// <summary>The device item of that interface.</summary>
+        internal static DeviceItem Item(Session session, string word) => Of(session, word).Item;
+
+        private static Found Of(Session session, string word)
         {
-            var word = args.Need(2, "PLC, or PLC/interface number");
             var cut = word.LastIndexOf('/');
             var number = cut > 0 ? Number(word.Substring(cut + 1)) : 1;
             var plc = cut > 0 ? word.Substring(0, cut) : word;
-            return Interfaces(session).FirstOrDefault(i => i.Plc == plc && i.Number == number)?.Network
+            return Interfaces(session).FirstOrDefault(i => i.Plc == plc && i.Number == number)
                    ?? throw new InvalidOperationException($"{plc} has no network interface {number}");
         }
 
@@ -130,6 +140,14 @@ namespace OpennessCli
 
         private static object Describe(IoSystem system) =>
             system == null ? null : new { name = system.Name, number = Get(system, "Number") };
+
+        /// <summary>The same with the PLC/interface that controls it; null when that is no PLC of this project.</summary>
+        private static object Describe(IoSystem system, IEnumerable<Found> interfaces)
+        {
+            if (system == null) return null;
+            var owner = interfaces.FirstOrDefault(i => i.Network.IoControllers.Any(c => system.Equals(c.IoSystem)));
+            return new { name = system.Name, number = Get(system, "Number"), controller = owner == null ? null : $"{owner.Plc}/{owner.Number}" };
+        }
 
         /// <summary>The IO system a connector is connected to: its property has two names in Siemens' manuals.</summary>
         private static IoSystem Connected(IoConnector connector) =>

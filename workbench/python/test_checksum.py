@@ -213,6 +213,25 @@ class Build(unittest.TestCase):
         tia_project._addresses(SimpleNamespace(run=old), "P", modules, [], warned)
         self.assertIn("update it", warned[0])
 
+    def test_i_devices_find_their_controller_among_io_systems_of_one_name(self):
+        from types import SimpleNamespace
+        system = {"name": "IO", "number": "100"}
+
+        def row(plc, controller=None, **more):
+            to = {"connected_to": dict(system, **({"controller": controller} if controller else {}))} if more.pop("to", controller) else {}
+            return {"plc": plc, "interface": 1, "subnet": "PN", "io_system": dict(system), "areas": [], **to, **more}
+
+        def connected(rows):
+            sent, warned = [], []
+            tia_project._connect(SimpleNamespace(run=lambda *words: sent.append(words[1:])), rows, {r["plc"] for r in rows}, lambda t: None, warned)
+            return [w for w in sent if w[0] == "connect"], sum(w[0] == "iosystem" for w in sent), warned
+        rows = [row("Main"), row("Mid", "Main/1", device_number="11"), row("Line", "Mid/1", device_number="4"), row("Last", "Mid/1")]
+        self.assertEqual(([("connect", "Mid/1", "IO", "11", "Main/1"), ("connect", "Line/1", "IO", "4", "Mid/1"),
+                           ("connect", "Last/1", "IO", "-", "Mid/1")], 4, []), connected(rows))
+        sent, _, warned = connected([row("Main"), row("Mid", to=True), row("Line", to=True)])  # read with an older tia.exe
+        self.assertEqual([], sent)
+        self.assertIn("2 controllers have an IO system named IO", warned[0])
+
     def test_plcs_are_connected_as_they_were(self):
         from types import SimpleNamespace
         network = [{"plc": "Main", "interface": 1, "subnet": "PN", "io_system": {"name": "IO", "number": "100"}, "areas": []},

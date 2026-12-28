@@ -33,8 +33,13 @@ Project
   device plug <typeIdentifier> <name> <slot> [--device <plc>]   add a module to the PLC's rack
   device ip <address> [--mask <mask>] [--device <plc>]          address of the PLC's first interface
   device address <module> <address> [<n>] [--mask <mask>] [--device <plc>]  address of a module's n-th interface
+  device type <module> <typeIdentifier> [--device <plc>]          change a module to another version or type
+  station save <folder> <name> [<station>...]                     copy stations into a new library
+  station load <library.al21> [<station>...]                      add copies of a library's stations
+  station cax-export <file.aml> [<station>] | cax-import <file.aml>   hardware as AutomationML
+  station gsd <plc>[/<n>] <file.xml> | inspect <plc>[/<n>]        an I-device's GSDML; what Openness offers there
   network list                                                    subnets, IO systems, I-devices, transfer areas
-  network subnet|iosystem|connect <plc>[/<n>] <name> [<number>]   connect a PLC's n-th interface
+  network subnet|iosystem|connect <plc>[/<n>] <name> [<number>] [<controller>[/<n>]]   connect a PLC's n-th interface
   network area <plc>[/<n>] <name> <type> <direction> <toPartner> <toLocal> [local|partner:Input|Output:<start>...]
   device attribute [<text>] | <name> <value> [--device <plc>]   list or set CPU and module settings
   device setting <item> <name> <value> [--device <plc>]         set a setting of one item: modules share names
@@ -148,6 +153,7 @@ Exit code: 0 done, 1 failed, 2 wrong usage.";
                 case "project": return ProjectCommands.Project(session, args);
                 case "devices": return ProjectCommands.Devices(session);
                 case "catalog": return ProjectCommands.Catalog(session, args);
+                case "station": return StationCommands.Station(session, args);
                 case "network": return NetworkCommands.Network(session, args);
                 case "device": return ProjectCommands.Device(session, args);
                 case "blocks":

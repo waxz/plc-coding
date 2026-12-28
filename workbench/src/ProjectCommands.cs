@@ -232,12 +232,28 @@ namespace OpennessCli
                 }
                 case "address":
                     return Address(session, args);
+                case "type":
+                {
+                    // Another version or CPU of a kind TIA Portal can change this one to; the configuration stays.
+                    var name = args.Need(2, "module");
+                    var type = args.Need(3, "type identifier");
+                    var plc = Plc.Find(session.Project, args.Get("device"));
+                    var modules = Plc.Items(plc.Device.DeviceItems)
+                        .Where(i => i.Name == name && !string.IsNullOrEmpty(i.TypeIdentifier)).ToList();
+                    if (modules.Count != 1)
+                        throw new InvalidOperationException($"{modules.Count} modules of {plc.Device.Name} are named {name}");
+                    modules[0].ChangeType(type);
+                    Plc.Forget();
+                    Console.WriteLine($"{name}: {type}");
+                    session.Changed();
+                    return 0;
+                }
                 case "attribute":
                     return Attribute(session, args);
                 case "setting":
                     return Setting(session, args);
                 default:
-                    throw new UsageException("device add|plug|ip|address|attribute|setting");
+                    throw new UsageException("device add|plug|ip|address|type|attribute|setting");
             }
         }
 
