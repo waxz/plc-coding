@@ -2,6 +2,9 @@
 
 A single .NET Framework 4.8 executable over the installed TIA Portal V21 Openness API.
 
+**Scope:** programming the software and verifying it; people configure and commission the hardware in TIA Portal.
+[Scope, known issues, fallbacks and plan](docs/architecture.md#scope) · [what works in TIA, and how far it was tested](docs/tia-coverage.md)
+
 ## Bridge token and login
 
 With the bridge running (`.\scripts\start-bridge.ps1` from the repository root, in a window that stays open), copy its token on the TIA PC:

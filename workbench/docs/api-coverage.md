@@ -2,6 +2,10 @@
 
 Reference: `109742322_TIA_Scripting_Python_DOC_V143_en.pdf`, chapter 2 (function list). The 13 entries of section 2.6 (enumerations) are not functions and are not counted. Assessed against commit `7c5c517` plus the download answers added after it.
 
+> **Older than the tool.** Since this count, `tia` also has watch tables, technology objects (list, make, set), networks, station
+> copies, AutomationML, delete, compare with online and tested downloads to PLCSIM. What works today, and how far it was tested,
+> is in [tia-coverage.md](tia-coverage.md).
+
 ## Verdict
 
 **No, `tia` does not implement all features.** Of 538 documented functions, 76 are covered, 14 partly and 448 are missing.

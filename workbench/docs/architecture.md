@@ -1,6 +1,6 @@
 # plc-coding: system design
 
-Status: 2026-12-27. What has been run, and on what, is listed under [Status](#status).
+Status: 2026-12-29. What has been run, and on what, is listed under [Status](#status); every TIA capability, with how far it was tested, in [tia-coverage.md](tia-coverage.md).
 
 ## Purpose
 
@@ -17,6 +17,21 @@ It is generic. Each vendor is an **adapter**. Siemens TIA Portal is the first, w
 **Changing a PLC:**
 - **PLCSIM Advanced** simulators may be downloaded to and written by the tools, through the bridge. They are where changes are tested.
 - **A real PLC** is changed only after **a person confirms at the TIA PC's screen**, by typing the PLC's address, for every download and for writes. A confirmation cannot be given over the bridge.
+
+## Scope
+
+**plc-coding is for programming the software and verifying it.** People configure and commission the hardware in TIA Portal.
+
+| Task | Who, and with what |
+|---|---|
+| Blocks, data types, tags, watch tables | **plc-coding**: files under git, checked offline |
+| Verification: offline check, softplc, TIA compile, PLCSIM, checksums | **plc-coding** |
+| Hardware configuration: stations, networks, I-devices, drives, HMI | **a person in TIA Portal**; plc-coding reads it, to check programs against it and to compare projects |
+| Commissioning: device names, topology, firmware, drive tuning, first download | **a person in TIA Portal** |
+| Safety (F) programs | **a person**, always |
+
+So the normal way to a project is **a person's TIA project with its hardware, and plc-coding's program in it**: `push` into that
+project, or `build --copy-of` it. A build from files alone remains a test that the folder is complete, and a start for simple stations.
 
 ## Components
 
@@ -84,11 +99,11 @@ Every step writes a log, `<time>-<step>.json`, into `.tia-sync/logs/` (kept out 
 
 ## The project folder
 
-One layout for the VS Code extension and for `plcc` (since 2026-12-28; see `project-as-code.md`). One PLC per folder.
+One layout for the VS Code extension and for `plcc` (since 2026-12-28; see `project-as-code.md`). One or several PLCs per folder, each with its own part of `tia-source/`.
 
 ```
 tia-project.json                 project name, PLC (type, name, address, modules), block numbers
-hardware/<station>.json          the station: CPU, modules by slot, every writable setting
+hardware/<station>.json          the station: CPU, modules by slot, start addresses, technology objects, every setting TIA lists
 commissioning/<PLC>.json         interfaces (IP, mask) and the target: {ip, pcInterface}, written by the editor
 tia-source/<PLC>/blocks/         SCL (.scl), DBs (.db), LAD/FBD (.xml, SimaticML)
 tia-source/<PLC>/types/          data types (.udt)
@@ -164,7 +179,7 @@ Most of these layers guard against mistakes, not against an attacker on the PC. 
 | Part | Tested how |
 |---|---|
 | `sclang`: SCL, addresses, writes, 30 planted errors (25 caught, 5 explained) | unit tests, Linux |
-| `sclang`: LAD/FBD reader | unit tests on a hand-written SimaticML block; **no real V21 export yet** |
+| `sclang`: LAD/FBD reader | unit tests on a hand-written SimaticML block; the six LAD blocks exported from the machine projects can be read (2026-12-29) |
 | Language server and Claude Code plugin, including `.xml` | stdio test, Linux |
 | `plcc` workflow, Siemens adapter | against a stand-in for `tia.exe` (`fake_serve.py`), directly and through the bridge, Linux |
 | HTTP bridge, `HttpTia` | against the stand-in, Linux |
@@ -177,10 +192,63 @@ Most of these layers guard against mistakes, not against an attacker on the PC. 
 | Confirmation window at the PC | **run (2026-12-27):** a target classified real (the simulator by a DNS name no instance owns); a write refused with Deny, a test script refused with Esc, a write refused by closing the window, each leaving the value unchanged; a write allowed with Allow went through. The 5-minute timeout and a download window not yet seen live |
 | Real TIA Portal behind the bridge | **run (2026-12-27) on ModularDemo (S7-1513, ET 200SP, HMI):** pull 76 s cold (TIA Portal starting), verify, push with backup 12 s, compile 11 s; a broken SCL source refused by verify; with `--force`, TIA's compile error stopped the save, mapped to the same source line verify gave |
 
-160 Python tests pass on Linux (2 skipped).
+| Two machine projects (12 and 9 PLCs) pulled, rebuilt and compared | **run (2026-12-29):** on a copy, everything that could be read is the same and no compile error is new; from files alone, see [Limitations](#limitations-known-issues-and-fallbacks) |
+
+397 workbench tests on Linux, no failures (4 skipped).
+
+## Limitations, known issues and fallbacks
+
+**Limitations of TIA Openness.** Nothing here can change them; each was tried live ([tia-coverage.md](tia-coverage.md)).
+
+| Limitation | What happens | Fallback |
+|---|---|---|
+| An S7-1200 (not G2) takes no I-device transfer areas from a program | a build from files warns "I-device skipped" and leaves its error out of the count; **the hardware does not compile** | `build --copy-of`; for a new machine make the areas once in TIA Portal and use that project |
+| S7-1200 settings are mostly not listed: mode of counters and pulse outputs, many CPU settings | a build from files has the defaults. **Only extra pulse output addresses are warned about** | `build --copy-of`; check the hardware in TIA Portal |
+| Protected and inconsistent blocks are not exported | the pull names them | compile the project first; protected blocks stay in the copy |
+| Old versions of library instructions are no longer made | a newer one is taken, with a warning | `build --copy-of`; otherwise test that instruction |
+| A project open in the TIA window cannot be used | the command is refused | close it there |
+
+**Known issues here.**
+
+| Issue | Effect | Until it is fixed |
+|---|---|---|
+| **The offline check and softplc do not know enough of real programs:** `DTL`, `TO_PositioningAxis`, members of timer and communication instances, and more | 20 of the 21 PLCs of the machine projects are refused before anything runs, most of them programs TIA compiles without errors | TIA's compile, then PLCSIM |
+| Drives and remote IO are not in the files | a build from files has none | `build --copy-of` |
+| `network devices` names many GSD devices after their interface | the list is hard to read; copies are not affected | tell them by device number |
+| Some data blocks lose their folder in a build from files | order only, not function | move them in TIA Portal |
+| An unused tag of TIA's own beside an axis | none | delete it |
+| The skipped I-device error is recognized by its English text | with TIA Portal in another language it counts as an error | read the warning |
+| Start addresses and technology objects are not pushed | edits of them in `hardware/` reach only a build | change them in TIA Portal, then pull |
+| Station copies (`station load`) lose the controller's transfer area addresses | wrong addresses **without an error** | never use them for I-devices |
+| The extension's build button makes a project from files only | S7-1200 I-devices are skipped | `vscode_bridge.py build --copy-of` on the command line |
+
+**Order of fallbacks** when a build does not give what the machine needs:
+1. **`push`** the program into the person's own project: its hardware is not touched.
+2. **`build --copy-of`** that project: a new project with its hardware, the original only read.
+3. **By hand** in TIA Portal for what the coverage list calls Refused or Not built; then pull again.
+
+"0 errors" of a build with skipped I-devices is about the program. **Before a download to a machine, the hardware must compile in
+TIA Portal, and a person checks it.**
+
+## Plan
+
+1. **Software first:**
+   - **the offline check and softplc accept the machine projects:** no error where TIA reports none. The 21 pulled PLCs are the test; a program
+     that TIA accepts and the check refuses is a bug here;
+   - `--copy-of` as the first choice of the extension's build button;
+   - verification as one step: offline check, softplc tests, TIA compile, PLCSIM tests, and a report;
+   - `sclang`: rename, box pins (Move, Add, comparators), blocks with the IEC check on;
+   - `softplc`: a stand-in for axes and I-device data, so that programs using them can be tested.
+2. **Trust in the result:**
+   - `compare-online` run live: is this what the PLC runs?
+   - the diagnostics buffer through the bridge;
+   - a first download to a real lab PLC, confirmed by a person.
+3. **TIA side, small:**
+   - imports in one transaction, as Siemens' demo application does, so that a failed one leaves nothing behind (to be tried);
+   - the names of GSD devices; folders of data blocks.
+4. **Only when needed:** PID and S7-1500 technology objects tried live; the S7-1200 rows again with each TIA version.
+
+**Not planned:** creating or commissioning hardware beyond what works today: transfer areas of an S7-1200, topology, device names, drives, HMI.
 
 ## Open
-- **Hardware:** the pull reads devices, modules, addresses and settings. A full configuration (AML through Openness CAx export) is next for tia-cli.
-- **VS Code:** pull, verify, push and compile as commands in the extension, and a view of the logs.
-- **`sclang`:** real V21 LAD/FBD exports as tests; blocks with the IEC check on; checks of box pins (Move, Add, comparators).
 - **Bridge on Windows:** whether TIA Portal starts when the bridge runs without a desktop (as a service).

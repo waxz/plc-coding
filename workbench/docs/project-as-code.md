@@ -1,6 +1,6 @@
 # The PLC project as code: design
 
-Status: step 1 done, 2026-12-28. Live round trip on BridgeTest1511v26 through the bridge: **no differences**, TIA watch tables included (a table imported into a built copy, then pull → build → pull: identical). Agreed so far:
+Status: step 1 done, 2026-12-28; hardware scope decided, 2026-12-29 (see [Decided](#decided)). Live round trip on BridgeTest1511v26 through the bridge: **no differences**, TIA watch tables included (a table imported into a built copy, then pull → build → pull: identical). Agreed so far:
 - **the VS Code folder, under git, is the source;**
 - **the TIA project is built from it;**
 - **TIA backups are only a fallback** to the last good version: two per project, kept by the bridge (done).
@@ -122,7 +122,8 @@ Run automatically on the test projects, it is the proof that the folder really i
 
 ## Decided
 - **Watch tables:** both, TIA's own (SimaticML) and the web monitor's JSON lists, side by side in `watch/`.
-- **One PLC per folder.**
+- **One or several PLCs per folder** (since 2026-12-28), each with its own part of `tia-source/`.
+- **Hardware stays a person's work in TIA Portal** (2026-12-29). The files hold what Openness lists of it, to check programs and compare projects; a machine's project is built with `--copy-of` its original. Limits and fallbacks: [architecture.md](architecture.md#limitations-known-issues-and-fallbacks).
 
 ## Open questions
-- **HMI and technology objects** (drives, PID, motion): out of scope for now?
+None. HMI and drives are out of scope; S7-1200 axes are saved and rebuilt, PID and S7-1500 motion are untested ([tia-coverage.md](tia-coverage.md#technology-objects)).
