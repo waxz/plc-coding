@@ -111,6 +111,10 @@ def handle(words):
         return PROJECT if words[1] == "info" else None
     if words[0] == "compare-online":
         return {"identical": True, "differences": []}
+    if words[:2] == ["station", "save"]:
+        return {"saved": plain[4:], "failed": []}
+    if words[:2] == ["station", "load"]:
+        return {"loaded": ["station"], "failed": []}
     if words[0] == "devices":
         return DEVICES
     if words[:2] == ["device", "setting"]:  # one item's: item name value

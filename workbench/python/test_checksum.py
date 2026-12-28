@@ -249,6 +249,18 @@ class Build(unittest.TestCase):
         self.assertEqual([("subnet", "Line/1", "PN"), ("area", "Line/1", "A1", "CD", "LocalToPartner", "8", "0", "local:Output:500")], sent)
         self.assertIn("its controller Main is not in this build", warned[0])
 
+    def test_stations_are_copied_from_the_original(self):
+        tia_project.capture(PROJECT, self.root)
+        self.pull()
+        start = len(self.requests())
+        built = tia_project.build(self.root, self.here / "built", stations_from=PROJECT)
+        self.assertEqual(0, built["errors"])
+        steps = [r[:2] for r in self.requests()[start:]]
+        self.assertNotIn(["device", "add"], steps)
+        self.assertNotIn(["device", "plug"], steps)
+        order = [steps.index(s) for s in (["station", "save"], ["project", "new"], ["station", "load"], ["tags", "import"])]
+        self.assertEqual(sorted(order), order)
+
     def test_languages_come_first_and_a_refused_file_does_not_end_the_build(self):
         from unittest import mock
         tia_project.capture(PROJECT, self.root)

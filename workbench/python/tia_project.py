@@ -10,6 +10,7 @@
 """
 import json
 import re
+import shutil
 import sys
 import tempfile
 import time
@@ -407,6 +408,13 @@ def _stages(sources):
     return types, first, code, instances, last
 
 
+def _declared(sources):
+    """The names of the blocks and types in the text sources, in small letters."""
+    from project_sync import split
+    return {name.lower() for f in Path(sources).rglob("*") if f.suffix.lower() in (".udt", ".scl", ".awl", ".db")
+            for _, name, _ in split(f.read_text(encoding="utf-8-sig", errors="replace"))}
+
+
 def _nearest_version(plc, file, for_import, work):
     """A timer's or other instruction's data block whose library version TIA no longer makes, made with the next
     version of the same major one: (old, new), or None."""
@@ -474,8 +482,37 @@ def _sources(root, config, entry):
     return found
 
 
-def build(root, into, say=lambda text: None, only=()):
-    """A new project made from tia-project.json and the sources; nothing of an old project is used.
+def _save_stations(project, folder, names, say):
+    """Copies the stations of those PLCs into a library in folder: (its file, the PLCs in it, the project's languages).
+    The project is only read. A PLC it does not have is left to be made new."""
+    from tia import OldTool, TiaError, session
+    say("Copying the stations of the original project…")
+    with session(project) as tia:
+        there = [p["name"] for p in tia.project_info()["plcs"]]
+        names = [n for n in names if n in there]
+        languages = tia.run("project", "languages")
+        if not names:
+            return None, set(), languages
+        try:
+            done = tia.run("station", "save", str(folder), "stations", *names)
+        except TiaError as error:
+            if str(error).lower().startswith(("usage", "unknown command")):
+                raise OldTool("the tia.exe in use cannot copy stations: update it", 2) from None
+            raise
+    if done["failed"]:
+        raise ValueError("TIA Portal does not copy " + ", ".join(f"{f['device']} ({f['error'][:160]})" for f in done["failed"]))
+    return f"{folder}/stations/stations.al{_major(project)}", set(names), languages
+
+
+def _major(project):
+    """21 of Line.ap21: a library's file ends in the same number."""
+    return (re.search(r"\.ap(\d+)", str(project)) or ["", "21"])[1]
+
+
+def build(root, into, say=lambda text: None, only=(), stations_from=None):
+    """A new project made from tia-project.json and the sources; nothing of an old project is used, unless
+    stations_from names one: then its PLC stations are copied, with what TIA Portal gives no program access to
+    (an S7-1200's I-device transfer areas, protected blocks), and the files are put on top.
     only: the names of the PLCs to build, to try one without waiting for the others (default: all)."""
     from tia import session
     from vscode_bridge import for_import
@@ -498,19 +535,27 @@ def build(root, into, say=lambda text: None, only=()):
     sources = [_sources(root, config, entry) for entry in wanted]  # all there, before anything is made
     if not bridge_url():
         into.mkdir(parents=True, exist_ok=True)
-    say("Starting TIA Portal…")
     messages, found, errors, warnings_set = [], [], 0, []
+    library, copied, languages = None, set(), []
+    if stations_from:
+        copies = f"plc-coding/{name}-stations" if bridge_url() else f"{into}/{name}-stations"  # the bridge deletes only there
+        library, copied, languages = _save_stations(stations_from, copies, [e["name"] for e in wanted], say)
+    say("Starting TIA Portal…")
     with session(None) as tia, tempfile.TemporaryDirectory() as work:
         say(f"Creating project {name}…")
         project = tia.create_project(into, name)
         tia.set_simulation(config.get("simulation", False))
-        _add_languages(tia, _cultures(sources), say)
+        _add_languages(tia, sorted({*_cultures(sources), *languages}), say)  # before the stations: their texts need them
+        if library:
+            done = tia.run("station", "load", library)
+            if done["failed"]:
+                raise ValueError("TIA Portal does not add " + ", ".join(f"{f['device']} ({f['error'][:160]})" for f in done["failed"]))
         filled = []
         for place, (entry, folder) in enumerate(zip(wanted, sources)):
             said = say if len(wanted) == 1 else (lambda text, name=entry["name"]: say(f"{name}: {text}"))
             scratch = Path(work) / f"plc{place}"
             scratch.mkdir()
-            filled.append((entry, said, *_fill_plc(tia, root, entry, folder, scratch, said, for_import, warnings_set)))
+            filled.append((entry, said, *_fill_plc(tia, root, entry, folder, scratch, said, for_import, warnings_set, entry["name"] in copied)))
         _connect(tia, config.get("network", []), {e["name"] for e in wanted}, say, warnings_set)
         for entry, said, plc, failed in filled:  # when all are there and connected: an I-device needs its controller
             result = _compile_plc(plc, failed, said)
@@ -519,6 +564,11 @@ def build(root, into, say=lambda text: None, only=()):
             found += [f if len(wanted) == 1 else {**f, "message": f"{entry['name']}: {f['message']}"}
                       for f in result["findings"]]
         tia.save_project()
+        if library:  # only needed on the way
+            if bridge_url():
+                tia.run("file", "delete", copies, check=False)
+            else:
+                shutil.rmtree(copies, ignore_errors=True)
     found += [{"file": None, "line": None, "severity": "warning", "message": w} for w in warnings_set]
     warnings = sum(f["severity"] == "warning" for f in found)
     return {"project": str(project), "errors": errors, "warnings": warnings, "findings": found, "messages": messages}
@@ -585,15 +635,16 @@ def _same_items(settings, fresh):
     return found
 
 
-def _fill_plc(tia, root, wanted, sources, work, say, for_import, warnings_set):
-    """Adds one PLC to the open project and fills it: (the PLC, what TIA refused)."""
+def _fill_plc(tia, root, wanted, sources, work, say, for_import, warnings_set, copied=False):
+    """Adds one PLC to the open project, or takes the station copied into it, and fills it: (the PLC, what TIA refused)."""
     from tia import OldTool, TiaError
     hardware = hardware_of(root, wanted)
     commissioning = commissioning_of(root, wanted)
-    plc = tia.add_device(wanted["type"], wanted["name"], wanted.get("station"))
+    plc = tia.plc(wanted["name"]) if copied else tia.add_device(wanted["type"], wanted["name"], wanted.get("station"))
     address = (commissioning.get("interfaces") or [{}])[0]
     plc.set_ip(address.get("address") or wanted["address"], mask=address.get("mask") or wanted.get("mask") or None)
-    warnings_set += [f"{wanted['name']}: {f}" for f in _plug(plc, (hardware or wanted).get("modules", []), say)]
+    if not copied:  # a copy has its modules
+        warnings_set += [f"{wanted['name']}: {f}" for f in _plug(plc, (hardware or wanted).get("modules", []), say)]
     _addresses(tia, wanted["name"], (hardware or wanted).get("modules", []), commissioning.get("interfaces") or [], warnings_set)
     failed = []
 
@@ -641,6 +692,12 @@ def _fill_plc(tia, root, wanted, sources, work, say, for_import, warnings_set):
             if block["name"] == "Main" and block.get("type") == "OB":
                 plc.blocks.delete("Main")
     types, first, code, instances, last = _stages(sources)
+    if copied:
+        ours = {f.stem.lower() for f in sources.rglob("*") if f.is_file()} | _declared(sources)
+        kept = [b["name"] for b in plc.blocks.list() if b["name"].lower() not in ours]
+        if kept:
+            warnings_set.append(f"{wanted['name']}: {len(kept)} block(s) have no file here and stay as in the original project: "
+                                + ", ".join(kept[:12]) + ("…" if len(kept) > 12 else ""))
 
     def generate_all(files):
         for file, why in generate(plc, files, say, for_import, work):
