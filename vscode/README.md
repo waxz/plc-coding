@@ -182,7 +182,7 @@ A pass here is a first check. The TIA compile and PLCSIM are still the checks be
 - Variable names come from the folder softplc runs (DB members and tags); others can be typed.
 - A PLC needs its OPC UA server on (**Enable OPC UA server**). S7 PUT/GET isn't used here.
 - To write to a PLC, use the project viewer's watch table below: there a person confirms.
-- It needs the `asyncua` Python package (`pip install asyncua`).
+- It needs the `asyncua` package in the Python the extension runs: `python -m pip install asyncua` (Windows; `python3` elsewhere). The same is needed to **Start softplc**.
 
 ## Tags, watch table and trends
 

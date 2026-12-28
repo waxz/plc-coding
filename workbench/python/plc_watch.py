@@ -105,6 +105,16 @@ def open_source(url):
     raise ValueError(f"not a data source: {url!r}: opc.tcp://host:port, or bridge:PLC-address")
 
 
+def explain(error):
+    """The error as the page shows it; a missing library with the command for the Python that runs this."""
+    if isinstance(error, ModuleNotFoundError) and error.name == "asyncua":
+        return (f'the Python library asyncua is missing. In a terminal:  & "{sys.executable}" -m pip install asyncua'
+                "  then press Connect" if sys.platform == "win32" else
+                f'the Python library asyncua is missing. In a terminal:  "{sys.executable}" -m pip install asyncua'
+                "  then press Connect")
+    return str(error) or type(error).__name__
+
+
 def read_each(source, names):
     """(values, errors): all at once, or one by one when a name spoils the read."""
     if not names:
@@ -171,8 +181,8 @@ def run(url, root, commands=None, out=None, opener=open_source):
             if source is not None:
                 source.close()
                 source = None
-            if str(error) != said:  # once, not at every retry
-                said = str(error) or type(error).__name__
+            if explain(error) != said:  # once, not at every retry
+                said = explain(error)
                 emit(error=said)
     if source is not None:
         source.close()

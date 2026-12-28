@@ -74,6 +74,20 @@ def editors():
     return found
 
 
+def missing_libraries():
+    """The hint to print when the Python the extension will run has no asyncua (the monitor, softplc's OPC UA)."""
+    tools = HERE.parent / "workbench"
+    venv = tools / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    python = str(venv) if venv.is_file() else "python" if os.name == "nt" else "python3"  # as extension.js chooses
+    try:
+        # not "-I": the helpers see the user's packages too. From this folder, which holds no asyncua.
+        found = subprocess.run([python, "-c", "import asyncua"], cwd=HERE, capture_output=True, timeout=60).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return "" if found else ("note: the monitor and softplc's OPC UA server need asyncua, which the extension's Python "
+                             f"lacks:  {python} -m pip install asyncua")
+
+
 def show(found):
     for number, (name, command) in enumerate(found, 1):
         print(f"{number:3}  {name:26} {command[0]}")
@@ -141,6 +155,9 @@ def main(argv=None):
         failures += not ok
         print(f"{'installed' if ok else 'FAILED   '}  {name:26} {line.strip()[:120]}")
     print("then reload the editor window (Developer: Reload Window)")
+    hint = missing_libraries()
+    if hint:
+        print(hint)
     return 1 if failures else 0
 
 

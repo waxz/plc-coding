@@ -39,6 +39,7 @@ import argparse
 import json
 import os
 import re
+import site
 import sys
 import subprocess
 import tempfile
@@ -46,8 +47,12 @@ import threading
 import time
 from pathlib import Path
 
-# "-I" keeps the working directory and PYTHONPATH out of the imports; only this folder is added.
+# "-I" keeps the working directory and PYTHONPATH out of the imports; this folder is added.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+# It drops the user's own packages too, where build-windows.ps1 puts asyncua and python-snap7 ("pip --user"):
+# those are added back, after everything else.
+if sys.flags.no_user_site:
+    site.addsitedir(site.getusersitepackages())
 
 BLOCK = re.compile(r'\s*(?:FUNCTION_BLOCK|ORGANIZATION_BLOCK|FUNCTION)\s+"([^"]+)"')
 IN_MESSAGES = re.compile(r"(.+?) \((?:FB|OB|FC|DB)\d+\)")
