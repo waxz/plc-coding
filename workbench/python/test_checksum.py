@@ -16,8 +16,14 @@ class ThroughTheBridge(unittest.TestCase):
     setUp = multi.TwoPlcProject.setUp
     requests = multi.TwoPlcProject.requests
 
-    def run_it(self, against=None):
-        return vscode_bridge.run(argparse.Namespace(command="checksum", project=PROJECT, against=against), lambda text: None)
+    def run_it(self, against=None, device=None):
+        return vscode_bridge.run(argparse.Namespace(command="checksum", project=PROJECT, against=against, device=device),
+                                 lambda text: None)
+
+    def test_one_plc_alone(self):
+        self.assertEqual({"PLC_2"}, set(self.run_it(PROJECT, "PLC_2")["plcs"]))
+        with self.assertRaisesRegex(tia.TiaError, "no PLC PLC_9 in this project"):
+            self.run_it(device="PLC_9")
 
     def test_the_pc_computes_it_and_sends_no_source(self):
         found = self.run_it()
@@ -142,6 +148,87 @@ class Build(unittest.TestCase):
                "x": {"r": 1}, "y": {"r": 1}}
         self.assertEqual({"CPU": "CPU", "接口_1": "interface_1", "端口_1": "Port_1", "端口_2": "Port_2"},
                          tia_project._same_items(mine, new))
+        ntp = {"接口_1": dict.fromkeys("abcdefg")}  # f and g are only there once it is set
+        self.assertEqual({"接口_1": "interface_1"}, tia_project._same_items(ntp, {"interface_1": dict.fromkeys("abcde"), "z_1": {"q": 1}}))
+        self.assertEqual({}, tia_project._same_items(ntp, {"interface_1": dict.fromkeys("abc")}))
+
+    def test_the_default_table_and_timer_blocks_are_not_a_difference(self):
+        import checksum
+        table = '<?xml version="1.0"?><T><Name>{}</Name><MultilingualTextItem><AttributeList><Text>{}</Text></AttributeList></MultilingualTextItem></T>'
+        one, other, more = (checksum._alike({"kind": "tag", "name": n, "text": table.format(n, t)})
+                            for n, t in (("默认变量表", ""), ("Default tag table", " "), ("Default tag table", "hello")))
+        self.assertEqual(one, other)
+        self.assertNotEqual(one, more)
+        side = lambda o: {"checksum": "", "plcs": {"P": {"checksum": "", "unread": {}, "objects": o}}}  # noqa: E731
+        self.assertTrue(checksum.compare(side({"block T1": "a"}), side({"block T1": "a", "number T1": "b"}))["identical"])
+        self.assertFalse(checksum.compare(side({"block T1": "a"}), side({"block T1": "a", "number T2": "b"}))["identical"])
+
+    def test_the_default_table_goes_into_the_one_the_station_has(self):
+        from types import SimpleNamespace
+        file = self.root / "默认变量表.xml"
+        file.write_text("<Name>默认变量表</Name><Name>默认变量表</Name>", encoding="utf-8")
+        plc = SimpleNamespace(tags=SimpleNamespace(list=lambda: [{"name": "Default tag table"}]))
+        sent, = tia_project._tag_tables(plc, [file], self.here)
+        self.assertEqual("<Name>Default tag table</Name><Name>默认变量表</Name>", sent.read_text(encoding="utf-8"))
+
+    def test_sources_come_in_the_order_tia_needs(self):
+        for name, text in {"t.udt": 'TYPE "T"', "code.scl": 'FUNCTION_BLOCK "Fb"\nBEGIN\n"plain".a.x2 := 1;', "plain.db": 'DATA_BLOCK "plain"\nSTRUCT',
+                           "typed.db": 'DATA_BLOCK "typed"\n"T"\nBEGIN\n"Other"\n', "inst.db": 'DATA_BLOCK "inst"\n"Fb"\n\nBEGIN',
+                           "lad.db": 'DATA_BLOCK "lad"\n"LadFb"\n\nBEGIN'}.items():
+            (self.root / name).write_text(text)
+        self.assertEqual([["t.udt"], ["plain.db", "typed.db"], ["code.scl"], ["inst.db"], ["lad.db"]],
+                         [[f.name for f in stage] for stage in tia_project._stages(self.root)])
+
+    def test_a_library_version_tia_no_longer_makes(self):
+        from types import SimpleNamespace
+        from vscode_bridge import for_import
+        file = self.root / "R.db"
+        file.write_text("DATA_BLOCK \"R\"\n{InstructionName := 'Receive_P2P';\n LibVersion := '1.5' }\nVERSION : 1.5\n")
+
+        def take(path):
+            if "LibVersion := '1.7'" not in path.read_text(encoding="utf-8-sig"):
+                raise tia.TiaError("no")
+        (self.here / "work").mkdir()
+        self.assertEqual(("1.5", "1.7"), tia_project._nearest_version(SimpleNamespace(import_sources=take), file, for_import, self.here / "work"))
+        self.assertIn("'1.5'", file.read_text())  # the file stays as it is
+
+    def test_values_tia_writes_in_its_own_way(self):
+        import checksum
+        text = lambda t: checksum._alike({"kind": "block", "name": "A", "text": t})[1]  # noqa: E731
+        self.assertEqual(text("a := true; b := 16#4000_0000; c := T#5ms; d := 16#0000;"), text("a := TRUE; b := 16#40000000; c := T#5MS; d := 16#0;"))
+        for one, other in (("a := true;", "a := false;"), ("'true'", "'TRUE'"), ("// 16#0a", "// 16#A"), ("16#10", "16#1"), ('"true"', '"TRUE"')):
+            self.assertNotEqual(text(one), text(other))
+
+    def test_addresses_of_the_other_interfaces(self):
+        from types import SimpleNamespace
+        sent, warned = [], []
+        fake = SimpleNamespace(run=lambda *words: sent.append(words))
+        modules = [{"name": "DI", "slot": 3}, {"name": "CP", "slot": 2, "addresses": [{"address": "10.0.0.5", "mask": "255.0.0.0"}]}]
+        tia_project._addresses(fake, "P", modules, [{"address": "10.0.0.1"}, {"address": "10.0.1.1"}], warned)
+        self.assertEqual([("device", "address", "P", "10.0.1.1", "2", "--device", "P"),
+                          ("device", "address", "CP", "10.0.0.5", "1", "--mask", "255.0.0.0", "--device", "P")], sent)
+
+        def old(*words):
+            raise tia.TiaError("usage: device add|plug|ip|attribute|setting", 2)
+        tia_project._addresses(SimpleNamespace(run=old), "P", modules, [], warned)
+        self.assertIn("update it", warned[0])
+
+    def test_plcs_are_connected_as_they_were(self):
+        from types import SimpleNamespace
+        network = [{"plc": "Main", "interface": 1, "subnet": "PN", "io_system": {"name": "IO", "number": "100"}, "areas": []},
+                   {"plc": "Line", "interface": 1, "subnet": "PN", "connected_to": {"name": "IO", "number": "100"}, "device_number": "3",
+                    "areas": [{"name": "A1", "type": "CD", "direction": "LocalToPartner", "to_partner": "8", "to_local": "0",
+                               "local": [{"io": "Output", "start": "500"}], "partner": [{"io": "Input", "start": "350"}]}]}]
+        sent, warned = [], []
+        fake = SimpleNamespace(run=lambda *words: sent.append(words[1:]))
+        tia_project._connect(fake, network, {"Main", "Line"}, lambda t: None, warned)
+        self.assertEqual([("subnet", "Main/1", "PN"), ("subnet", "Line/1", "PN"), ("iosystem", "Main/1", "IO", "100"),
+                          ("connect", "Line/1", "IO", "3"),
+                          ("area", "Line/1", "A1", "CD", "LocalToPartner", "8", "0", "local:Output:500", "partner:Input:350")], sent)
+        sent.clear()
+        tia_project._connect(fake, network, {"Line"}, lambda t: None, warned)
+        self.assertEqual([("subnet", "Line/1", "PN"), ("area", "Line/1", "A1", "CD", "LocalToPartner", "8", "0", "local:Output:500")], sent)
+        self.assertIn("its controller Main is not in this build", warned[0])
 
     def test_languages_come_first_and_a_refused_file_does_not_end_the_build(self):
         from unittest import mock

@@ -230,13 +230,39 @@ namespace OpennessCli
                     session.Changed();
                     return 0;
                 }
+                case "address":
+                    return Address(session, args);
                 case "attribute":
                     return Attribute(session, args);
                 case "setting":
                     return Setting(session, args);
                 default:
-                    throw new UsageException("device add|plug|ip|attribute|setting");
+                    throw new UsageException("device add|plug|ip|address|attribute|setting");
             }
+        }
+
+        /// <summary>The address of one module's interface, such as a communication module's beside the CPU's.</summary>
+        private static int Address(Session session, Args args)
+        {
+            var name = args.Need(2, "module");
+            var address = args.Need(3, "IP address");
+            if (!int.TryParse(args[4] ?? "1", out var number) || number < 1)
+                throw new UsageException("the interface is a number from 1");
+            var plc = Plc.Find(session.Project, args.Get("device"));
+            var modules = Plc.Items(plc.Device.DeviceItems).Where(i => i.Name == name).ToList();
+            if (modules.Count != 1)
+                throw new InvalidOperationException($"{modules.Count} modules of {plc.Device.Name} are named {name}");
+            var node = Plc.Items(modules[0].DeviceItems)
+                           .Select(i => i.GetService<NetworkInterface>())
+                           .Where(n => n != null)
+                           .SelectMany(n => n.Nodes)
+                           .Skip(number - 1).FirstOrDefault()
+                       ?? throw new InvalidOperationException($"{name} has no network interface {number}");
+            node.SetAttribute("Address", address);
+            if (args.Get("mask") != null) node.SetAttribute("SubnetMask", args.Get("mask"));
+            Console.WriteLine($"{name} {node.Name}: {node.GetAttribute("Address")}");
+            session.Changed();
+            return 0;
         }
 
         /// <summary>Sets one setting of one item of the PLC's station: many items share setting names.</summary>

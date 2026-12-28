@@ -259,7 +259,8 @@ def objects(plc):
     for block in plc.blocks.list():
         if block.get("system") and block.get("language") != "DB":
             continue  # TIA brings these itself; the data blocks beside them (timers, edges) are the program's
-        suffix = None if block.get("protected") else LANGUAGES.get(block.get("language"))
+        # an edge's data block is "protected" as its R_TRIG is, but has a source all the same; TIA refuses one that has none
+        suffix = None if block.get("protected") and block.get("language") != "DB" else LANGUAGES.get(block.get("language"))
         yield "block", block["name"], block.get("folder") or "", suffix
     for data_type in plc.types.list():
         yield "type", data_type["name"], data_type.get("folder") or "", ".udt"
@@ -396,9 +397,18 @@ def exported(tia, folder, device, say, work=None):
             say("Watch tables…")
             try:
                 watched = plc.watch.export(Path(work) / "watch")
-            except TiaError as error:  # a tia.exe from before watch tables: say so, and go on
+            except TiaError as error:
                 watched = []
-                yield {"name": "watch tables", "skipped": reason(error)}
+                try:  # one that TIA will not export must not hide the others
+                    tables = [t["name"] for t in plc.watch.list()]
+                except TiaError:  # a tia.exe from before watch tables: say so, and go on
+                    tables = []
+                    yield {"name": "watch tables", "skipped": reason(error)}
+                for number, table in enumerate(tables):
+                    try:
+                        watched += plc.watch.export(Path(work) / f"watch{number}", name=table)
+                    except TiaError as why:
+                        yield {"name": table, "skipped": reason(why)}
             for file in watched or []:
                 path = Path(file)
                 yield {"file": place("watch", path.stem, "", ".xml"), "name": path.stem, "kind": "watch",
@@ -447,9 +457,13 @@ def pull_all(tia, root, say):
 
 
 def canonical(xml):
-    """A SimaticML text without ids and order, or None when it is not XML."""
+    """A SimaticML text without ids and order, or None when it is not XML. A comment that is empty in a language
+    is as good as none: TIA adds one for every language of the project."""
+    def empty(element):
+        return element.tag == "MultilingualTextItem" and not (element.findtext("AttributeList/Text") or "").strip()
+
     def flat(element):
-        children = sorted(flat(child) for child in element)
+        children = sorted(flat(child) for child in element if not empty(child))
         attributes = sorted((k, v) for k, v in element.attrib.items() if k != "ID")
         return f"{element.tag}{attributes}{(element.text or '').strip()}({''.join(children)})"
 

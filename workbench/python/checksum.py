@@ -8,13 +8,38 @@ Through the bridge it runs on the TIA PC (bridge/server.py): the sources stay th
 """
 import hashlib
 import json
+import re
 import tempfile
 
 import project_sync
+from tia_project import DEFAULT_TABLES
 
 
 def _hash(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _alike(row):
+    """(name, text) without what TIA itself writes differently in another project: ids and order, the default
+    tag table's name in the language of TIA, and values ("T#5ms" as "T#5MS", "true" as "TRUE") once it has read a source."""
+    name, text = row["name"], row["text"]
+    if row["kind"] == "tag" and name in DEFAULT_TABLES:
+        text = text.replace(f"<Name>{name}</Name>", f"<Name>{DEFAULT_TABLES[0]}</Name>", 1)
+        name = DEFAULT_TABLES[0]
+    return name, project_sync.canonical(text) or VALUE.sub(_value, text)
+
+
+# a comment, text or name in quotes (left alone), or a value TIA writes in its own way
+VALUE = re.compile(r"""//[^\n]*|\(\*.*?\*\)|'[^'\n]*'|"[^"\n]*"|\b(?:L?TIME|L?T)#[\w.]+|\b(?:TRUE|FALSE)\b|\b(?:2|8|16)#[\dA-F_]+""", re.I | re.S)
+
+
+def _value(match):
+    text = match[0]
+    if text[0] in "/('\"":
+        return text
+    text = text.upper()
+    base, _, digits = text.partition("#")
+    return f"{base}#{digits.replace('_', '').lstrip('0') or '0'}" if base in ("2", "8", "16") else text
 
 
 def _together(parts):
@@ -30,14 +55,16 @@ def of_plc(tia, name, devices, work, say=lambda text: None):
             if row.get("skipped"):
                 unread[row["name"]] = row["skipped"]
             else:  # the same whatever order TIA lists the tags in
-                objects[f"{row['kind']} {row['name']}"] = _hash(project_sync.canonical(row["text"]) or row["text"])
+                what, text = _alike(row)
+                objects[f"{row['kind']} {what}"] = _hash(text)
     for block in tia.plc(name).blocks.list():
         if block.get("system"):  # TIA numbers these
             continue
         objects[f"number {block['name']}"] = _hash(str(block.get("number")))
     settings = {}
     for setting in tia.run("device", "attribute", "--device", name):
-        if setting["writable"]:
+        # who made it is not what it does; an empty one is there or not with the version it was made in
+        if setting["writable"] and setting["name"] != "Author" and str(setting["value"] or "").strip():
             settings.setdefault(setting["item"], []).append([setting["name"], str(setting["value"])])
     for item, values in settings.items():
         objects[f"settings {item}"] = _hash(json.dumps(sorted(values)))
@@ -48,9 +75,13 @@ def of_plc(tia, name, devices, work, say=lambda text: None):
     return {"checksum": _together(objects), "objects": objects, "unread": unread}
 
 
-def of_project(tia, work=None, say=lambda text: None):
-    """{"checksum", "plcs": {name: of_plc()}} of the open project."""
+def of_project(tia, work=None, say=lambda text: None, only=None):
+    """{"checksum", "plcs": {name: of_plc()}} of the open project, or of one PLC in it."""
     names, devices = [p["name"] for p in tia.project_info()["plcs"]], tia.devices()
+    if only:
+        if only not in names:
+            raise ValueError(f"no PLC {only} in this project (it has {', '.join(names)})")
+        names = [only]
     found = {}
     for name in names:
         say(f"{name}…")
@@ -70,6 +101,9 @@ def compare(first, second):
         skipped = {**b["unread"], **a["unread"]}
         known = lambda what: what.split(" ", 1)[1] not in skipped or what.startswith("number ")  # noqa: E731
         both = {what for what in {*a["objects"], *b["objects"]} if known(what)}
+        # a timer's data block has a number of its own in one and lies under "System blocks" in the other
+        both -= {w for w in both if w.startswith("number ") and (w in a["objects"]) != (w in b["objects"])
+                 and (w[7:] in skipped or all(f"block {w[7:]}" in side["objects"] for side in (a, b)))}
         different = sorted(w for w in both if w in a["objects"] and w in b["objects"] and a["objects"][w] != b["objects"][w])
         only = {side: sorted(w for w in both if w in mine["objects"] and w not in other["objects"])
                 for side, mine, other in (("first", a, b), ("second", b, a))}

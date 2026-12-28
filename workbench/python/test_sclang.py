@@ -235,13 +235,14 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual([{"file": "b.scl", "line": 11, "severity": "error", "message": "Tag #x not defined."}],
                          vscode_bridge.findings(messages, {"B": ("b.scl", 9)}))
 
-    def test_tia_gets_crlf_and_an_unchanged_byte_order_mark(self):
+    def test_tia_gets_crlf_and_one_byte_order_mark(self):
         with tempfile.TemporaryDirectory() as folder:
             source = Path(folder) / "a.scl"
-            source.write_bytes(b"\xef\xbb\xbfone\r\ntwo\n")
             (Path(folder) / "out").mkdir()
-            copy = vscode_bridge.for_import(source, Path(folder) / "out")
-            self.assertEqual(b"\xef\xbb\xbfone\r\ntwo\r\n", copy.read_bytes())
+            for mark in (b"", b"\xef\xbb\xbf"):
+                source.write_bytes(mark + b"one\r\ntwo\n")
+                copy = vscode_bridge.for_import(source, Path(folder) / "out")
+                self.assertEqual(b"\xef\xbb\xbfone\r\ntwo\r\n", copy.read_bytes())
 
 
 class FakePlc:
@@ -266,7 +267,7 @@ class FakePlc:
         Path(target).write_text("".join(self.sources[name] for name in names), encoding="utf-8")
 
     def import_sources(self, path):
-        text = Path(path).read_text(encoding="utf-8")
+        text = Path(path).read_text(encoding="utf-8-sig")
         self.sources[re.search(r'"([^"]+)"', text)[1]] = text
 
     def compile(self):
@@ -581,6 +582,26 @@ class SyncTests(unittest.TestCase):
         self.assertEqual([("A", "../B"), ("A",), ("../B",)], self.plc.exports)
         self.assertEqual(1, len(report["added"]))
         self.assertEqual(1, len(report["skipped"]))
+
+    def test_the_data_blocks_of_timers_and_edges_are_pulled_but_not_tias_own_blocks(self):
+        rows = [{"name": "A", "folder": "", "language": "SCL"},
+                {"name": "R_TRIG_x", "folder": "System blocks/Program resources", "language": "DB", "protected": True, "system": True},
+                {"name": "R_TRIG", "folder": "System blocks/Program resources", "language": "SCL", "protected": True, "system": True}]
+        self.plc.blocks.list = lambda: rows
+        self.assertEqual([("A", ".scl"), ("R_TRIG_x", ".db")], [(n, s) for _, n, _, s in project_sync.objects(self.plc)])
+
+    def test_one_bad_watch_table_does_not_hide_the_others(self):
+        from tia import TiaError
+
+        def export(folder, name=None):
+            if name in (None, "bad"):
+                raise TiaError("The table is inconsistent")
+            folder.mkdir(parents=True)
+            (folder / f"{name}.xml").write_text("<a/>")
+            return [folder / f"{name}.xml"]
+        self.plc.watch = SimpleNamespace(list=lambda: [{"name": "bad"}, {"name": "good"}], export=export)
+        rows = [r for r in project_sync.exported(self.tia, project_sync.Folder(self.root), None, lambda t: None)[1] if r["name"] in ("bad", "good")]
+        self.assertEqual([("bad", True), ("good", False)], [(r["name"], "skipped" in r) for r in rows])
 
     def test_an_edit_made_while_a_push_compiles_is_kept(self):
         self.pull()

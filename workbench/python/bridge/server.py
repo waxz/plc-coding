@@ -283,7 +283,7 @@ class Bridge:
                                                           "kept": [e["file"] for e in keep]}}
 
     # -- checksums: two projects compared without their sources leaving the PC --
-    def checksum(self, request, project):
+    def checksum(self, request, project, device=None):
         """checksum.of_project of a project; only read. TIA's exports go to a folder here that is removed again."""
         import tempfile
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -308,9 +308,9 @@ class Bridge:
             with tempfile.TemporaryDirectory(prefix="checksum-", dir=self.roots[0]) as work:
                 here = Here()
                 here.run("project", "use", project)
-                found = checksum.of_project(here, work, lambda text: print(f"checksum: {text}", file=sys.stderr))
-        except TiaError as error:
-            return {"code": error.code or 1, "out": "", "err": str(error), "data": None}
+                found = checksum.of_project(here, work, lambda text: print(f"checksum: {text}", file=sys.stderr), device)
+        except (TiaError, ValueError) as error:
+            return {"code": getattr(error, "code", 1) or 1, "out": "", "err": str(error), "data": None}
         return {"code": 0, "out": "", "err": "", "data": found}
 
     def projects(self):
@@ -440,7 +440,8 @@ class Handler(BaseHTTPRequestHandler):
             project = self.body().get("project", "")
             return self.reply(202, {"id": self.bridge.call(self.bridge.backup, project, tia=True)})
         if parts == ["checksum"] and self.command == "POST":
-            return self.reply(202, {"id": self.bridge.call(self.bridge.checksum, self.body().get("project", ""), tia=True)})
+            body = self.body()
+            return self.reply(202, {"id": self.bridge.call(self.bridge.checksum, body.get("project", ""), body.get("device"), tia=True)})
         if parts == ["projects"] and self.command == "GET":
             return self.reply(200, {"projects": self.bridge.projects()})
         if parts[:1] == ["plc"] and self.command in ("GET", "POST"):

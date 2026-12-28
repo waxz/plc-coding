@@ -108,10 +108,11 @@ def refused(text, path):
 
 
 def for_import(path, folder):
-    """A copy with CRLF line ends: with LF alone, TIA reports every line one too low."""
+    """A copy as TIA wants it. CRLF line ends: with LF alone, it reports every line one too low. A byte order
+    mark: without one it reads UTF-8 in the PC's code page, and every name and comment that is not ASCII is lost."""
     copy = Path(folder) / path.name
-    text = path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
-    copy.write_bytes(text)
+    text = path.read_bytes().removeprefix(b"\xef\xbb\xbf")
+    copy.write_bytes(b"\xef\xbb\xbf" + text.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
     return copy
 
 
@@ -185,7 +186,7 @@ def run(arguments, say):
         return tia_project.capture(arguments.project, arguments.root, say)
     if arguments.command == "build":
         import tia_project
-        return tia_project.build(arguments.root, arguments.into, say)
+        return tia_project.build(arguments.root, arguments.into, say, arguments.device or ())
     if arguments.command == "settings-pull":
         import tia_project
         return tia_project.pull_settings(arguments.project, arguments.root, arguments.device, say)
@@ -212,7 +213,8 @@ def run(arguments, say):
         for project in filter(None, (arguments.project, arguments.against)):
             say(f"Reading {project}…")
             with session(project) as tia:
-                found.append(tia.checksum(project) if hasattr(tia, "checksum") else checksum.of_project(tia, say=say))
+                found.append(tia.checksum(project, arguments.device) if hasattr(tia, "checksum")
+                             else checksum.of_project(tia, say=say, only=arguments.device))
         return found[0] if len(found) == 1 else checksum.compare(*found)
     if arguments.command == "download":
         return download(arguments, say)
@@ -629,9 +631,11 @@ def parser():
     command = commands.add_parser("checksum", help="one checksum per project and PLC; with --against, what differs")
     command.add_argument("--project", required=True)
     command.add_argument("--against", help="a second project")
+    command.add_argument("--device", help="only this PLC")
     command = commands.add_parser("build")
     command.add_argument("--root", required=True)
     command.add_argument("--into", required=True)
+    command.add_argument("--device", action="append", help="only this PLC (may be given again); default: all")
     command = commands.add_parser("upload")
     command.add_argument("--address", required=True)
     command.add_argument("--interface", required=True)

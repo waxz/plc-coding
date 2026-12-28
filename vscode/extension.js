@@ -624,12 +624,23 @@ const importProject = (context, source) => guarded(async root => {
 
 const buildProject = context => guarded(async root => {
   if (!await vscode.workspace.saveAll(false)) return;
-  return reports.run(context, "Make a TIA project from these files", async page => {
-    const built = await bridge(["build", "--root", root, "--into", path.join(root, "tia-project")], page.step);
+  let names = [];
+  try { names = (JSON.parse(fs.readFileSync(path.join(root, "tia-project.json"), "utf8")).plcs ?? []).map(p => p.name); } catch { /* build says what is wrong */ }
+  const all = { label: "All PLCs", description: `${names.length}` };
+  const picked = names.length > 1 ? await vscode.window.showQuickPick([all, ...names.map(label => ({ label }))],
+    { title: "Make a TIA project of", placeHolder: "One PLC is quicker: a trial project beside yours" }) : all;
+  if (!picked) return;
+  const one = picked === all ? undefined : picked.label;
+  return reports.run(context, `Make a TIA project from ${one ?? "these files"}`, async page => {
+    const built = await bridge(["build", "--root", root, "--into", path.join(root, "tia-project"), ...(one ? ["--device", one] : [])], page.step);
     ignore(root);
     page.section({ title: "Compile", summary: reports.tally(built.errors, built.warnings), rows: built.findings, messages: built.messages });
     if (built.errors) {
       page.verdict(false, `The project does not compile: ${built.project}`);
+      return built;
+    }
+    if (one) {  // a trial: the project in use stays the one with every PLC
+      page.verdict(true, `${one} compiles. Made ${built.project}`);
       return built;
     }
     await useProject(context, built.project);

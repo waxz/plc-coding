@@ -9,6 +9,7 @@
     python -I tia_project.py build <root> <into>             create a project from the two
 """
 import json
+import re
 import sys
 import tempfile
 import time
@@ -19,7 +20,6 @@ HARDWARE, COMMISSIONING = "hardware", "commissioning"
 
 
 def safe_name(name):
-    import re
     return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(". ") or "_"
 
 
@@ -81,6 +81,21 @@ def _plug(plc, modules, say):
     return failed
 
 
+def _addresses(tia, plc, modules, interfaces, warnings_set):
+    """The addresses besides the CPU's first: of its other interfaces, and of communication modules."""
+    from tia import TiaError
+    wanted = [(plc, number, a) for number, a in enumerate(interfaces, 1) if number > 1]
+    wanted += [(m["name"], number, a) for m in modules for number, a in enumerate(m.get("addresses", []), 1)]
+    for name, number, a in wanted:
+        try:
+            tia.run("device", "address", name, a["address"], str(number), *(["--mask", a["mask"]] if a.get("mask") else []),
+                    "--device", plc)
+        except TiaError as error:
+            why = "the tia.exe in use is too old: update it" if "|address|" not in str(error) and "device add|plug" in str(error) \
+                else str(error).splitlines()[0][:160]
+            warnings_set.append(f"{plc}: address {a['address']} of {name} not set: {why}")
+
+
 def _fresh_settings(tia, work, cpu, device, modules, say):
     tia.create_project(work, "Fresh")
     try:
@@ -118,7 +133,9 @@ def _describe(root, device, cpu, modules, mine, new, numbers, say):
             changed.setdefault(item, {})[name] = value
     address = cpu["addresses"][0]
     station = device["name"]
-    listed = [{"name": m["name"], "type": m["type_identifier"], "slot": m["slot"]} for m in modules]
+    listed = [{"name": m["name"], "type": m["type_identifier"], "slot": m["slot"],
+               **({"addresses": [{"address": a["address"], "mask": a["mask"]} for a in m["addresses"]]} if m.get("addresses") else {})}
+              for m in modules]
     entry = {"name": cpu["name"], "station": station, "type": cpu["type_identifier"],
              "address": address["address"], "mask": address["mask"], "modules": listed, "settings": changed,
              "blocks": dict(sorted(numbers.items())),  # their numbers: a source does not say them
@@ -158,6 +175,55 @@ def _write_model(root, described):
     _write_json(Path(root) / plcs.PROJECT, model)
 
 
+def _network(tia, say):
+    """How the PLCs' interfaces are connected, for the build; [] with a tia.exe that cannot tell."""
+    from tia import TiaError
+    try:
+        found = tia.run("network", "list")
+    except TiaError as error:
+        say(f"The connections between the PLCs are not read: {str(error).splitlines()[0][:160]}")
+        return []
+    return [i for i in found or [] if i.get("subnet") or i.get("areas")]
+
+
+def _connect(tia, network, plcs, say, warnings_set):
+    """Connects the PLCs of the new project as they were: subnets, the controllers' IO systems, then the I-devices
+    in them and what they exchange. A controller outside this build is named, not made up."""
+    from tia import TiaError
+    mine = [i for i in network if i["plc"] in plcs]
+    if not mine:
+        return
+    say("Connecting the PLCs…")
+    systems = {i["io_system"]["name"] for i in mine if i.get("io_system")}
+    owner = {i["io_system"]["name"]: i["plc"] for i in network if i.get("io_system")}
+
+    def do(what, *words):
+        try:
+            tia.run("network", *words)
+        except TiaError as error:
+            warnings_set.append(f"{words[1]}: {what} not made: {str(error).splitlines()[0][:200]}")
+
+    where = lambda i: f"{i['plc']}/{i['interface']}"  # noqa: E731
+    for i in mine:
+        if i.get("subnet"):
+            do(f"connection to {i['subnet']}", "subnet", where(i), i["subnet"])
+    for i in mine:
+        if i.get("io_system"):
+            system = i["io_system"]
+            do(f"IO system {system['name']}", "iosystem", where(i), system["name"], *([system["number"]] if system.get("number") else []))
+    for i in mine:
+        system = (i.get("connected_to") or {}).get("name")
+        if system in systems:
+            do(f"connection to {system}", "connect", where(i), system, *([i["device_number"]] if i.get("device_number") else []))
+        elif system:
+            warnings_set.append(f"{i['plc']}: its controller {owner.get(system, system)} is not in this build, so TIA reports the I-device as an error")
+        for area in i.get("areas") or []:
+            places = [f"{side}:{a['io']}:{a['start']}" for side in ("local", "partner") if side == "local" or system in systems
+                      for a in area.get(side) or [] if a.get("io") and a.get("start")]
+            do(f"transfer area {area['name']}", "area", where(i), area["name"], area["type"], area["direction"],
+               area.get("to_partner") or "0", area.get("to_local") or "0", *places)
+
+
 def capture(project, root, say=lambda text: None):
     """Writes tia-project.json from a project. Settings are those that differ from a new CPU."""
     from tia import session
@@ -169,6 +235,7 @@ def capture(project, root, say=lambda text: None):
             raise ValueError("the project has no PLC")
         simulation = bool(tia.run("project", "simulation")["enabled"])
         devices = tia.devices()  # once: a big project takes seconds for it
+        network = _network(tia, say)
         for name in names:
             device = next(d for d in devices if any(i["name"] == name for i in d["items"]))
             cpu, modules = _cpu(device, name)
@@ -188,6 +255,9 @@ def capture(project, root, say=lambda text: None):
         config.update({k: entry[k] for k in ("blocks", "hardware", "commissioning")})
     else:
         config["plcs"] = described
+    if network:
+        config["network"] = network
+    if len(described) > 1:
         _write_model(root, described)
     for entry, full in zip(described, hardware):
         _write_json(_base_path(root, config, entry), full)
@@ -246,7 +316,6 @@ def load(root):
 
 def in_order(files):
     """The files with each after those of them it uses: TIA reads a source from top to bottom."""
-    import re
     from project_sync import split
     texts = {file: file.read_text(encoding="utf-8-sig", errors="replace") for file in files}
     owner = {name.lower(): file for file, text in texts.items() for _, name, _ in split(text)}
@@ -271,7 +340,6 @@ def generate(plc, files, say, for_import, work):
     """Blocks and types from their sources; returns those TIA refuses as [(file, why)]. All in one source:
     every command costs time. If TIA refuses that, it says which blocks were in order: those go again without
     the others, and only the others one by one."""
-    import re
     from project_sync import split
     from tia import TiaError
     waiting, failed = in_order(files), []
@@ -304,6 +372,45 @@ def generate(plc, files, say, for_import, work):
             return refused
         alone = [file for file, _ in refused]
     return []
+
+
+def _stages(sources):
+    """The sources in the order TIA needs them: types, the data blocks that need no FB, code, the data blocks of
+    those FBs, the data blocks of FBs that are not there as text (LAD: imported before them). Code comes after its
+    data blocks: of a block it does not know, TIA reads the member in "db".x2 as bit 2."""
+    texts = {f: f.read_text(encoding="utf-8-sig", errors="replace") for f in sorted(Path(sources).rglob("*"))
+             if f.suffix.lower() in (".udt", ".scl", ".awl", ".db")}
+    of = lambda *suffixes: [f for f in texts if f.suffix.lower() in suffixes]  # noqa: E731
+    declared = lambda word, files: {n.lower() for f in files  # noqa: E731
+                                    for n in re.findall(rf'^\s*{word}\s+"([^"]+)"', texts[f], re.M | re.I)}
+    types, code = of(".udt"), of(".scl", ".awl")
+    udts, fbs = declared("TYPE", types + code), declared("FUNCTION_BLOCK", code)
+    first, instances, last = [], [], []
+    for file in of(".db"):
+        made_of = {n.lower() for n in re.findall(r'^\s*"([^"]+)"\s*$', texts[file].split("BEGIN")[0], re.M)} - udts
+        (first if not made_of else instances if made_of <= fbs else last).append(file)
+    return types, first, code, instances, last
+
+
+def _nearest_version(plc, file, for_import, work):
+    """A timer's or other instruction's data block whose library version TIA no longer makes, made with the next
+    version of the same major one: (old, new), or None."""
+    from tia import TiaError
+    text = file.read_text(encoding="utf-8-sig")
+    found = re.search(r"InstructionName\s*:=\s*'[^']+';\s*LibVersion\s*:=\s*'(\d+)\.(\d+)'", text)
+    if not found:
+        return None
+    major, minor = int(found[1]), int(found[2])
+    (Path(work) / "other").mkdir(exist_ok=True)
+    for later in range(minor + 1, minor + 6):
+        copy = Path(work) / file.name
+        copy.write_text(text.replace(f"LibVersion := '{major}.{minor}'", f"LibVersion := '{major}.{later}'", 1), encoding="utf-8")
+        try:
+            plc.import_sources(for_import(copy, Path(work) / "other"))
+            return f"{major}.{minor}", f"{major}.{later}"
+        except TiaError:
+            continue
+    return None
 
 
 def number(plc, wanted, say):
@@ -352,14 +459,20 @@ def _sources(root, config, entry):
     return found
 
 
-def build(root, into, say=lambda text: None):
-    """A new project made from tia-project.json and the sources; nothing of an old project is used."""
+def build(root, into, say=lambda text: None, only=()):
+    """A new project made from tia-project.json and the sources; nothing of an old project is used.
+    only: the names of the PLCs to build, to try one without waiting for the others (default: all)."""
     from tia import session
     from vscode_bridge import for_import
     from tia import bridge_url
     config, root = load(root), Path(root).resolve()
-    wanted = entries(config)
-    name = config["project"]
+    wanted, name = entries(config), config["project"]
+    if only:
+        missing = set(only) - {e["name"] for e in wanted}
+        if missing:
+            raise ValueError(f"{CONFIG} has no PLC {', '.join(sorted(missing))}; it has {', '.join(e['name'] for e in wanted)}")
+        wanted = [e for e in wanted if e["name"] in only]
+        name += "_" + re.sub(r"[^\w-]", "_", wanted[0]["name"] if len(wanted) == 1 else f"{len(wanted)}_PLCs")
     if bridge_url():  # TIA Portal is on the bridge's PC: the project is made in its work folder there
         into = "builds"
         name += time.strftime("_%Y%m%d_%H%M%S")
@@ -377,11 +490,15 @@ def build(root, into, say=lambda text: None):
         project = tia.create_project(into, name)
         tia.set_simulation(config.get("simulation", False))
         _add_languages(tia, _cultures(sources), say)
+        filled = []
         for place, (entry, folder) in enumerate(zip(wanted, sources)):
             said = say if len(wanted) == 1 else (lambda text, name=entry["name"]: say(f"{name}: {text}"))
             scratch = Path(work) / f"plc{place}"
             scratch.mkdir()
-            result = _build_plc(tia, root, config, entry, folder, scratch, said, for_import, warnings_set)
+            filled.append((entry, said, *_fill_plc(tia, root, entry, folder, scratch, said, for_import, warnings_set)))
+        _connect(tia, config.get("network", []), {e["name"] for e in wanted}, say, warnings_set)
+        for entry, said, plc, failed in filled:  # when all are there and connected: an I-device needs its controller
+            result = _compile_plc(plc, failed, said)
             errors += result["errors"]
             messages += result["messages"]
             found += [f if len(wanted) == 1 else {**f, "message": f"{entry['name']}: {f['message']}"}
@@ -394,7 +511,6 @@ def build(root, into, say=lambda text: None):
 
 def _cultures(folders):
     """The languages of the texts in the exported files."""
-    import re
     return sorted({culture for folder in folders for file in Path(folder).rglob("*.xml")
                    for culture in re.findall(r"<Culture>([\w-]+)</Culture>", file.read_text(encoding="utf-8-sig", errors="replace"))})
 
@@ -413,17 +529,39 @@ def _add_languages(tia, cultures, say):
         raise
 
 
+# the tag table every PLC has, as TIA names it in its languages
+DEFAULT_TABLES = ("Default tag table", "默认变量表", "Standard-Variablentabelle", "Table de variables standard",
+                  "Tabla de variables estándar", "Tabella delle variabili standard")
+
+
+def _tag_tables(plc, files, work):
+    """The files to import; the default table's under the name the new station's has, or there would be two."""
+    there = [t["name"] for t in plc.tags.list()]
+    if len(there) != 1:
+        return files
+    out = []
+    for file in files:
+        if file.stem in DEFAULT_TABLES and file.stem != there[0]:
+            text = file.read_text(encoding="utf-8-sig").replace(f"<Name>{file.stem}</Name>", f"<Name>{there[0]}</Name>", 1)
+            file = Path(work) / f"{there[0]}.xml"
+            file.write_text(text, encoding="utf-8")
+        out.append(file)
+    return out
+
+
 def _same_items(settings, fresh):
     """{item in the file: item of the new station}. TIA names a CPU's interfaces and ports in its own language
     ("PROFINET 接口_1", "PROFINET interface_1"): an item without its name there is the one that has the same
     settings and, when several have, the same number at the end. None is guessed."""
-    import re
     found = {item: item for item in settings if item in fresh}
     end = lambda name: (re.search(r"\d+$", name) or [""])[0]  # noqa: E731
     left, free = [i for i in settings if i not in found], [i for i in fresh if i not in found]
+
+    def near(one, other):  # some settings are only there when another is on (the time servers with NTP)
+        return len(one.keys() & other.keys()) >= 0.6 * len(one.keys() | other.keys())
     for item in left:
-        alike = [i for i in free if set(fresh[i]) == set(settings[item])]
-        rivals = [i for i in left if set(settings[i]) == set(settings[item])]
+        alike = [i for i in free if near(fresh[i], settings[item])]
+        rivals = [i for i in left if near(settings[i], settings[item])]
         if len(alike) > 1 or len(rivals) > 1:
             alike = [i for i in alike if end(i) == end(item)]
             rivals = [i for i in rivals if end(i) == end(item)]
@@ -432,16 +570,31 @@ def _same_items(settings, fresh):
     return found
 
 
-def _build_plc(tia, root, config, wanted, sources, work, say, for_import, warnings_set):
-    """Adds one PLC to the open project, fills it and compiles it."""
+def _fill_plc(tia, root, wanted, sources, work, say, for_import, warnings_set):
+    """Adds one PLC to the open project and fills it: (the PLC, what TIA refused)."""
     from tia import OldTool, TiaError
-    from vscode_bridge import findings
     hardware = hardware_of(root, wanted)
     commissioning = commissioning_of(root, wanted)
     plc = tia.add_device(wanted["type"], wanted["name"], wanted.get("station"))
     address = (commissioning.get("interfaces") or [{}])[0]
     plc.set_ip(address.get("address") or wanted["address"], mask=address.get("mask") or wanted.get("mask") or None)
     warnings_set += [f"{wanted['name']}: {f}" for f in _plug(plc, (hardware or wanted).get("modules", []), say)]
+    _addresses(tia, wanted["name"], (hardware or wanted).get("modules", []), commissioning.get("interfaces") or [], warnings_set)
+    failed = []
+
+    def import_all(what, into, files):
+        """One file that TIA refuses is reported as an error; the rest of the project is still built."""
+        if not files:
+            return
+        say(f"Importing {len(files)} {what}…")
+        try:
+            into.import_files(*files)
+        except TiaError as error:
+            text = " ".join(line.strip() for line in str(error).splitlines() if line.strip())
+            failed.append({"file": None, "line": None, "severity": "error", "message": f"{what} not imported: {text[:400]}"})
+
+    # before the settings: with the clock memory on, TIA makes the clock tags itself and then refuses the table's
+    import_all("tag table(s)", plc.tags, _tag_tables(plc, sorted((sources / "tags").rglob("*.xml")), work))
     if hardware:  # every setting is in the file; set those a new CPU has otherwise
         settings = hardware.get("settings", {})
         fresh = _all_settings(tia, wanted["name"])
@@ -464,29 +617,36 @@ def _build_plc(tia, root, config, wanted, sources, work, say, for_import, warnin
                 if "device add|plug|ip|attribute" in str(result) and "|setting" not in str(result):
                     raise OldTool("the tia.exe in use cannot set one item's setting: update it", 2)
                 warnings_set.append(f"{wanted['name']}: {item}.{setting} = {value} not set: {str(result).splitlines()[0][:160]}")
-    failed = []
+    numbers = wanted.get("blocks", {})
+    if numbers and "Main" not in numbers:  # TIA puts one into a new station: it would run, and hold the number 1
+        for block in plc.blocks.list():
+            if block["name"] == "Main" and block.get("type") == "OB":
+                plc.blocks.delete("Main")
+    types, first, code, instances, last = _stages(sources)
 
-    def import_all(what, into, files):
-        """One file that TIA refuses is reported as an error; the rest of the project is still built."""
-        if not files:
-            return
-        say(f"Importing {len(files)} {what}…")
-        try:
-            into.import_files(*files)
-        except TiaError as error:
-            text = " ".join(line.strip() for line in str(error).splitlines() if line.strip())
-            failed.append({"file": None, "line": None, "severity": "error", "message": f"{what} not imported: {text[:400]}"})
-
-    import_all("tag table(s)", plc.tags, sorted((sources / "tags").rglob("*.xml")))
-    for suffixes in ((".udt",), (".scl", ".awl"), (".db",)):
-        for file, why in generate(plc, sorted(f for f in sources.rglob("*") if f.suffix.lower() in suffixes), say, for_import, work):
+    def generate_all(files):
+        for file, why in generate(plc, files, say, for_import, work):
+            other = _nearest_version(plc, file, for_import, work)
+            if other:
+                warnings_set.append(f"{wanted['name']}: {file.name}: TIA no longer makes library version {other[0]}; "
+                                    "it takes a newer one, often its newest: check what changed in that instruction")
+                continue
             failed.append({"file": None, "line": None, "severity": "error",
                            "message": f"{file.name} not generated: {' '.join(why.split())[:300]}"})
+
+    for files in (types, first, code, instances):
+        generate_all(files)
     ladder = sorted((sources / "blocks").rglob("*.xml")) if (sources / "blocks").is_dir() else []
     import_all("LAD/FBD block(s)", plc.blocks, ladder)  # as SimaticML, after the code they call
+    generate_all(last)
     # TIA's watch tables refer to tags and blocks: last
     import_all("watch table(s)", plc.watch, sorted((sources / "watch").rglob("*.xml")) if (sources / "watch").is_dir() else [])
     number(plc, wanted.get("blocks", {}), say)
+    return plc, failed
+
+
+def _compile_plc(plc, failed, say):
+    from vscode_bridge import findings
     messages, found, errors = [], failed, len(failed)
     for kind in (True, False):
         say(f"Compiling the {'hardware' if kind else 'software'}…")
