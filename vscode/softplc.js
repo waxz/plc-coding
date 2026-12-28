@@ -108,6 +108,8 @@ class SoftPlc {
     rows.push(row("Run all tests", icon("run-all"),
       done.length ? `${done.filter(r => r.passed).length}/${done.length} scripts passed` : `${this.scripts.length} scripts, simulated time`,
       { command: "tiaScl.softplcTest", title: "Run all" }));
+    rows.push(row("Monitor", icon("graph-line"), "watch table, trends",
+      { command: "tiaScl.openMonitor", title: "Open" }, { tooltip: "Values from softplc, or from a PLC: the data source is a URL" }));
     this.ladders = await this.ladderBlocks();
     if (this.ladders.length) rows.push(row("LAD blocks", icon("type-hierarchy"), "ladder view", undefined,
       { id: "softplc:ladder", collapsibleState: OPEN }));

@@ -581,6 +581,9 @@ def parser():
     command.add_argument("--trust-plc", action="store_true")
     commands.add_parser("web").add_argument("--project")
     commands.add_parser("monitor").add_argument("--address")
+    command = commands.add_parser("watch")  # the monitor's values (plc_watch.py)
+    command.add_argument("--source", required=True)
+    command.add_argument("--root")
     for name in ("check", "compile"):
         command = commands.add_parser(name)
         command.add_argument("--project", required=True)
@@ -621,6 +624,13 @@ def main(argv):
         return web(arguments.project)
     if arguments.command == "monitor":
         return monitor(arguments.address)
+    if arguments.command == "watch":
+        import plc_watch
+        try:
+            softplc_package()
+        except ValueError:
+            pass  # only the names of the folder's variables need it
+        return plc_watch.run(arguments.source, arguments.root)
     if arguments.command == "softplc" and arguments.action == "serve":
         softplc_package()
         from softplc.__main__ import main as softplc_main

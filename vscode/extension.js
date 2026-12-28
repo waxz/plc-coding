@@ -13,6 +13,7 @@ const compareView = require("./compare");
 const reports = require("./report");
 const online = require("./online");
 const ladder = require("./ladder");
+const monitor = require("./monitor");
 const softplc = require("./softplc");
 const tagtable = require("./tagtable");
 
@@ -852,6 +853,9 @@ function views(context) {
     vscode.commands.registerCommand("tiaScl.refreshStatus", () => plcStatus.refresh()));
   const soft = softplc.register(context, { start, bridge, output, memory: context.workspaceState });
   tagtable.register(context, { bridge, output });
+  context.subscriptions.push(vscode.commands.registerCommand("tiaScl.openMonitor", () => monitor.open(context, {
+    start, output, memory: context.workspaceState, root: () => soft.root(), bridgeUrl,
+    softplcUrl: () => `opc.tcp://127.0.0.1:${soft.port()}`, plc: () => context.workspaceState.get("ip") || "" })));
   const link = new Bridge(bridgeUrl, () => bridge(["bridge-status"], () => {}));
   const asked = setInterval(() => link.refresh(), 10000);  // the login and the bridge's start happen elsewhere
   link.refresh();

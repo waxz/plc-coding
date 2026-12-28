@@ -2,7 +2,7 @@
   "name": "tia-scl",
   "displayName": "TIA SCL",
   "description": "SCL colouring, go to definition, offline checks, and check and compile with TIA Portal",
-  "version": "0.27.0",
+  "version": "0.28.0",
   "publisher": "local",
   "private": true,
   "engines": {
@@ -286,6 +286,12 @@
         "title": "Show Ladder",
         "category": "TIA SCL",
         "icon": "$(type-hierarchy)"
+      },
+      {
+        "command": "tiaScl.openMonitor",
+        "title": "Open Monitor (watch table, trends)",
+        "category": "TIA SCL",
+        "icon": "$(graph-line)"
       },
       {
         "command": "tiaScl.softplcFolder",

@@ -169,6 +169,21 @@ The side bar's **softplc (this machine)** section runs one project folder's prog
 
 A pass here is a first check. The TIA compile and PLCSIM are still the checks before a real PLC.
 
+## Monitor: watch table and trends from softplc or a PLC
+
+**Monitor** in the softplc section (or **TIA SCL: Open Monitor**) shows values and trends of the last 60 s. The **data source** is a URL; change it and press **Connect**, and the same watch list reads from somewhere else:
+
+| URL | Source | Writing |
+|---|---|---|
+| `opc.tcp://127.0.0.1:4841` | softplc (start it first) | yes: type a value, press Enter |
+| `opc.tcp://<PLC address>:4840` | a PLC or PLCSIM's OPC UA server, reached from this machine | no |
+| `bridge:<PLC address>` | the same PLC, read through the bridge | no |
+
+- Variable names come from the folder softplc runs (DB members and tags); others can be typed.
+- A PLC needs its OPC UA server on (**Enable OPC UA server**). S7 PUT/GET isn't used here.
+- To write to a PLC, use the project viewer's watch table below: there a person confirms.
+- It needs the `asyncua` Python package (`pip install asyncua`).
+
 ## Tags, watch table and trends
 
 They are pages of the project viewer: open them from **TIA Project** in the side bar, or from the
