@@ -301,7 +301,7 @@ def softplc_package():
 def softplc(arguments, say):
     """The project folder run on this machine: check (what loads, one cycle) or test scripts in simulated time."""
     softplc_package()
-    from softplc import program, script
+    from softplc import compile as compiler, program, script
     from softplc.__main__ import _settings
     from softplc.cpu import Cpu
 
@@ -315,11 +315,20 @@ def softplc(arguments, say):
             sys.path.append(str(Path(arguments.root).resolve()))
         return loaded, Cpu(loaded, extensions=extensions, cycle_ms=cycle, obs=obs)
 
+    say("Compiling (offline)…")
+    findings = compiler.check(arguments.root)
+    errors = compiler.errors_of(findings)
+    if errors:  # like a download after a failed compile: nothing runs
+        if arguments.action != "check":
+            raise ValueError(f"not compiled, {len(errors)} error(s): {compiler.line(errors[0], arguments.root)}")
+        return {"blocks": [], "types": 0, "tags": 0, "problems": [], "cycle_ms": 0, "findings": findings,
+                "obs": {"startup": [], "cycle": [], "cyclic": []}, "state": "not compiled",
+                "reason": compiler.line(errors[0], arguments.root)}
     say("Loading the project folder…")
     loaded, cpu = fresh()
     schedule = cpu.obs()
     summary = {"blocks": sorted(b.name for b in loaded.blocks.values()), "types": len(loaded.types),
-               "tags": len(loaded.tags), "problems": loaded.problems, "cycle_ms": cpu.cycle_ms,
+               "tags": len(loaded.tags), "problems": loaded.problems, "cycle_ms": cpu.cycle_ms, "findings": findings,
                "obs": {"startup": [b.name for b in schedule["startup"]], "cycle": [b.name for b in schedule["cycle"]],
                        "cyclic": [[b.name, ms] for b, ms in schedule["cyclic"]]}}
     if arguments.action == "check":

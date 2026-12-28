@@ -2,11 +2,7 @@ DATA_BLOCK "Cmd"
 { S7_Optimized_Access := 'TRUE' }
 VERSION : 0.1
 NON_RETAIN
-   STRUCT
-      start : Bool;
-      stop : Bool;
-      setpoint : Int;
-   END_STRUCT;
+"typeMotorCmd"
 
 BEGIN
    setpoint := 600;

@@ -1,6 +1,6 @@
 """softplc: run a PLC project folder on this machine, before it goes to TIA Portal.
 
-    python -m softplc check  <folder>                     what loads, what is refused, the OB schedule
+    python -m softplc check  <folder>                     compile (offline), what loads, the OB schedule, one cycle
     python -m softplc test   <folder> <script.txt> ...    test scripts in simulated time (fast, repeatable)
     python -m softplc serve  <folder> [--port 4840]       real time, tags over OPC UA (as PLCSIM)
     python -m softplc scl    <block.xml>                  a LAD block as the SCL that runs
@@ -59,6 +59,23 @@ def main(argv=None):
     if arguments.command == "scl":
         from sclang.lad2scl import main as show
         return show(arguments.files)
+    from . import compile as compiler
+    from .values import Unsupported
+    try:
+        findings = compiler.check(arguments.folder)
+        errors = compiler.errors_of(findings)
+        for found in findings:
+            print(compiler.line(found, arguments.folder))
+        if errors:
+            print(f"not compiled: {len(errors)} error{'s' if len(errors) > 1 else ''}; nothing was run")
+            return 1
+        return _run(arguments)
+    except Unsupported as error:  # a data type that is nowhere, two projects in one folder, ...
+        print(f"not compiled: {error}")
+        return 1
+
+
+def _run(arguments):
     loaded, cpu = _cpu(arguments)
     if arguments.command == "check":
         schedule = cpu.obs()

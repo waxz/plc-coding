@@ -1,0 +1,9 @@
+TYPE "typeMotorCmd"
+VERSION : 0.1
+   STRUCT
+      start : Bool;
+      stop : Bool;
+      setpoint : Int;
+   END_STRUCT;
+
+END_TYPE

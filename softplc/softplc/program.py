@@ -41,8 +41,8 @@ class Program:
         return self.numbers.get(block.name, getattr(block, "number", None))
 
 
-def sources_of(folder):
-    """The files to load for a folder, and the block numbers."""
+def _layout(folder):
+    """(the folder that holds the sources, the block numbers, the folders softplc.json adds)."""
     folder = Path(folder)
     numbers = {}
     config = folder / "tia-project.json"
@@ -57,12 +57,25 @@ def sources_of(folder):
         root = plcs[0]
     else:
         root = folder
-    extra = []
+    more = []
     settings = folder / "softplc.json"
     if settings.is_file():  # {"sources": ["../library/x"]}: blocks kept elsewhere, a library say
-        for more in json.loads(settings.read_text(encoding="utf-8")).get("sources", []):
-            extra += sorted(p for p in (folder / more).resolve().rglob("*")
-                            if p.is_file() and p.suffix.lower() in SOURCES + (".xml",))
+        more = [(folder / p).resolve() for p in json.loads(settings.read_text(encoding="utf-8")).get("sources", [])]
+    return root, numbers, more
+
+
+def folders_of(folder):
+    """Every folder the program's files come from."""
+    root, _, more = _layout(folder)
+    return [root, *more]
+
+
+def sources_of(folder):
+    """The files to load for a folder, and the block numbers."""
+    root, numbers, more = _layout(folder)
+    extra = []
+    for other in more:
+        extra += sorted(p for p in other.rglob("*") if p.is_file() and p.suffix.lower() in SOURCES + (".xml",))
     files = extra + sorted(p for p in root.rglob("*") if p.is_file() and p.suffix.lower() in SOURCES + (".xml",)
                    and ".tia-sync" not in p.parts and "watch" not in p.parts)
     return files, numbers

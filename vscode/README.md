@@ -162,7 +162,8 @@ The side bar's **softplc (this machine)** section runs one project folder's prog
 2. **Edit:** SCL, UDT and DB files as text, tag tables with **TIA SCL: Edit Tag Table**. LAD is edited as XML; the ladder view only shows it. Findings appear in Problems as you type.
 3. **Check program**, then **Run all tests** or **Start softplc**. softplc reads the saved files: after an edit, save, and stop and start a running softplc.
 
-- **Check program:** what loads, what is refused (named), the OB order, and one cycle.
+- **Check program:** compiles offline first (types, members, tags, addresses; errors go to Problems and nothing runs), then what loads, the OB order, and one cycle.
+- **LAD blocks:** every LAD/FBD block of the folder; a click opens its ladder view.
 - **Run all tests,** or ▶ on one script (`tests/*.txt`, `*_test.txt`, `*.plctest` in that folder; the same `set / expect / wait` scripts the bridge runs on PLCSIM). They run in simulated time, so a 10 s script takes milliseconds. A failing step is marked on its line.
 - **Start / Stop:** runs in real time, with the tags over OPC UA at `opc.tcp://127.0.0.1:4841` (setting `tiaScl.softplcPort`), named as on PLCSIM.
 

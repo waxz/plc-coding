@@ -881,6 +881,11 @@ function activate(context) {
     vscode.window.showErrorMessage(`TIA SCL: ${error.message}`);
   }
   vscode.workspace.textDocuments.forEach(open);
+  // the ladder button follows what the file is, not where it lies
+  const ladderButton = editor => vscode.commands.executeCommand("setContext", "tiaScl.isLadder",
+    !!editor && editor.document.uri.fsPath.toLowerCase().endsWith(".xml") && softplc.isLadder(editor.document.getText()));
+  ladderButton(vscode.window.activeTextEditor);
+  context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(ladderButton));
   views(context);
   context.subscriptions.push(
     ...navigation.map(register => register()));

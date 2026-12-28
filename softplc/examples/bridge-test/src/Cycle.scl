@@ -4,6 +4,10 @@ TITLE = Calls the motor and the lamp every cycle (plc-coding bridge test)
 VERSION : 0.1
 
 BEGIN
-   "Motor_DB"(start := "Cmd".start, stop := "Cmd".stop, setpoint := "Cmd".setpoint);
+   "Motor_DB"(start := "Cmd".start OR "StartButton",
+              stop := "Cmd".stop OR "StopButton",
+              setpoint := "Cmd".setpoint);
    "Lamp"();
+   "RunLamp" := "Status".lamp;
+   "SpeedOut" := "Motor_DB".speed;
 END_ORGANIZATION_BLOCK

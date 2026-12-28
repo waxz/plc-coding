@@ -1,0 +1,10 @@
+# The same motor, driven by the tags of tags/IO.xml (softplc; not run on PLCSIM yet)
+set "Cmd".setpoint = 100
+set "StartButton" = true
+wait 0.1
+set "StartButton" = false
+expect "RunLamp" == true within 2
+expect "SpeedOut" == 100 within 5
+set "StopButton" = true
+expect "RunLamp" == false within 2
+expect "SpeedOut" == 0 within 5

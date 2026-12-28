@@ -2,7 +2,7 @@
   "name": "tia-scl",
   "displayName": "TIA SCL",
   "description": "SCL colouring, go to definition, offline checks, and check and compile with TIA Portal",
-  "version": "0.26.0",
+  "version": "0.27.0",
   "publisher": "local",
   "private": true,
   "engines": {
@@ -355,7 +355,7 @@
         },
         {
           "command": "tiaScl.showLadder",
-          "when": "resourceExtname == .xml && resourcePath =~ /[\\\\/]blocks[\\\\/]/",
+          "when": "tiaScl.isLadder",
           "group": "navigation"
         },
         {
@@ -460,7 +460,7 @@
       "explorer/context": [
         {
           "command": "tiaScl.showLadder",
-          "when": "resourceExtname == .xml && resourcePath =~ /[\\\\/]blocks[\\\\/]/",
+          "when": "resourceExtname == .xml",
           "group": "navigation"
         },
         {

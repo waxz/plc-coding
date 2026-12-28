@@ -23,6 +23,8 @@ The folder can be:
 - plcc's legacy layout;
 - any folder of `.scl`, `.db`, `.udt` and `.xml` files.
 
+`check`, `test` and `serve` first compile offline with sclang's checker (types, members, tags, addresses); with an error, nothing runs.
+
 One folder is one project. A block or data type declared in two source files is refused, naming both.
 
 `serve` publishes every DB member and tag with the names an S7-1500 uses: the Siemens namespace URI, NodeIds such as `"Cmd"."start"`. The bridge's OPC UA client, the web monitor and the test scripts reach it as they reach PLCSIM.

@@ -12,6 +12,9 @@ const OPEN = vscode.TreeItemCollapsibleState.Expanded;
 const TESTS = "{**/tests/**/*.txt,**/*_test.txt,**/*.plctest}";
 const SKIP = "{**/.tia-sync/**,**/node_modules/**,**/.git/**,**/bin/**,**/obj/**}";  // bin, obj: a build's .txt lists
 
+// a LAD or FBD block exported as SimaticML: what the ladder view draws
+const isLadder = text => /<SW\.Blocks\.(FB|FC|OB)[\s>]/.test(text) && /<ProgrammingLanguage>(LAD|FBD|F_LAD|F_FBD)</.test(text);
+
 function icon(name, color) {
   return color ? new vscode.ThemeIcon(name, new vscode.ThemeColor(color)) : new vscode.ThemeIcon(name);
 }
@@ -35,6 +38,16 @@ class SoftPlc {
   // the folder softplc runs: one project. The one chosen, else the folder that is open.
   root() { return this.deps.memory.get("softplcFolder") || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath; }
   tests() { return vscode.workspace.findFiles(new vscode.RelativePattern(this.root(), TESTS), SKIP, 200).then(found => found.map(u => u.fsPath).sort()); }
+
+  async ladderBlocks() {
+    const found = await vscode.workspace.findFiles(new vscode.RelativePattern(this.root(), "**/*.xml"), SKIP, 500);
+    const blocks = [];
+    for (const uri of found) {
+      try { if (isLadder(Buffer.from(await vscode.workspace.fs.readFile(uri)).toString("utf8"))) blocks.push(uri.fsPath); }
+      catch { }
+    }
+    return blocks.sort();
+  }
 
   async choose() {
     const picked = await vscode.window.showOpenDialog({ title: "Folder softplc runs: one project's sources and tag tables",
@@ -64,6 +77,12 @@ class SoftPlc {
           { tooltip: `${file}\nclick: run it on softplc`, contextValue: "softplcScript", resourceUri: vscode.Uri.file(file) });
       });
     }
+    if (node?.id === "softplc:ladder") {
+      return this.ladders.map(file => row(path.basename(file, ".xml"), icon("type-hierarchy"),
+        path.relative(this.root() || "", path.dirname(file)),
+        { command: "tiaScl.showLadder", title: "Show Ladder", arguments: [vscode.Uri.file(file)] },
+        { tooltip: `${file}\nclick: the ladder view`, resourceUri: vscode.Uri.file(file) }));
+    }
     if (node) return [];
     if (!this.root()) return [row("Open a project folder", icon("folder"), "")];
     this.scripts = await this.tests();
@@ -89,6 +108,9 @@ class SoftPlc {
     rows.push(row("Run all tests", icon("run-all"),
       done.length ? `${done.filter(r => r.passed).length}/${done.length} scripts passed` : `${this.scripts.length} scripts, simulated time`,
       { command: "tiaScl.softplcTest", title: "Run all" }));
+    this.ladders = await this.ladderBlocks();
+    if (this.ladders.length) rows.push(row("LAD blocks", icon("type-hierarchy"), "ladder view", undefined,
+      { id: "softplc:ladder", collapsibleState: OPEN }));
     if (this.scripts.length) rows.push(row("Tests", icon("beaker"), "", undefined, { id: "softplc:tests", collapsibleState: OPEN }));
     return rows;
   }
@@ -100,6 +122,14 @@ class SoftPlc {
       () => this.deps.bridge(["softplc", "check", "--root", root], () => {}));
     this.checked = result;
     const out = this.deps.output;
+    this.report(result.findings || []);
+    if (result.state === "not compiled") {
+      this.refresh();
+      const errors = result.findings.filter(f => f.severity === "error").length;
+      const pick = await vscode.window.showErrorMessage(`softplc: not compiled, ${errors} error(s): see Problems`, "Show");
+      if (pick === "Show") vscode.commands.executeCommand("workbench.actions.view.problems");
+      return result;
+    }
     out.appendLine(`softplc: ${result.blocks.length} blocks (${result.blocks.join(", ")}), ${result.tags} tags, ` +
       `cycle ${result.cycle_ms} ms; OBs: cycle ${result.obs.cycle.join(", ") || "-"}, startup ${result.obs.startup.join(", ") || "-"}`);
     for (const problem of result.problems) out.appendLine(`softplc refused: ${problem}`);
@@ -111,6 +141,23 @@ class SoftPlc {
       : `softplc: ${result.blocks.length} blocks load and run`, ...(bad ? ["Show"] : []));
     if (pick === "Show") out.show(true);
     return result;
+  }
+
+  // the compile's findings in Problems; a file that is open is checked as you type, so not listed twice
+  report(findings) {
+    this.problems.clear();
+    const open = new Set(vscode.workspace.textDocuments.map(d => d.uri.fsPath.toLowerCase()));
+    const byFile = new Map();
+    for (const f of findings) {
+      this.deps.output.appendLine(`softplc ${f.severity}: ${f.file}:${f.line}: ${f.message}`);
+      if (open.has(String(f.file).toLowerCase())) continue;
+      const at = new vscode.Position(f.line - 1, Math.max(0, f.column - 1));
+      const found = new vscode.Diagnostic(new vscode.Range(at, at.translate(0, 1)), f.message,
+        f.severity === "error" ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning);
+      found.source = "softplc compile";
+      byFile.set(f.file, [...(byFile.get(f.file) || []), found]);
+    }
+    for (const [file, list] of byFile) this.problems.set(vscode.Uri.file(file), list);
   }
 
   async test(uri) {
@@ -217,4 +264,4 @@ function register(context, deps) {
   return soft;
 }
 
-module.exports = { register, SoftPlc };
+module.exports = { register, SoftPlc, isLadder };

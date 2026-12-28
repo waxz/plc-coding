@@ -2,9 +2,7 @@ DATA_BLOCK "Status"
 { S7_Optimized_Access := 'TRUE' }
 VERSION : 0.1
 NON_RETAIN
-   STRUCT
-      lamp : Bool;
-   END_STRUCT;
+"typeMotorStatus"
 
 BEGIN
 END_DATA_BLOCK

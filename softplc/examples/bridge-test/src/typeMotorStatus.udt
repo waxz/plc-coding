@@ -1,0 +1,7 @@
+TYPE "typeMotorStatus"
+VERSION : 0.1
+   STRUCT
+      lamp : Bool;
+   END_STRUCT;
+
+END_TYPE
