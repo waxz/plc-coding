@@ -4,6 +4,14 @@ A single .NET Framework 4.8 executable over the installed TIA Portal V21 Opennes
 
 ## Build
 
+The full update and start, from the repository root (or `.\scripts\update.ps1`, which stops at a failure; see [the top-level README](../README.md#update-and-run-tia-pc)):
+
+```powershell
+git pull; cd workbench; .\build-windows.ps1 -SkipTests; .\remote\start-bridge.ps1 -Downloads -RemoteApproval totp -Confirm all
+```
+
+Build only:
+
 ```powershell
 dotnet build -c Release
 ```

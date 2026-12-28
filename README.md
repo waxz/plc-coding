@@ -15,13 +15,13 @@ git clone https://github.com/waxz/plc-coding.git
 **VS Code extension** (needs Python 3.9 or newer; [details](vscode/README.md#install-it)). On Ubuntu:
 
 ```bash
-./vscode/install.sh
+./scripts/install-extension.sh
 ```
 
 On Windows:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File vscode\install.ps1
+powershell -ExecutionPolicy Bypass -File scripts\install-extension.ps1
 ```
 
 **`tia.exe` and the HTTP bridge** (on the Windows PC with TIA Portal V21; [requirements and options](workbench/README.md#build)):
@@ -38,6 +38,33 @@ powershell -ExecutionPolicy Bypass -File workbench\build-windows.ps1
 ```
 
 **softplc** needs no build: run it from its folder ([usage](softplc/README.md#use)). **Slides:** see [`slides/README.md`](slides/README.md#build).
+
+## Update and run (TIA PC)
+
+From the repository root, in PowerShell: pull, build `tia.exe`, start the bridge. It stops if the pull or the build fails; stop a running bridge (Ctrl+C) first.
+
+```powershell
+.\scripts\update.ps1
+```
+
+The same by hand (with `;`, later commands run even if an earlier one fails):
+
+```powershell
+git pull; cd workbench; .\build-windows.ps1 -SkipTests; .\remote\start-bridge.ps1 -Downloads -RemoteApproval totp -Confirm all
+```
+
+| Bridge option | Does |
+|---|---|
+| `-Downloads` | allows downloads; each one to a PLC or PLCSIM still waits for a person |
+| `-RemoteApproval totp` | that person may also allow from the editor, with the code from an authenticator app |
+| `-Confirm all` | PLCSIM is confirmed like a real PLC (the default) |
+
+| Script in [`scripts/`](scripts/) | Does |
+|---|---|
+| `update.ps1` | the steps above; `-Extension` also reinstalls the VS Code extension, `-NoBridge` only pulls and builds |
+| `update.sh` | Ubuntu: `git pull`, then reinstall the extension |
+| `start-bridge.ps1` | starts the bridge with the three options above; any option you give replaces all three |
+| `install-extension.ps1`, `.sh` | installs the VS Code extension |
 
 ## Contents
 

@@ -1,0 +1,42 @@
+<#
+.SYNOPSIS
+  Updates this checkout on the TIA PC: git pull, build tia.exe, start the bridge.
+.DESCRIPTION
+  Stops at the first step that fails. Stop a running bridge (Ctrl+C) first.
+  The bridge starts with scripts\start-bridge.ps1's defaults.
+.EXAMPLE
+  .\scripts\update.ps1
+.EXAMPLE
+  .\scripts\update.ps1 -Extension      # also reinstall the VS Code extension
+.EXAMPLE
+  .\scripts\update.ps1 -NoBridge       # pull and build only
+#>
+param(
+    [switch] $Extension,
+    [switch] $NoBridge,
+    [switch] $Tests        # run the C# and Python tests while building (skipped otherwise)
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot -Parent
+$shell = (Get-Process -Id $PID).Path   # this PowerShell: each step runs in its own, with its own exit code
+
+function Run($title, $script, $options) {
+    Write-Host "`n== $title" -ForegroundColor Cyan
+    & $shell -NoProfile -ExecutionPolicy Bypass -File $script @options
+    if ($LASTEXITCODE -ne 0) { Write-Host "$title failed: stopped here." -ForegroundColor Red; exit 1 }
+}
+
+Write-Host "`n== git pull" -ForegroundColor Cyan
+& git -C $root pull --ff-only
+if ($LASTEXITCODE -ne 0) { Write-Host "git pull failed: stopped here." -ForegroundColor Red; exit 1 }
+
+$build = @()
+if (-not $Tests) { $build += '-SkipTests' }
+Run 'build tia.exe' (Join-Path $root 'workbench\build-windows.ps1') $build
+
+if ($Extension) { Run 'install the VS Code extension' (Join-Path $PSScriptRoot 'install-extension.ps1') @() }
+
+if (-not $NoBridge) {
+    Write-Host "`n== start the bridge" -ForegroundColor Cyan
+    & (Join-Path $PSScriptRoot 'start-bridge.ps1')
+}
