@@ -21,8 +21,16 @@ aside { width: 250px; display: flex; flex-direction: column; gap: 4px; padding: 
 #variables .group { font-weight: 600; margin-top: 4px; cursor: pointer; }
 #variables label { display: flex; gap: 5px; padding: 1px 0 1px 12px; white-space: nowrap; cursor: pointer; }
 #variables small, .hint { opacity: .6; }
-#work { flex: 1; overflow: auto; padding: 0 10px 20px; }
-nav { display: flex; gap: 2px; padding: 8px 0; } .tabs { display: flex; gap: 2px; flex-wrap: wrap; border-bottom: 2px solid var(--vscode-button-background, #0a66c2); }
+#work { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+#watch, #trends { overflow: auto; padding: 6px 10px; }
+#watch { height: 48%; flex: none; } #trends { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+#splitter { height: 5px; flex: none; cursor: row-resize; background: var(--vscode-panel-border, #8884); }
+#splitter:hover { background: var(--vscode-button-background, #0a66c2); }
+#suggest { position: fixed; z-index: 10; overflow: auto; background: var(--vscode-dropdown-background, #fff); color: var(--vscode-dropdown-foreground, inherit);
+  border: 1px solid var(--vscode-dropdown-border, #8886); box-shadow: 0 2px 8px #0004; }
+#suggest div { padding: 2px 8px; cursor: pointer; white-space: nowrap; }
+#suggest div.on { background: var(--vscode-list-activeSelectionBackground, #0a66c2); color: var(--vscode-list-activeSelectionForeground, #fff); }
+.tabs { display: flex; gap: 2px; flex-wrap: wrap; border-bottom: 2px solid var(--vscode-button-background, #0a66c2); }
 .tabs button { border-bottom: 0; }
 .toolbar { display: flex; gap: 6px; align-items: center; padding: 6px 0; flex-wrap: wrap; }
 table { border-collapse: collapse; width: 100%; }
@@ -36,9 +44,10 @@ td.value.live { background: color-mix(in srgb, var(--vscode-problemsWarningIcon-
 td.value.true { background: color-mix(in srgb, var(--vscode-testing-iconPassed, #2a2) 30%, transparent); }
 td.value.error { color: var(--vscode-errorForeground, #c22); }
 td button { border: 0; background: transparent; color: inherit; }
-.trend { border: 1px solid var(--vscode-panel-border, #8885); margin-bottom: 10px; padding: 6px; }
+#charts { flex: 1; display: flex; min-height: 220px; }
+.trend { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .trend-head { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .trend-head input.title { font-weight: 600; width: 160px; }
 .chip { border: 1px solid var(--vscode-panel-border, #8886); border-radius: 10px; padding: 0 3px 0 8px; display: inline-flex; align-items: center; gap: 2px; }
 .chip button { border: 0; background: transparent; color: inherit; padding: 0 4px; }
-.plot { height: 240px; }
+.plot { flex: 1; min-height: 180px; }

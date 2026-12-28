@@ -182,9 +182,10 @@ A pass here is a first check. The TIA compile and PLCSIM are still the checks be
 | `bridge:<PLC address>` | the same PLC, read through the bridge | no |
 
 - **Scan** looks for OPC UA servers (ports 4840 to 4842) on this machine, the chosen PLC, running PLCSIM instances and the host typed in the URL. It does not sweep the network.
-- **Variables** (left): everything the OPC UA server offers, grouped by data block. Search, tick, then **→ Watch table** or **→ Trend** (the last trend). Through the bridge the list is the softplc folder's variables only; other names can be typed.
+- **Variables** (left): everything the OPC UA server offers, grouped by data block. Search, tick, then **→ Watch table** or **→ Trend** (the trend that is shown). Through the bridge the list is the softplc folder's variables only; other names can be typed.
+- **Layout:** watch tables above, trends below, each with its own tabs, so both are seen at once; drag the bar between them.
 - **Watch tables:** several, each with name, address (tags of the softplc folder), display format, monitor value, modify value, comment. Type a new name in the empty last line. Enter in **Modify value** writes it; **Modify selected now** writes every ticked line.
-- **Trends:** several Plotly charts, each with any number of variables (**add variable**, ✕ to remove), over 30 s to 15 min. **Pause** freezes the charts while values keep arriving.
+- **Trends:** several Plotly charts, one shown at a time, each with any number of variables (**add variable**, ✕ to remove), over 30 s to 15 min. **Pause** freezes the charts while values keep arriving.
 - **Config:** data source, watch tables and trends are kept with the workspace. **Save…** writes them to a `.monitor.json` file (by default in `monitor/` of the softplc folder), **Load…** brings one back and connects.
 - A PLC needs its OPC UA server on (**Enable OPC UA server**). S7 PUT/GET isn't used here.
 - To write to a PLC, use the project viewer's watch table below: there a person confirms.

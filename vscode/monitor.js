@@ -29,7 +29,6 @@ const PAGE = (nonce, uri, csp) => `<!doctype html><html><head><meta charset="utf
     <div class="side-foot"><button id="to-watch">→ Watch table</button><button id="to-trend">→ Trend</button></div>
   </aside>
   <section id="work">
-    <nav><button id="tab-watch" class="on">Watch tables</button><button id="tab-trends">Trends</button></nav>
     <div id="watch">
       <div class="tabs" id="tables"></div>
       <div class="toolbar">
@@ -41,9 +40,11 @@ const PAGE = (nonce, uri, csp) => `<!doctype html><html><head><meta charset="utf
         <th>Modify value</th><th title="write with Modify selected now">⚡</th><th>Comment</th><th></th></tr></thead>
         <tbody id="rows"></tbody></table>
     </div>
-    <div id="trends" hidden>
+    <div id="splitter" title="drag to resize"></div>
+    <div id="trends">
+      <div class="tabs" id="trend-tabs"></div>
       <div class="toolbar">
-        <button id="new-trend">+ New trend</button><button id="pause">Pause</button>
+        <button id="pause">Pause</button>
         <label>Time span <select id="span"><option value="30">30 s</option><option value="60">1 min</option>
           <option value="300">5 min</option><option value="900">15 min</option></select></label>
       </div>
@@ -51,7 +52,7 @@ const PAGE = (nonce, uri, csp) => `<!doctype html><html><head><meta charset="utf
     </div>
   </section>
 </main>
-<datalist id="names"></datalist>
+<div id="suggest" hidden></div>
 <script nonce="${nonce}" src="${uri("vendor/plotly-basic.min.js")}"></script>
 <script nonce="${nonce}" src="${uri("media/monitor-page.js")}"></script>
 </body></html>`;
