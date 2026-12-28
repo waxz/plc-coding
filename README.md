@@ -4,6 +4,41 @@ One repository for the research (survey, competitor analysis, business plan) and
 
 The research material is from public vendor documentation and public forums, read in December 2026. No competitor product was installed or tested, and no vendor was contacted. Vendor claims are marked as claims. The prototype in `workbench/` is our own and was run against TIA Portal V21 and PLCSIM Advanced V8.
 
+## Build and install
+
+Get the repository, then run what you need from its root. Each part works on its own.
+
+```bash
+git clone https://github.com/waxz/plc-coding.git
+```
+
+**VS Code extension** (needs Python 3.9 or newer; [details](vscode/README.md#install-it)). On Ubuntu:
+
+```bash
+./vscode/install.sh
+```
+
+On Windows:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File vscode\install.ps1
+```
+
+**`tia.exe` and the HTTP bridge** (on the Windows PC with TIA Portal V21; [requirements and options](workbench/README.md#build)):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File workbench\build-windows.ps1
+```
+
+**Claude Code plugin** (language server for SCL and LAD; [details](plugins/scl-language-server/README.md#install)). In Claude Code:
+
+```
+/plugin marketplace add waxz/plc-coding
+/plugin install scl-language-server@plc-coding
+```
+
+**softplc** needs no build: run it from its folder ([usage](softplc/README.md#use)). **Slides:** see [`slides/README.md`](slides/README.md#build).
+
 ## Contents
 
 | Folder | What is in it |

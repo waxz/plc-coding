@@ -2,6 +2,46 @@
 
 Works in editors built on VS Code; tried in AX Code (1.101) and Antigravity IDE (1.107).
 
+## Install it
+
+The script builds the package and installs it into a VS Code-family editor on the machine. When it finds more than one, it asks which. Run it from the repository root. It needs Python 3.9 or newer; nothing is downloaded, and npm and vsce are not needed.
+
+Ubuntu (and other Linux, macOS):
+
+```bash
+./vscode/install.sh
+```
+
+Windows (PowerShell or Command Prompt):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File vscode\install.ps1
+```
+
+Then reload the editor window: **Developer: Reload Window**. Both scripts find Python and run `vscode/install.py` with the same options:
+
+| Option | Does |
+|---|---|
+| `--list` | only shows the editors found |
+| `--all` | installs into every editor found, without asking |
+| `--only <name>` | installs into that one (a name from `--list`) |
+
+**What it finds:**
+- **editor servers that a remote (SSH) window started on this machine:** `~/.antigravity-ide-server`, `~/.antigravity-server`, `~/.vscode-server`, `~/.cursor-server`, `~/.windsurf-server`. It uses the newest build's server binary of each;
+- **editor commands on the PATH:** `code`, `antigravity`, `antigravity-ide`, `cursor`, `windsurf`, `axcode`;
+- **on Windows,** also the usual install folders under `%LOCALAPPDATA%\Programs`.
+
+**Remote windows (Antigravity or VS Code over SSH):**
+- Run the script **on the remote machine**, in the remote window's terminal. The extension runs there, next to the Python tools.
+- Open a remote window once before running it, so the editor server exists.
+- Antigravity's server exits with an error about an analytics service even after a successful install; the script goes by the "successfully installed" line.
+
+**Again after any change:**
+- **Run it again after changing the extension, or after moving the repository.** The package records where the tools are (`installed.json`), so the installed extension needs no settings.
+- **By hand,** for any editor: `python3 vscode/package.py` writes `vscode/tia-scl-<version>.vsix`, then `<editor command> --install-extension vscode/tia-scl-<version>.vsix --force`.
+
+## What it does
+
 | | Needs TIA Portal |
 |---|---|
 | SCL colouring, brackets and comments | no |
@@ -211,44 +251,6 @@ result compiles.
 - Keep `.tia-sync/` with the folder: without it, pull and push cannot tell who changed what.
 - A project that is open in the TIA Portal window cannot be opened a second time.
 - Folders pulled with version 0.3 used `plc/`: pull again.
-
-## Install it
-
-The script builds the package and installs it into a VS Code-family editor on the machine. When it finds more than one, it asks which. Run it from the repository root. It needs Python 3.9 or newer; nothing is downloaded, and npm and vsce are not needed.
-
-Ubuntu (and other Linux, macOS):
-
-```bash
-./vscode/install.sh
-```
-
-Windows (PowerShell or Command Prompt):
-
-```powershell
-powershell -ExecutionPolicy Bypass -File vscode\install.ps1
-```
-
-Then reload the editor window: **Developer: Reload Window**. Both scripts find Python and run `vscode/install.py` with the same options:
-
-| Option | Does |
-|---|---|
-| `--list` | only shows the editors found |
-| `--all` | installs into every editor found, without asking |
-| `--only <name>` | installs into that one (a name from `--list`) |
-
-**What it finds:**
-- **editor servers that a remote (SSH) window started on this machine:** `~/.antigravity-ide-server`, `~/.antigravity-server`, `~/.vscode-server`, `~/.cursor-server`, `~/.windsurf-server`. It uses the newest build's server binary of each;
-- **editor commands on the PATH:** `code`, `antigravity`, `antigravity-ide`, `cursor`, `windsurf`, `axcode`;
-- **on Windows,** also the usual install folders under `%LOCALAPPDATA%\Programs`.
-
-**Remote windows (Antigravity or VS Code over SSH):**
-- Run the script **on the remote machine**, in the remote window's terminal. The extension runs there, next to the Python tools.
-- Open a remote window once before running it, so the editor server exists.
-- Antigravity's server exits with an error about an analytics service even after a successful install; the script goes by the "successfully installed" line.
-
-**Again after any change:**
-- **Run it again after changing the extension, or after moving the repository.** The package records where the tools are (`installed.json`), so the installed extension needs no settings.
-- **By hand,** for any editor: `python3 vscode/package.py` writes `vscode/tia-scl-<version>.vsix`, then `<editor command> --install-extension vscode/tia-scl-<version>.vsix --force`.
 
 ## Where TIA Portal runs: on this machine, or through the bridge
 

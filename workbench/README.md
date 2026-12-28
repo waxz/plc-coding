@@ -2,12 +2,6 @@
 
 A single .NET Framework 4.8 executable over the installed TIA Portal V21 Openness API.
 
-## Requirements
-
-- TIA Portal V21 with Openness
-- your Windows user in the `Siemens TIA Openness` group
-- .NET SDK (to build)
-
 ## Build
 
 ```powershell
@@ -28,6 +22,12 @@ The result is `bin\Release\net48\tia.exe` and, with the code, `tia.core.dll`. Si
 loaded from the TIA installation (`TIA_OPENNESS_API` overrides the folder).
 
 On first use TIA Portal asks whether to allow the program; see "Running unattended".
+
+## Requirements
+
+- TIA Portal V21 with Openness
+- your Windows user in the `Siemens TIA Openness` group
+- .NET SDK (to build)
 
 ## Use
 

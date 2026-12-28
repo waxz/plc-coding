@@ -1,29 +1,5 @@
 # scl-language-server: a Claude Code plugin for TIA Portal sources
 
-It gives Claude Code, after each edit, the offline checker's findings for:
-- SCL sources (`.scl`, `.udt`, `.db`);
-- LAD/FBD blocks and tag tables exported as SimaticML (`.xml`).
-
-It also re-checks the **other files an edit breaks**: rename a UDT member, an FB parameter or a tag, and the files that use it get their findings too, also through an instance DB or a type that holds it. They're cleared again once fixed.
-
-Claude's `LSP` tool gets:
-- go-to-definition and hover;
-- **references:** who uses a tag, a member, a block or a variable, in SCL and in LAD/FBD XML. Locals stay inside their block;
-- **workspace symbol search:** blocks, data types, DBs and tags;
-- **call hierarchy:** who calls an FB or FC (through instances and instance DBs too) and what it calls;
-- symbols in a file. TIA Portal's compile is still the last word; these checks only make its errors rarer.
-
-## The skill `tia-change-check`
-
-It tells Claude how to check a change before it reaches TIA Portal or a PLC, and what only a person may do:
-1. the diagnostics after each edit;
-2. the whole folder (`skills/tia-change-check/scripts/check.py`, offline, with the plugin's own `sclang`);
-3. behaviour tests in softplc;
-4. the TIA compile on a scratch copy through the bridge;
-5. a hand-over that says what was and wasn't checked.
-
-Claude loads it when PLC code is edited or reviewed, and you can call it with `/scl-language-server:tia-change-check`. It costs about 230 tokens per session for its description, and about 1,500 when it's used.
-
 ## Install
 
 In Claude Code:
@@ -55,6 +31,32 @@ $C plugin list
 Then start a new Claude conversation in the extension, with the project folder open. Plugins load when a session starts.
 
 `python` (3.10 or later) must be on `PATH`. The server uses only Python's standard library. It starts the first time Claude edits one of these files. Open Claude Code in the project folder, so the server sees the UDTs, DBs, FB interfaces and tag tables of the whole project.
+
+## What it does
+
+It gives Claude Code, after each edit, the offline checker's findings for:
+- SCL sources (`.scl`, `.udt`, `.db`);
+- LAD/FBD blocks and tag tables exported as SimaticML (`.xml`).
+
+It also re-checks the **other files an edit breaks**: rename a UDT member, an FB parameter or a tag, and the files that use it get their findings too, also through an instance DB or a type that holds it. They're cleared again once fixed.
+
+Claude's `LSP` tool gets:
+- go-to-definition and hover;
+- **references:** who uses a tag, a member, a block or a variable, in SCL and in LAD/FBD XML. Locals stay inside their block;
+- **workspace symbol search:** blocks, data types, DBs and tags;
+- **call hierarchy:** who calls an FB or FC (through instances and instance DBs too) and what it calls;
+- symbols in a file. TIA Portal's compile is still the last word; these checks only make its errors rarer.
+
+## The skill `tia-change-check`
+
+It tells Claude how to check a change before it reaches TIA Portal or a PLC, and what only a person may do:
+1. the diagnostics after each edit;
+2. the whole folder (`skills/tia-change-check/scripts/check.py`, offline, with the plugin's own `sclang`);
+3. behaviour tests in softplc;
+4. the TIA compile on a scratch copy through the bridge;
+5. a hand-over that says what was and wasn't checked.
+
+Claude loads it when PLC code is edited or reviewed, and you can call it with `/scl-language-server:tia-change-check`. It costs about 230 tokens per session for its description, and about 1,500 when it's used.
 
 ## For developers
 
