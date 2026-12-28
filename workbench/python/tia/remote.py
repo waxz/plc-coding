@@ -66,9 +66,8 @@ class RemoteTia(Tia):
             raise TiaError(f"{local} does not exist", 2)
         target = self._next("in") / local.name
         files = [local] if local.is_file() else sorted(p for p in local.rglob("*") if p.is_file())
-        for file in files:
-            name = target if local.is_file() else target / file.relative_to(local).as_posix()
-            self.run("file", "put", str(name), base64.b64encode(file.read_bytes()).decode("ascii"))
+        self.run_many([("file", "put", str(target if local.is_file() else target / file.relative_to(local).as_posix()),
+                        base64.b64encode(file.read_bytes()).decode("ascii")) for file in files])
         return str(target)
 
     def _receive(self, path):
@@ -85,8 +84,8 @@ class RemoteTia(Tia):
             names = self.run("file", "list", str(remote))
             if names:  # a folder
                 local.mkdir(parents=True, exist_ok=True)
-                for name in names:
-                    found = self.run("file", "get", str(remote / PurePosixPath(name.replace("\\", "/"))))
+                gets = [("file", "get", str(remote / PurePosixPath(name.replace("\\", "/")))) for name in names]
+                for name, found in zip(names, self.run_many(gets)):
                     into = local / name.replace("\\", "/")
                     into.parent.mkdir(parents=True, exist_ok=True)
                     into.write_bytes(base64.b64decode(found["base64"]))

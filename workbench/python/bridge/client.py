@@ -127,13 +127,43 @@ class HttpTia(RemoteTia):
             raise TiaError(f"bridge not reachable at {self.url}: {error}{credentials.not_running_hint(self.url)}") from None
 
     def _request(self, words):
-        job = self._call("POST", "/v1/commands", {"words": [str(w) for w in words]})["id"]
+        return self._finished({"words": [str(w) for w in words]}, " ".join(map(str, words[:2])))
+
+    def _requests(self, commands):
+        """Several commands in as few requests as fit: each request is a round trip to the PC."""
+        found, waiting = [], [[str(w) for w in words] for words in commands]
+        while waiting:
+            size, count = 0, 0
+            while count < min(len(waiting), 50) and (count == 0 or size + sum(map(len, waiting[count])) < 8_000_000):
+                size += sum(map(len, waiting[count]))
+                count += 1
+            now, waiting = waiting[:count], waiting[count:]
+            if count == 1:
+                found.append(self._request(now[0]))
+                continue
+            try:
+                reply = self._finished({"commands": now}, f"{count} commands")
+            except TiaError as error:
+                if "words: a list of strings" not in str(error):
+                    raise
+                found += [self._request(words) for words in now]  # a bridge from before this: one by one
+                continue
+            if reply.get("data") is None:
+                raise TiaError(reply.get("err") or "failed", reply.get("code") or 1)
+            found += reply["data"]
+        return found
+
+    def _finished(self, body, what):
+        first = self._call("POST", "/v1/commands", {**body, "wait": self.poll})
+        if first.get("state") == "done":
+            return first["reply"]
+        job = first["id"]
         deadline = time.monotonic() + self.timeout
         while time.monotonic() < deadline:
             found = self._call("GET", f"/v1/commands/{job}?wait={self.poll}")
             if found.get("state") == "done":
                 return found["reply"]
-        raise TiaError(f"no answer from TIA within {self.timeout} s ({' '.join(map(str, words[:2]))})")
+        raise TiaError(f"no answer from TIA within {self.timeout} s ({what})")
 
     # ---- PLC access (bridge/plc.py): tags, scripts, download ----
     def _job(self, path, body=None, method="POST"):

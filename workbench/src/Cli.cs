@@ -26,6 +26,7 @@ Project
   project archive <directory> <name>     write a compressed archive (.zap21)
   project retrieve <archive> <directory> unpack an archive into a project
   project simulation [on|off]            compile blocks so that PLCSIM accepts them
+  project languages [<culture>...]       list the project's languages, after adding these (zh-CN)
   devices                                stations and their modules
   catalog <text>                         search the hardware catalog for type identifiers
   device add <typeIdentifier> <name> [station]
@@ -39,6 +40,7 @@ PLC software (--device <plc> when the project has more than one; --unit <name> f
   blocks|types|tags|watch list
   blocks|types|tags|watch delete <name>
   blocks number <name> <number>
+  blocks renumber <name> <number> [<name> <number>...]   several at once, also when they swap numbers
   blocks|types|tags|watch export <directory> [--name <wildcard>]     one file per object
       [--format xml|sd]                   SimaticML XML (default) or SimaticSD text (blocks, types)
       [--with-offsets]                    XML with what TIA computed, such as byte offsets

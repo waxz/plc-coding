@@ -122,14 +122,30 @@ class Bridge:
                     self._end_lease()
 
     # -- jobs --
-    def submit(self, words, internal=False):
+    @staticmethod
+    def allowed(words):
+        """Raises PermissionError for what a client may not run."""
         # tia.exe takes options before the command too: the checks below need the command to come first
-        if not internal and words and words[0].startswith("-"):
+        if words and words[0].startswith("-"):
             raise PermissionError("the command comes first, then its options")
-        if not internal and words and words[0] in REFUSED:
+        if words and words[0] in REFUSED:
             raise PermissionError(REFUSED[words[0]])
-        if not internal and words and words[0] == "file":
+        if words and words[0] == "file":
             file_allowed(words)
+
+    def submit_all(self, commands):
+        """One job for several commands, each checked as a single one is; nothing runs if one is not allowed."""
+        for words in commands:
+            self.allowed(words)
+        return self.call(self.run_all, commands, tia=True)
+
+    @staticmethod
+    def run_all(request, commands):
+        return {"code": 0, "out": "", "err": "", "data": [request(words) for words in commands]}
+
+    def submit(self, words, internal=False):
+        if not internal:
+            self.allowed(words)
         job = uuid.uuid4().hex
         self.jobs[job] = {"state": "queued", "words": words[:2], "created": time.time()}
         self._queue.put((job, words))
@@ -406,11 +422,16 @@ class Handler(BaseHTTPRequestHandler):
         if not self.bridge.holds(self.headers.get("X-Lease")):
             return self.reply(409, {"error": "take the lease first (POST /v1/lease)"})
         if parts == ["commands"] and self.command == "POST":
-            words = self.body().get("words")
-            if not isinstance(words, list) or not words or not all(isinstance(w, str) for w in words):
-                return self.reply(400, {"error": "words: a list of strings"})
+            body = self.body()
+            is_words = lambda w: isinstance(w, list) and bool(w) and all(isinstance(x, str) for x in w)  # noqa: E731
+            words, many = body.get("words"), body.get("commands")
+            if not (is_words(words) if many is None else isinstance(many, list) and many and all(map(is_words, many))):
+                return self.reply(400, {"error": "words: a list of strings (or commands: a list of those)"})
             try:
-                return self.reply(202, {"id": self.bridge.submit(words)})
+                job = self.bridge.submit(words) if many is None else self.bridge.submit_all(many)
+                # a client that says "wait" gets a quick command's result here, without a second request
+                found = self.bridge.wait(job, float(body.get("wait") or 0)) or {}
+                return self.reply(202, {"id": job, **found})
             except PermissionError as error:
                 return self.reply(403, {"error": str(error)})
         if parts == ["backup"] and self.command == "POST":

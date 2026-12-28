@@ -46,19 +46,52 @@ namespace OpennessCli
                         yield return new Plc { Device = device, Cpu = item, Software = software };
         }
 
+        private static Project knownIn;
+        private static List<Plc> known;
+
+        /// <summary>
+        /// The project's PLCs, looked up once: asking every item of every station takes seconds in a project with
+        /// many stations, and each command needs its PLC. Forget() after a station was added.
+        /// </summary>
+        public static List<Plc> Known(Project project)
+        {
+            if (known == null || !ReferenceEquals(knownIn, project))
+            {
+                known = All(project).ToList();
+                knownIn = project;
+            }
+            return known;
+        }
+
+        public static void Forget()
+        {
+            known = null;
+            knownIn = null;
+        }
+
         /// <summary>The PLC named by --device (PLC or station name), or the only one.</summary>
         public static Plc Find(Project project, string name)
         {
-            var all = All(project).ToList();
-            var matches = name == null
-                ? all
-                : all.Where(p => Same(p.Name, name) || Same(p.Device.Name, name)).ToList();
+            List<Plc> all = null, matches = null;
+            for (var again = false; ; again = true)
+            {
+                try
+                {
+                    all = Known(project);
+                    matches = name == null
+                        ? all
+                        : all.Where(p => Same(p.Name, name) || Same(p.Device.Name, name)).ToList();
+                    if (matches.Count == 1) return matches[0];
+                }
+                catch (Exception) when (!again) { }  // a PLC that is gone since
+                if (again) break;
+                Forget();  // it may be new: look once more
+            }
 
-            if (matches.Count == 1) return matches[0];
-            var known = all.Count == 0 ? "none" : string.Join(", ", all.Select(p => p.Name));
+            var names = all.Count == 0 ? "none" : string.Join(", ", all.Select(p => p.Name));
             throw new InvalidOperationException(name == null
-                ? $"Choose a PLC with --device (PLCs: {known})"
-                : $"No single PLC '{name}' (PLCs: {known})");
+                ? $"Choose a PLC with --device (PLCs: {names})"
+                : $"No single PLC '{name}' (PLCs: {names})");
         }
 
         private static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);

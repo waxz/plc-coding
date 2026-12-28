@@ -248,6 +248,7 @@ namespace OpennessCli
                 online => Legitimate(online, Answers.Password(null), args.Has("trust-plc"));
             provider.Configuration.OnlineLegitimation += trust;
 
+            Plc.Forget();
             UploadResult result;
             try
             {

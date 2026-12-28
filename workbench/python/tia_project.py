@@ -244,32 +244,83 @@ def load(root):
     return config
 
 
+def in_order(files):
+    """The files with each after those of them it uses: TIA reads a source from top to bottom."""
+    import re
+    from project_sync import split
+    texts = {file: file.read_text(encoding="utf-8-sig", errors="replace") for file in files}
+    owner = {name.lower(): file for file, text in texts.items() for _, name, _ in split(text)}
+    uses = {file: {owner[n.lower()] for n in re.findall(r'"([^"\n]+)"', text) if n.lower() in owner} - {file}
+            for file, text in texts.items()}
+    done, open_ = [], set()
+
+    def visit(file):
+        if file in done or file in open_:  # open: they use each other, any order is as good
+            return
+        open_.add(file)
+        for other in sorted(uses[file]):
+            visit(other)
+        done.append(file)
+
+    for file in files:
+        visit(file)
+    return done
+
+
 def generate(plc, files, say, for_import, work):
-    """Blocks and types from their sources. One may need another, so failures are tried again."""
+    """Blocks and types from their sources; returns those TIA refuses as [(file, why)]. All in one source:
+    every command costs time. If TIA refuses that, it says which blocks were in order: those go again without
+    the others, and only the others one by one."""
+    import re
+    from project_sync import split
     from tia import TiaError
-    waiting = list(files)
-    while waiting:
-        failed = []
-        for number, file in enumerate(waiting):
-            say(f"Generating from {file.name}…")
-            (Path(work) / str(number)).mkdir(exist_ok=True)
-            try:
-                plc.import_sources(for_import(file, Path(work) / str(number)))
-            except TiaError as error:
-                failed.append((file, str(error).strip()))
-        if len(failed) == len(waiting):
-            raise ValueError("TIA refuses:\n" + "\n".join(f"{f.name}: {why[:300]}" for f, why in failed))
-        waiting = [f for f, _ in failed]
+    waiting, failed = in_order(files), []
+    names = {file: [n.lower() for _, n, _ in split(file.read_text(encoding="utf-8-sig", errors="replace"))] for file in waiting}
+    (Path(work) / "whole").mkdir(exist_ok=True)
+
+    def together(some):
+        """None when TIA took them, else what it said."""
+        whole = Path(work) / f"all{some[0].suffix.lower()}"
+        whole.write_text("\n".join(f.read_text(encoding="utf-8-sig").rstrip("\n") + "\n" for f in some), encoding="utf-8")
+        say(f"Generating {len(some)} {whole.suffix} source(s)…")
+        try:
+            plc.import_sources(for_import(whole, Path(work) / "whole"))
+        except TiaError as error:
+            return " ".join(str(error).split())
+
+    while len(waiting) > 1:
+        said = together(waiting)
+        if said is None:
+            waiting = []
+            break
+        fine = {n.lower() for n in re.findall(r'"([^"]+)"\.\.\. [\w ]*successfully', said)}
+        good = [f for f in waiting if names[f] and fine.issuperset(names[f])]
+        failed += [f for f in waiting if f not in good]
+        waiting = good
+    alone, refused = [*waiting, *failed], []
+    while alone:  # one may need another: again as long as some succeed
+        refused = [(file, said) for file, said in ((file, together([file])) for file in alone) if said is not None]
+        if len(refused) == len(alone):
+            return refused
+        alone = [file for file, _ in refused]
+    return []
 
 
 def number(plc, wanted, say):
     """Gives blocks the numbers they are listed with. Those that move are parked first, so that
     none is in another's way."""
+    from tia import TiaError
     moving = [(b["name"], wanted[b["name"]]) for b in plc.blocks.list()
-              if b["name"] in wanted and b["number"] != wanted[b["name"]] and b.get("type") != "OB"]
-    if moving:
-        say(f"Numbering {len(moving)} block(s)…")
-        for place, (name, _) in enumerate(moving):
+              if not b.get("system") and b["name"] in wanted and b["number"] != wanted[b["name"]] and b.get("type") != "OB"]
+    if not moving:
+        return
+    say(f"Numbering {len(moving)} block(s)…")
+    try:
+        plc.blocks.renumber_all(moving)
+    except TiaError as error:
+        if error.code != 2:
+            raise
+        for place, (name, _) in enumerate(moving):  # a tia.exe from before "renumber"
             plc.blocks.renumber(name, 30000 + place)
         for name, value in moving:
             plc.blocks.renumber(name, value)
@@ -325,6 +376,7 @@ def build(root, into, say=lambda text: None):
         say(f"Creating project {name}…")
         project = tia.create_project(into, name)
         tia.set_simulation(config.get("simulation", False))
+        _add_languages(tia, _cultures(sources), say)
         for place, (entry, folder) in enumerate(zip(wanted, sources)):
             said = say if len(wanted) == 1 else (lambda text, name=entry["name"]: say(f"{name}: {text}"))
             scratch = Path(work) / f"plc{place}"
@@ -338,6 +390,46 @@ def build(root, into, say=lambda text: None):
     found += [{"file": None, "line": None, "severity": "warning", "message": w} for w in warnings_set]
     warnings = sum(f["severity"] == "warning" for f in found)
     return {"project": str(project), "errors": errors, "warnings": warnings, "findings": found, "messages": messages}
+
+
+def _cultures(folders):
+    """The languages of the texts in the exported files."""
+    import re
+    return sorted({culture for folder in folders for file in Path(folder).rglob("*.xml")
+                   for culture in re.findall(r"<Culture>([\w-]+)</Culture>", file.read_text(encoding="utf-8-sig", errors="replace"))})
+
+
+def _add_languages(tia, cultures, say):
+    from tia import OldTool, TiaError
+    if not cultures:
+        return
+    say(f"Project languages: {', '.join(cultures)}…")
+    try:
+        tia.run("project", "languages", *cultures)
+    except TiaError as error:
+        if "project use|" in str(error) or "project new|" in str(error) or str(error).startswith("usage: project"):
+            raise OldTool("the tia.exe in use cannot add project languages: update it (scripts/update.ps1 on the TIA PC, "
+                          "then restart the bridge)", 2) from None
+        raise
+
+
+def _same_items(settings, fresh):
+    """{item in the file: item of the new station}. TIA names a CPU's interfaces and ports in its own language
+    ("PROFINET 接口_1", "PROFINET interface_1"): an item without its name there is the one that has the same
+    settings and, when several have, the same number at the end. None is guessed."""
+    import re
+    found = {item: item for item in settings if item in fresh}
+    end = lambda name: (re.search(r"\d+$", name) or [""])[0]  # noqa: E731
+    left, free = [i for i in settings if i not in found], [i for i in fresh if i not in found]
+    for item in left:
+        alike = [i for i in free if set(fresh[i]) == set(settings[item])]
+        rivals = [i for i in left if set(settings[i]) == set(settings[item])]
+        if len(alike) > 1 or len(rivals) > 1:
+            alike = [i for i in alike if end(i) == end(item)]
+            rivals = [i for i in rivals if end(i) == end(item)]
+        if len(alike) == 1 and len(rivals) == 1:
+            found[item] = alike[0]
+    return found
 
 
 def _build_plc(tia, root, config, wanted, sources, work, say, for_import, warnings_set):
@@ -355,36 +447,47 @@ def _build_plc(tia, root, config, wanted, sources, work, say, for_import, warnin
         fresh = _all_settings(tia, wanted["name"])
     else:
         settings, fresh = wanted.get("settings", {}), None
+    sets, same = [], _same_items(settings, fresh) if fresh is not None else {item: item for item in settings}
     for item, values in settings.items():
-        if fresh is not None and item not in fresh:  # never on another item that has settings of that name
+        if item not in same:  # never on another item that has settings of that name
             warnings_set.append(f"{wanted['name']}: the new station has no {item}: its {len(values)} settings are not set")
             continue
-        for setting, value in values.items():
-            if fresh is not None and str(fresh[item].get(setting)) == str(value):
-                continue
-            say(f"Setting {item}.{setting} = {value}…")
-            try:
-                tia.set_setting(setting, str(value), item, wanted["name"])
-            except OldTool:
-                raise
-            except TiaError as error:  # reported, not fatal: the comparison shows what did not take
-                warnings_set.append(f"{wanted['name']}: {item}.{setting} = {value} not set: {str(error).splitlines()[0][:160]}")
-    tables = sorted((sources / "tags").rglob("*.xml"))
-    if tables:
-        say(f"Importing {len(tables)} tag table(s)…")
-        plc.tags.import_files(*tables)
+        there = same[item]
+        sets += sorted(((there, setting, str(value)) for setting, value in values.items()
+                        if fresh is None or str(fresh[there].get(setting)) != str(value)),
+                       key=lambda one: one[1] == "Name")  # last: it is found by the name it has now
+    if sets:
+        say(f"Setting {len(sets)} setting(s)…")
+        commands = [("device", "setting", *one, "--device", wanted["name"]) for one in sets]
+        for (item, setting, value), result in zip(sets, tia.run_many(commands, check=False)):
+            if isinstance(result, TiaError):  # reported, not fatal: the comparison shows what did not take
+                if "device add|plug|ip|attribute" in str(result) and "|setting" not in str(result):
+                    raise OldTool("the tia.exe in use cannot set one item's setting: update it", 2)
+                warnings_set.append(f"{wanted['name']}: {item}.{setting} = {value} not set: {str(result).splitlines()[0][:160]}")
+    failed = []
+
+    def import_all(what, into, files):
+        """One file that TIA refuses is reported as an error; the rest of the project is still built."""
+        if not files:
+            return
+        say(f"Importing {len(files)} {what}…")
+        try:
+            into.import_files(*files)
+        except TiaError as error:
+            text = " ".join(line.strip() for line in str(error).splitlines() if line.strip())
+            failed.append({"file": None, "line": None, "severity": "error", "message": f"{what} not imported: {text[:400]}"})
+
+    import_all("tag table(s)", plc.tags, sorted((sources / "tags").rglob("*.xml")))
     for suffixes in ((".udt",), (".scl", ".awl"), (".db",)):
-        generate(plc, sorted(f for f in sources.rglob("*") if f.suffix.lower() in suffixes), say, for_import, work)
+        for file, why in generate(plc, sorted(f for f in sources.rglob("*") if f.suffix.lower() in suffixes), say, for_import, work):
+            failed.append({"file": None, "line": None, "severity": "error",
+                           "message": f"{file.name} not generated: {' '.join(why.split())[:300]}"})
     ladder = sorted((sources / "blocks").rglob("*.xml")) if (sources / "blocks").is_dir() else []
-    if ladder:  # LAD/FBD blocks, as SimaticML, after the code they call
-        say(f"Importing {len(ladder)} LAD/FBD block(s)…")
-        plc.blocks.import_files(*ladder)
-    watch = sorted((sources / "watch").rglob("*.xml")) if (sources / "watch").is_dir() else []
-    if watch:  # TIA's watch tables refer to tags and blocks: last
-        say(f"Importing {len(watch)} watch table(s)…")
-        plc.watch.import_files(*watch)
+    import_all("LAD/FBD block(s)", plc.blocks, ladder)  # as SimaticML, after the code they call
+    # TIA's watch tables refer to tags and blocks: last
+    import_all("watch table(s)", plc.watch, sorted((sources / "watch").rglob("*.xml")) if (sources / "watch").is_dir() else [])
     number(plc, wanted.get("blocks", {}), say)
-    messages, found, errors = [], [], 0
+    messages, found, errors = [], failed, len(failed)
     for kind in (True, False):
         say(f"Compiling the {'hardware' if kind else 'software'}…")
         result = plc.compile(hardware=kind)

@@ -31,14 +31,15 @@ namespace OpennessCli
                     Console.WriteLine($"Name     {project.Name}");
                     Console.WriteLine($"Path     {project.Path.FullName}");
                     Console.WriteLine($"Modified {project.LastModified:u}{(project.IsModified ? " (unsaved changes)" : "")}");
-                    foreach (var plc in Plc.All(project))
+                    Plc.Forget();  // what is there now
+                    foreach (var plc in Plc.Known(project))
                         Console.WriteLine($"PLC      {plc.Name}  (station {plc.Device.Name}, {plc.Cpu.TypeIdentifier})");
                     Reply.Data = new
                     {
                         name = project.Name,
                         path = project.Path.FullName,
                         modified = project.IsModified,
-                        plcs = Plc.All(project).Select(p => new
+                        plcs = Plc.Known(project).Select(p => new
                             { name = p.Name, station = p.Device.Name, type_identifier = p.Cpu.TypeIdentifier }).ToList()
                     };
                     return 0;
@@ -50,6 +51,24 @@ namespace OpennessCli
                     session.Adopt(session.Portal.Projects.Create(directory, name));
                     Console.WriteLine(session.Project.Path.FullName);
                     Reply.Data = session.Project.Path.FullName;
+                    return 0;
+                }
+                case "languages":
+                {
+                    // Texts in a language the project does not have are refused at import.
+                    var languages = session.Project.LanguageSettings;
+                    var wanted = args.Rest(2);
+                    foreach (var culture in wanted)
+                    {
+                        if (languages.ActiveLanguages.Any(l => l.Culture.Name.Equals(culture, StringComparison.OrdinalIgnoreCase))) continue;
+                        languages.ActiveLanguages.Add(
+                            languages.Languages.FirstOrDefault(l => l.Culture.Name.Equals(culture, StringComparison.OrdinalIgnoreCase))
+                            ?? throw new InvalidOperationException($"TIA Portal has no project language {culture}"));
+                    }
+                    if (wanted.Count > 0) session.Changed();
+                    var active = languages.ActiveLanguages.Select(l => l.Culture.Name).ToList();
+                    Console.WriteLine(string.Join("\n", active));
+                    Reply.Data = active;
                     return 0;
                 }
                 case "archive":
@@ -103,7 +122,7 @@ namespace OpennessCli
                     return 0;
                 }
                 default:
-                    throw new UsageException("project info|new|archive|retrieve|save|simulation");
+                    throw new UsageException("project info|new|archive|retrieve|save|simulation|languages");
             }
         }
 
@@ -174,6 +193,7 @@ namespace OpennessCli
                     var name = args.Need(3, "name");
                     var station = args[4] ?? name + "_station";
                     session.Project.Devices.CreateWithItem(type, name, station);
+                    Plc.Forget();
                     Console.WriteLine($"Added {name} (station {station})");
                     session.Changed();
                     return 0;

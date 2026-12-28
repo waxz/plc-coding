@@ -112,6 +112,7 @@ namespace OpennessCli
 
         public void Close()
         {
+            Plc.Forget();
             if (ownsProject) project?.Close();
             project = null;
             ownsProject = false;

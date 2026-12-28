@@ -34,6 +34,19 @@ class ThroughTheBridge(unittest.TestCase):
         self.assertTrue(result["identical"], result)
         self.assertEqual(1, len(set(result["checksums"])))
 
+    def test_many_commands_travel_in_one_request(self):
+        with tia.session(PROJECT) as session:
+            calls, call = [], session._call
+            session._call = lambda method, path, *a, **k: (calls.append(method), call(method, path, *a, **k))[1]
+            found = session.run_many([("blocks", "list"), ("types", "list"), ("device", "setting", "no", "such", "x")], check=False)
+            self.assertEqual(1, calls.count("POST"))
+            self.assertEqual("Motor", found[0][0]["name"])
+            self.assertIsInstance(found[2], tia.TiaError)
+            before = len(self.requests())
+            with self.assertRaisesRegex(tia.TiaError, "403"):  # checked as single ones are, and nothing of it runs
+                session.run_many([("blocks", "list"), ("file", "get", "C:/secret"), ("blocks", "list")])
+            self.assertEqual(before, len(self.requests()))
+
     def test_a_setting_goes_to_one_item(self):
         with tia.session(PROJECT) as session:
             rows = [{"item": "DI_1", "name": "Comment", "writable": True}, {"item": "DI_2", "name": "Comment", "writable": True}]
@@ -99,6 +112,50 @@ class Build(unittest.TestCase):
         sent = [r for r in self.requests()[start:] if r[:2] == ["device", "setting"]]
         self.assertEqual({"OPC UA_1"}, {r[2] for r in sent})
         self.assertTrue(any("no Gone_1" in f["message"] for f in built["findings"]), built["findings"])
+
+    def test_a_source_comes_after_what_it_uses(self):
+        for name, uses in (("a", "c"), ("b", ""), ("c", "b")):
+            (self.root / f"{name}.udt").write_text(f'TYPE "{name}"\nVERSION : 0.1\nSTRUCT\n x : "{uses or "elsewhere"}";\nEND_STRUCT;\nEND_TYPE\n')
+        self.assertEqual(["b", "c", "a"], [f.stem for f in tia_project.in_order(sorted(self.root.glob("*.udt")))])
+
+    def test_one_refused_source_does_not_send_the_others_one_by_one(self):
+        from vscode_bridge import for_import
+        for name in "abcd":
+            (self.root / f"{name}.db").write_text(f'DATA_BLOCK "{name}"\nBEGIN\nEND_DATA_BLOCK\n')
+        sent = []
+
+        class Plc:
+            def import_sources(self, path):
+                names = [n for n in "abcd" if f'"{n}"' in path.read_text()]
+                sent.append("".join(names))
+                if "c" in names:
+                    raise tia.TiaError(" ".join(f'Generating block "{n}"...\n' + ("Could not find type." if n == "c" else
+                                                "Block was successfully compiled.") for n in names))
+        (self.here / "work").mkdir()
+        refused = tia_project.generate(Plc(), sorted(self.root.glob("*.db")), lambda t: None, for_import, self.here / "work")
+        self.assertEqual(["abcd", "abd", "c"], sent)
+        self.assertEqual(["c.db"], [f.name for f, _ in refused])
+
+    def test_an_item_with_a_translated_name_is_found_but_never_guessed(self):
+        mine = {"CPU": {"a": 1}, "接口_1": {"ip": 1, "Name": "接口_1"}, "端口_1": {"p": 1}, "端口_2": {"p": 1}, "机架": {"r": 1}}
+        new = {"CPU": {"a": 1}, "interface_1": {"ip": 1, "Name": "interface_1"}, "Port_1": {"p": 1}, "Port_2": {"p": 1},
+               "x": {"r": 1}, "y": {"r": 1}}
+        self.assertEqual({"CPU": "CPU", "接口_1": "interface_1", "端口_1": "Port_1", "端口_2": "Port_2"},
+                         tia_project._same_items(mine, new))
+
+    def test_languages_come_first_and_a_refused_file_does_not_end_the_build(self):
+        from unittest import mock
+        tia_project.capture(PROJECT, self.root)
+        self.pull()
+        table = next((self.root / "tia-source" / "PLC_1" / "tags").rglob("*.xml"))
+        table.write_text("<Document><Culture>zh-CN</Culture></Document>")
+        start, refused = len(self.requests()), tia.TiaError("failed: IO.xml: refused\\n\\nfor a reason")
+        with mock.patch("tia._Objects.import_files" if hasattr(tia, "_Objects") else "tia.Objects.import_files", side_effect=refused):
+            built = tia_project.build(self.root, self.here / "built")
+        steps = [r[:3] for r in self.requests()[start:]]
+        self.assertIn(["project", "languages", "zh-CN"], steps)
+        self.assertGreater(built["errors"], 0)
+        self.assertTrue(any("for a reason" in f["message"] for f in built["findings"]))
 
 
 if __name__ == "__main__":

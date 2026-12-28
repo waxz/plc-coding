@@ -40,6 +40,8 @@ namespace OpennessCli
     internal sealed class Scope
     {
         public PlcBlockGroup Blocks;
+        /// <summary>"System blocks": the data blocks of timers, edges and other instructions; null in a unit.</summary>
+        public PlcSystemBlockGroupComposition SystemBlocks;
         public PlcTypeGroup Types;
         public PlcTagTableGroup Tags;
         public PlcExternalSourceSystemGroup Sources;
@@ -57,7 +59,7 @@ namespace OpennessCli
             if (unit == null)
                 return new Scope
                 {
-                    Blocks = plc.BlockGroup, Types = plc.TypeGroup,
+                    Blocks = plc.BlockGroup, SystemBlocks = plc.BlockGroup.SystemBlockGroups, Types = plc.TypeGroup,
                     Tags = plc.TagTableGroup, Sources = plc.ExternalSourceGroup,
                     Watch = plc.WatchAndForceTableGroup
                 };
@@ -114,28 +116,47 @@ namespace OpennessCli
 
         private sealed class Blocks : Kind
         {
-            public override IEnumerable<Item> List(Scope scope) => Walk(scope.Blocks, "");
+            public override IEnumerable<Item> List(Scope scope) => Walk(scope.Blocks, "").Concat(
+                scope.SystemBlocks == null ? Enumerable.Empty<Item>()
+                    : scope.SystemBlocks.SelectMany(g => WalkSystem(g, "System blocks")));
+
+            private static IEnumerable<Item> WalkSystem(PlcSystemBlockGroup group, string folder) =>
+                group.Blocks.Select(b =>
+                    {
+                        var item = OfBlock(b, folder);
+                        item.Facts["system"] = true;
+                        return item;
+                    })
+                    .Concat(group.Groups.SelectMany(g => WalkSystem(g, Sub(folder, g.Name))));
+
+            private static Item OfBlock(PlcBlock b, string folder)
+            {
+                // each read is a call into TIA Portal: once is enough
+                var type = b.GetType().Name;
+                var number = b.Number;
+                var language = b.ProgrammingLanguage;
+                bool consistent = b.IsConsistent, secret = b.IsKnowHowProtected;
+                return new Item
+                {
+                    Folder = folder,
+                    Name = b.Name,
+                    Facts = new Dictionary<string, object>
+                    {
+                        { "type", type }, { "number", number }, { "language", language.ToString() },
+                        { "consistent", consistent }, { "protected", secret }
+                    },
+                    Detail = $"{type,-12} {number,6}  {language,-8}" + (consistent ? "" : " not compiled") +
+                             (secret ? " protected" : ""),
+                    Export = file => b.Export(file, Options),
+                    Delete = b.Delete,
+                    Number = n => { b.AutoNumber = false; b.Number = n; },
+                    Source = b,
+                    ExportDocuments = b.ExportAsDocuments
+                };
+            }
 
             private static IEnumerable<Item> Walk(PlcBlockGroup group, string folder) =>
-                group.Blocks.Select(b => new Item
-                    {
-                        Folder = folder,
-                        Name = b.Name,
-                        Facts = new Dictionary<string, object>
-                        {
-                            { "type", b.GetType().Name }, { "number", b.Number },
-                            { "language", b.ProgrammingLanguage.ToString() },
-                            { "consistent", b.IsConsistent }, { "protected", b.IsKnowHowProtected }
-                        },
-                        Detail = $"{b.GetType().Name,-12} {b.Number,6}  {b.ProgrammingLanguage,-8}" +
-                                 (b.IsConsistent ? "" : " not compiled") +
-                                 (b.IsKnowHowProtected ? " protected" : ""),
-                        Export = file => b.Export(file, Options),
-                        Delete = b.Delete,
-                        Number = n => { b.AutoNumber = false; b.Number = n; },
-                        Source = b,
-                        ExportDocuments = b.ExportAsDocuments
-                    })
+                group.Blocks.Select(b => OfBlock(b, folder))
                     .Concat(group.Groups.SelectMany(g => Walk(g, Sub(folder, g.Name))));
 
             public override void Import(Scope scope, string folder, FileInfo file)

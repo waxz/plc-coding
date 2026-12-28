@@ -32,6 +32,8 @@ def of_plc(tia, name, devices, work, say=lambda text: None):
             else:  # the same whatever order TIA lists the tags in
                 objects[f"{row['kind']} {row['name']}"] = _hash(project_sync.canonical(row["text"]) or row["text"])
     for block in tia.plc(name).blocks.list():
+        if block.get("system"):  # TIA numbers these
+            continue
         objects[f"number {block['name']}"] = _hash(str(block.get("number")))
     settings = {}
     for setting in tia.run("device", "attribute", "--device", name):

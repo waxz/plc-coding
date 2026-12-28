@@ -386,7 +386,25 @@ class Tia:
         With ``check=False`` a failed command that still has a result (compile errors,
         a partly failed import or export) returns it instead of raising.
         """
-        reply = self._request(words)
+        return self._took(words, self._request(words), check)
+
+    def run_many(self, commands, check=True):
+        """Several commands, one after the other; the results, or with check=False a TiaError in place of each
+        that failed. Through the bridge they travel together."""
+        found = []
+        for words, reply in zip(commands, self._requests(commands)):
+            try:
+                found.append(self._took(tuple(words), reply, True))
+            except TiaError as error:
+                if check:
+                    raise
+                found.append(error)
+        return found
+
+    def _requests(self, commands):
+        return [self._request(words) for words in commands]
+
+    def _took(self, words, reply, check):
         #: Whether the open project may differ from what is saved on disk.
         if words[:1] == ("project",) and words[1:2] in (("save",), ("close",), ("use",)):
             self.dirty = False
@@ -481,6 +499,10 @@ class _Objects:
         tia = self._plc.tia
         return tia._received(self._plc._run(self._kind, "export", tia._receive(directory),
                                             *_options(name=name, format=format, with_offsets=with_offsets), check=check))
+
+    def renumber_all(self, pairs):
+        """[(name, number)] in one command; blocks may swap numbers."""
+        self._plc._run(self._kind, "renumber", *(str(word) for pair in pairs for word in pair))
 
     def renumber(self, name, number):
         self._plc._run(self._kind, "number", name, str(number))

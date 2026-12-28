@@ -257,6 +257,8 @@ def device_name(tia, wanted):
 def objects(plc):
     """(kind, name, folder, suffix or None) of everything a pull looks at."""
     for block in plc.blocks.list():
+        if block.get("system") and block.get("language") != "DB":
+            continue  # TIA brings these itself; the data blocks beside them (timers, edges) are the program's
         suffix = None if block.get("protected") else LANGUAGES.get(block.get("language"))
         yield "block", block["name"], block.get("folder") or "", suffix
     for data_type in plc.types.list():

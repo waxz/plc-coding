@@ -36,6 +36,9 @@ namespace OpennessCli
                         format == "sd");
                 }
 
+                case "renumber":
+                    return Renumber(session, kind.List(scope), args.Rest(2));
+
                 case "number":
                 {
                     var name = args.Need(2, "name");
@@ -78,6 +81,27 @@ namespace OpennessCli
             if (wildcard == null) return items;
             var pattern = "^" + Regex.Escape(wildcard).Replace(@"\*", ".*").Replace(@"\?", ".") + "$";
             return items.Where(i => Regex.IsMatch(i.Name, pattern, RegexOptions.IgnoreCase));
+        }
+
+        /// <summary>"name number" pairs. Those that move are parked first, so that none is in another's way.</summary>
+        private static int Renumber(Session session, IEnumerable<Item> items, IReadOnlyList<string> words)
+        {
+            if (words.Count == 0 || words.Count % 2 != 0) throw new UsageException("blocks renumber <name> <number> [<name> <number>...]");
+            var byName = new Dictionary<string, Item>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in items) byName[item.Name] = item;
+            var moves = new List<KeyValuePair<Item, int>>();
+            for (var i = 0; i < words.Count; i += 2)
+            {
+                if (!byName.TryGetValue(words[i], out var item) || item.Number == null)
+                    throw new InvalidOperationException($"No block '{words[i]}'");
+                if (!int.TryParse(words[i + 1], out var number)) throw new UsageException($"{words[i]}: the number is not a number");
+                moves.Add(new KeyValuePair<Item, int>(item, number));
+            }
+            for (var i = 0; i < moves.Count; i++) moves[i].Key.Number(30000 + i);
+            foreach (var move in moves) move.Key.Number(move.Value);
+            Console.WriteLine($"{moves.Count} block(s) numbered");
+            session.Changed();
+            return 0;
         }
 
         private static int Export(IEnumerable<Item> items, string wildcard, string root, bool documents)
