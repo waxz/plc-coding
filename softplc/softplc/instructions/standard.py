@@ -3,6 +3,7 @@ IEC timers and counters, edge detection. Semantics from the TIA help; what diffe
 is known. Everything else is refused by name (see the registry)."""
 import math
 import re
+import struct
 
 from . import Block, Function, Registry
 from ..values import INTEGERS, Fault, Unsupported, coerce
@@ -94,14 +95,23 @@ FUNCTIONS = [
 ]
 
 
+# a bit string and a floating-point number of the same size: the bits are copied, the number is not converted
+BIT_COPIES = {("DWord", "Real"): (">I", ">f"), ("Real", "DWord"): (">f", ">I"),
+              ("LWord", "LReal"): (">Q", ">d"), ("LReal", "LWord"): (">d", ">Q")}
+
+
 class Convert(Function):
-    """X_TO_Y: the value as type Y (Real -> integer rounds, as TIA's conversion does)."""
+    """X_TO_Y: the value as type Y (Real -> integer rounds, as TIA's conversion does; DWord <-> Real and
+    LWord <-> LReal copy the bits)."""
 
     def __init__(self, source, target):
         self.name, self.source, self.target = f"{source}_TO_{target}", source, target
 
     def call(self, cpu, args):
         value = _one(args, self.name)
+        copy = BIT_COPIES.get((self.source, self.target))
+        if copy:
+            return struct.unpack(copy[1], struct.pack(copy[0], coerce(value, self.source)))[0]
         if self.target in INTEGERS and isinstance(value, float):
             value = _round(value)
         return coerce(value, self.target)

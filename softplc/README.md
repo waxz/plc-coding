@@ -39,7 +39,7 @@ The folder can be:
   - a value used by several parts is computed once into a temp.
 
   `python -m softplc scl` shows the result. The same parse feeds the checker and the ladder view.
-- **Types:** Int, DInt and the other integer types wrap when stored. Integer `/` rounds toward zero, `MOD` keeps the dividend's sign, and Real is rounded to 32 bits. Arrays have their declared bounds; structs, UDTs and FB instances are kept.
+- **Types:** Int, DInt and the other integer types wrap when stored. Integer `/` rounds toward zero, `MOD` keeps the dividend's sign, and Real is rounded to 32 bits. `DWORD_TO_REAL`, `REAL_TO_DWORD`, `LWORD_TO_LREAL` and `LREAL_TO_LWORD` copy the bits (not compared with a CPU yet); the other conversions convert the number. Arrays have their declared bounds; structs, UDTs and FB instances are kept.
 - **OBs:**
   - program cycle: OB1, `Main`, or any OB not known otherwise, in number order;
   - startup: OB100;

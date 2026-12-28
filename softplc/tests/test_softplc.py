@@ -106,6 +106,31 @@ class LanguageTests(unittest.TestCase):
         cpu = self.run_body('"D".w := NOT WORD#16#00FF; "D".x := TRUE XOR FALSE;')
         self.assertEqual((0xFF00, True), (cpu.read('"D".w'), cpu.read('"D".x')))
 
+    def test_a_bit_string_and_a_real_of_its_size_share_their_bits(self):
+        types = """DATA_BLOCK "B"
+NON_RETAIN
+   VAR
+      r : Real;
+      d : DWord;
+      l : LReal;
+      q : LWord;
+      back : Real;
+      n : Real;
+      i : DInt;
+   END_VAR
+BEGIN
+END_DATA_BLOCK
+"""
+        body = """"B".r := DWORD_TO_REAL(DWORD#16#3FC0_0000); "B".d := REAL_TO_DWORD(-2.5);
+"B".l := LWORD_TO_LREAL(LWORD#16#3FF8_0000_0000_0000); "B".q := LREAL_TO_LWORD(-2.5);
+"B".back := DWORD_TO_REAL(REAL_TO_DWORD(0.1)); "B".n := DINT_TO_REAL(7); "B".i := REAL_TO_DINT(2.6);"""
+        cpu = cpu_of({"B.db": types, **main(body)})
+        cpu.cycle()
+        self.assertEqual("RUN", cpu.state, cpu.reason)
+        self.assertEqual((1.5, 0xC0200000, 1.5, 0xC004000000000000), tuple(cpu.read(f'"B".{k}') for k in "rdlq"))
+        self.assertAlmostEqual(0.1, cpu.read('"B".back'), places=7)
+        self.assertEqual((7.0, 3), (cpu.read('"B".n'), cpu.read('"B".i')))  # numbers: converted, as before
+
     def test_case_for_exit_repeat_and_arrays(self):
         cpu = self.run_body("""
            FOR "D".i := 1 TO 5 DO
