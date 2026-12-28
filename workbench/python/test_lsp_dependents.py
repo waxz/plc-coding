@@ -93,6 +93,51 @@ class Dependents(unittest.TestCase):
         published = self.edit("Motor.scl", fb.replace("start : Bool", "run : Bool"), how="didChange")
         self.assertTrue(any("no parameter start" in m for m in published[self.uri("Line.scl")]), published)
 
+    FB = 'FUNCTION_BLOCK "Motor"\n   VAR_INPUT\n      start : Bool;\n   END_VAR\nBEGIN\nEND_FUNCTION_BLOCK\n'
+
+    def write(self, **files):
+        for name, text in files.items():
+            (self.root / name.replace("_xml", ".xml").replace("_scl", ".scl").replace("_db", ".db").replace("_udt", ".udt")).write_text(text, encoding="utf-8")
+
+    def test_a_call_through_an_instance_db_that_does_not_name_the_fb(self):
+        self.write(M1_db='DATA_BLOCK "M1"\nNON_RETAIN\n"Motor"\nBEGIN\nEND_DATA_BLOCK\n',
+                   Main_scl='ORGANIZATION_BLOCK "Main"\nBEGIN\n   "M1"(start := "Start");\nEND_ORGANIZATION_BLOCK\n',
+                   Else_scl='FUNCTION "M1x" : Void\nBEGIN\nEND_FUNCTION\n')
+        self.edit("Motor.scl", self.FB)
+        published = self.edit("Motor.scl", self.FB.replace("start : Bool", "run : Bool"), how="didChange")
+        self.assertTrue(any("no parameter start" in m for m in published.get(self.uri("Main.scl"), [])), published)
+        self.assertEqual([], self.edit("Motor.scl", self.FB, how="didChange")[self.uri("Main.scl")])
+
+    def test_an_instance_db_exported_as_xml(self):
+        self.write(M1_xml='<?xml version="1.0" encoding="utf-8"?><Document><SW.Blocks.InstanceDB ID="0"><AttributeList>'
+                          '<InstanceOfName>Motor</InstanceOfName><Name>M1</Name></AttributeList></SW.Blocks.InstanceDB></Document>',
+                   Main_scl='ORGANIZATION_BLOCK "Main"\nBEGIN\n   "M1"(start := "Start");\nEND_ORGANIZATION_BLOCK\n')
+        self.edit("Motor.scl", self.FB)
+        published = self.edit("Motor.scl", self.FB.replace("start : Bool", "run : Bool"), how="didChange")
+        self.assertTrue(any("no parameter start" in m for m in published.get(self.uri("Main.scl"), [])), published)
+
+    def test_a_type_inside_a_type_inside_a_db(self):
+        self.write(Outer_udt='TYPE "Outer"\n   STRUCT\n      a : Array[0..1] of "Telegram";\n   END_STRUCT;\nEND_TYPE\n',
+                   Data_db='DATA_BLOCK "Data"\nNON_RETAIN\n   VAR\n      s : Struct\n         o : "Outer";\n      END_STRUCT;\n   END_VAR\nBEGIN\nEND_DATA_BLOCK\n',
+                   Deep_scl='FUNCTION "Deep" : Void\n   VAR_TEMP\n      x : Int;\n   END_VAR\nBEGIN\n   #x := "Data".s.o.a[0].cmd;\nEND_FUNCTION\n')
+        self.edit("Telegram.udt", UDT)
+        published = self.edit("Telegram.udt", UDT.replace("cmd : Int", "command : Int"), how="didChange")
+        self.assertTrue(any("no member cmd" in m for m in published.get(self.uri("Deep.scl"), [])), published)
+        self.assertNotIn(self.uri("Other.scl"), published)
+        self.assertEqual([], self.edit("Telegram.udt", UDT, how="didChange")[self.uri("Deep.scl")])
+
+    def test_types_that_hold_each_other_end(self):
+        self.write(A_udt='TYPE "A"\n   STRUCT\n      b : "B";\n   END_STRUCT;\nEND_TYPE\n')
+        text = 'TYPE "B"\n   STRUCT\n      a : "A";\n   END_STRUCT;\nEND_TYPE\n'
+        self.assertIn(self.uri("B.udt"), self.edit("B.udt", text))
+
+    def test_a_local_use_of_a_type_does_not_spread_to_the_callers(self):
+        self.write(Local_scl='FUNCTION "Local" : Void\n   VAR_TEMP\n      t : "Telegram";\n   END_VAR\nBEGIN\n   #t.cmd := 1;\nEND_FUNCTION\n',
+                   Caller_scl='FUNCTION "Caller" : Void\nBEGIN\n   "Local"();\n   "Nowhere"();\nEND_FUNCTION\n')   # (a finding of its own: seen if checked)
+        published = self.edit("Telegram.udt", UDT.replace("cmd : Int", "command : Int"))
+        self.assertIn(self.uri("Local.scl"), published)
+        self.assertNotIn(self.uri("Caller.scl"), published)
+
     def test_an_unsaved_change_waits_for_the_save(self):
         self.edit("Telegram.udt", UDT)
         self.sent()

@@ -109,6 +109,43 @@ def declared_names(found):
     return {entry[1] for entry in found}
 
 
+def held_types(kind):
+    """The names (upper case) of the UDTs and FBs a declared type is made of: inside structs and arrays too."""
+    if not isinstance(kind, tuple) or not kind:
+        return set()
+    if kind[0] == "named":
+        return {str(kind[1]).upper()}
+    if kind[0] == "array":
+        return held_types(kind[1])
+    if kind[0] == "struct":
+        return set().union(*(held_types(v.type) for v in kind[1].values()))
+    return set()
+
+
+def holders(contents, names):
+    """names, and everything whose declaration holds one of them, however deep: a UDT with a member of that type, an
+    FB with an instance or a parameter of it, its instance DBs, a DB or a tag of the type. A file that uses such a
+    holder reaches the changed members without writing the changed name. Temps and constants stay in their block."""
+    holds = {}  # NAME -> the types its declaration is made of
+    for _, blocks, tags in contents:
+        for block in blocks:
+            kinds = [block.type, block.result] + [v.type for v in block.vars.values() if v.section not in ("VAR_TEMP", "CONSTANT")]
+            holds.setdefault(block.name.upper(), set()).update(*(held_types(k) for k in kinds))
+        for name, kind in (tags or {}).items():
+            holds.setdefault(name, set()).update(held_types(kind))
+    users = {}
+    for name, kinds in holds.items():
+        for kind in kinds:
+            users.setdefault(kind, set()).add(name)
+    found, todo = set(names), list(names)
+    while todo:
+        for name in users.get(todo.pop(), ()):
+            if name not in found:
+                found.add(name)
+                todo.append(name)
+    return found
+
+
 SYMBOL_KINDS = {"FB": 5, "FC": 12, "OB": 24, "DB": 2, "UDT": 23}  # class, function, event, module, struct
 
 
@@ -177,10 +214,11 @@ class Server:
         return found
 
     def dependents(self, changed, names):
-        """Re-checks the workspace files that mention one of the names, and publishes their findings (an empty
-        list too, for a file whose findings went away)."""
+        """Re-checks the workspace files that mention one of the names or something that holds it (holders), and
+        publishes their findings (an empty list too, for a file whose findings went away)."""
         changed_path = path_of(changed).resolve()
-        wanted = [n.upper() for n in names if n]
+        wanted = holders(self.workspace.contents(), {n.upper() for n in names if n})
+        mention = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(n) for n in sorted(wanted, key=len, reverse=True)) + r")(?!\w)")
         count = 0
         for path in self.workspace._files():
             if count >= MAX_DEPENDENTS:
@@ -196,7 +234,7 @@ class Server:
             except OSError:
                 continue
             upper = text.upper()
-            if not any(name in upper for name in wanted):
+            if not mention.search(upper):
                 continue
             count += 1
             self._publish_one(uri, text, always=False)
@@ -332,7 +370,7 @@ class Server:
                                  "definitionProvider": True, "hoverProvider": True, "documentSymbolProvider": True,
                                  "referencesProvider": True, "workspaceSymbolProvider": True,
                                  "callHierarchyProvider": True},
-                "serverInfo": {"name": "sclang", "version": "0.6.0"}}
+                "serverInfo": {"name": "sclang", "version": "0.6.1"}}
 
     def handle(self, message):
         """False when the server should stop."""

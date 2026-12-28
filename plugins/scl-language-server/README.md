@@ -4,7 +4,7 @@ It gives Claude Code, after each edit, the offline checker's findings for:
 - SCL sources (`.scl`, `.udt`, `.db`);
 - LAD/FBD blocks and tag tables exported as SimaticML (`.xml`).
 
-It also re-checks the **other files an edit breaks**: rename a UDT member, an FB parameter or a tag, and the files that use it get their findings too. They're cleared again once fixed.
+It also re-checks the **other files an edit breaks**: rename a UDT member, an FB parameter or a tag, and the files that use it get their findings too, also through an instance DB or a type that holds it. They're cleared again once fixed.
 
 Claude's `LSP` tool gets:
 - go-to-definition and hover;
