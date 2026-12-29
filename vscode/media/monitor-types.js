@@ -152,5 +152,12 @@
     return { value: String(number) };
   }
 
-  Object.assign(exports, { typeOf, formats, show, parse });
+  // the PLC's address as typed, perhaps with opc.tcp:// and a port: {host} or {error}
+  function address(typed) {
+    const host = typed.trim().replace(/^opc\.tcp:\/\//, "").replace(/:\d+\/?$/, "");
+    if (!host) return { error: "type the PLC's address, for example 192.168.0.1" };
+    return /^[\w.-]+$/.test(host) ? { host } : { error: "type only the PLC's address, for example 192.168.0.1 (the bridge's own address is set in the side bar)" };
+  }
+
+  Object.assign(exports, { typeOf, formats, show, parse, address });
 })(typeof module === "object" ? module.exports : (window.types = {}));

@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 600" font-family="system-ui,Segoe UI,Arial,sans-serif" role="img" aria-label="Coding workflow: the person allows each change, pushes to TIA Portal and loads the PLC; the AI proposes; PLC Proof verifies"><rect width="1120" height="600" fill="#fff"/><defs><marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="#475569"/></marker></defs>
+<rect x="10" y="40" width="1100" height="124" rx="8" fill="#eff6ff"/><text x="24" y="62" font-size="14" font-weight="700" fill="#1d4ed8">The person</text>
+<rect x="10" y="180" width="1100" height="124" rx="8" fill="#f5f3ff"/><text x="24" y="202" font-size="14" font-weight="700" fill="#7c3aed">AI assistant</text>
+<rect x="10" y="320" width="1100" height="124" rx="8" fill="#ecfdf5"/><text x="24" y="342" font-size="14" font-weight="700" fill="#047857">PLC Proof, on this machine</text>
+<rect x="10" y="460" width="1100" height="124" rx="8" fill="#fffbeb"/><text x="24" y="482" font-size="14" font-weight="700" fill="#b45309">TIA Portal and PLC</text>
+<rect x="40" y="82" width="150" height="62" rx="7" fill="#fff" stroke="#1d4ed8" stroke-width="1.6"/>
+<text x="115.0" y="109" font-size="13" text-anchor="middle" fill="#0f172a" font-weight="400">1  Say what to change,</text>
+<text x="115.0" y="127" font-size="13" text-anchor="middle" fill="#0f172a" font-weight="400">pick the context</text>
+<rect x="300" y="82" width="150" height="62" rx="7" fill="#1d4ed8" stroke="#1d4ed8" stroke-width="1.6"/>
+<text x="375.0" y="109" font-size="13" text-anchor="middle" fill="#fff" font-weight="600">Gate 1: allow or</text>
+<text x="375.0" y="127" font-size="13" text-anchor="middle" fill="#fff" font-weight="600">decline each change</text>
+<rect x="700" y="82" width="150" height="62" rx="7" fill="#1d4ed8" stroke="#1d4ed8" stroke-width="1.6"/>
+<text x="775.0" y="109" font-size="13" text-anchor="middle" fill="#fff" font-weight="600">Gate 2: compare,</text>
+<text x="775.0" y="127" font-size="13" text-anchor="middle" fill="#fff" font-weight="600">then push</text>
+<rect x="910" y="82" width="150" height="62" rx="7" fill="#1d4ed8" stroke="#1d4ed8" stroke-width="1.6"/>
+<text x="985.0" y="109" font-size="13" text-anchor="middle" fill="#fff" font-weight="600">Gate 3: confirm</text>
+<text x="985.0" y="127" font-size="13" text-anchor="middle" fill="#fff" font-weight="600">the load</text>
+<rect x="40" y="222" width="150" height="62" rx="7" fill="#fff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="115.0" y="249" font-size="13" text-anchor="middle" fill="#0f172a" font-weight="400">2  Read the project,</text>
+<text x="115.0" y="267" font-size="13" text-anchor="middle" fill="#0f172a" font-weight="400">propose a change</text>
+<rect x="490" y="222" width="150" height="62" rx="7" fill="#fff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="565.0" y="249" font-size="13" text-anchor="middle" fill="#0f172a" font-weight="400">4  Read the result,</text>
+<text x="565.0" y="267" font-size="13" text-anchor="middle" fill="#0f172a" font-weight="400">fix or report</text>
+<rect x="300" y="362" width="150" height="62" rx="7" fill="#fff" stroke="#047857" stroke-width="1.6"/>
+<text x="375.0" y="389" font-size="13" text-anchor="middle" fill="#0f172a" font-weight="400">3  Check, tests,</text>
+<text x="375.0" y="407" font-size="13" text-anchor="middle" fill="#0f172a" font-weight="400">sanitizer</text>
+<rect x="490" y="362" width="150" height="62" rx="7" fill="#fff" stroke="#047857" stroke-width="1.6"/>
+<text x="565.0" y="398" font-size="13" text-anchor="middle" fill="#0f172a" font-weight="400">Simulate, profile</text>
+<rect x="700" y="502" width="150" height="62" rx="7" fill="#fff" stroke="#b45309" stroke-width="1.6"/>
+<text x="775.0" y="529" font-size="13" text-anchor="middle" fill="#0f172a" font-weight="400">5  Compile in</text>
+<text x="775.0" y="547" font-size="13" text-anchor="middle" fill="#0f172a" font-weight="400">TIA Portal</text>
+<rect x="910" y="502" width="150" height="62" rx="7" fill="#fff" stroke="#b45309" stroke-width="1.6"/>
+<text x="985.0" y="529" font-size="13" text-anchor="middle" fill="#0f172a" font-weight="400">6  PLC runs;</text>
+<text x="985.0" y="547" font-size="13" text-anchor="middle" fill="#0f172a" font-weight="400">monitor only reads</text>
+<path d="M115 144V218" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M190 253H245V113H296" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M375 144V358" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M450 393H470V253H486" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M565 358V288" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M565 222V190H240" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#a)" stroke-dasharray="5 4"/>
+<path d="M640 253H668V113H696" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M775 144V498" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M850 533H880V113H906" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M985 144V498" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="395" y="182" font-size="12" fill="#475569">another round, with a new gate 1</text></svg>

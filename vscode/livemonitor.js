@@ -1,6 +1,7 @@
 // Monitoring in the editor, as TIA's: the values of the variables beside each line of an SCL source, and power
 // flow in the ladder view. What to watch comes from the language server (sclang/online.py), the values from the
-// Monitor's helper (python/plc_watch.py) and its data source. It only reads.
+// Monitor's helper (python/plc_watch.py). Whose values: those of the PLC the file belongs to, from its simulation or,
+// at the address the project file gives it, from the PLC through the bridge. That PLC's Monitor page shares the choice. It only reads.
 "use strict";
 const vscode = require("vscode");
 const readline = require("readline");
@@ -49,26 +50,98 @@ function lineTexts(plan, values) {
   return Object.fromEntries(Object.entries(lines).map(([line, parts]) => [line, parts.join("    ")]));
 }
 
-// deps: {start(args) -> child, request(method, params) -> the language server's answer, url() -> data source,
-//        url(uri) -> the data source for that file (a promise), memory: the workspace's state, output}
-function register(context, deps) {
-  const watched = new Map();  // file -> {uri, kind: "scl"|"ladder", plan, names, update}
-  let child, values = {}, why = "", source = "";
-  // one data source at a time: a file of another PLC ends what was watched, or it would show that PLC's values
-  async function sourceFor(uri) {
-    const url = await deps.url(uri);
-    if (watched.size && url !== source) stop();
-    source = url;
+// Where a file's values come from: its PLC (by its subfolder, plc-project.json) and, for each PLC, the simulation or the bridge.
+// deps: {memory, plcOf(file) -> {name, folder, address} | undefined, plcs() -> all of them, target() -> the online target,
+//        simulation(file) -> url, bridgeUrl() -> url or "", askAddress(name) -> address}
+class Sources {
+  constructor(deps) { this.deps = deps; this.heard = new Set(); }
+  // fn(PLC's name) after its choice changed, fn() when any address may have
+  onChange(fn) { this.heard.add(fn); return { dispose: () => this.heard.delete(fn) }; }
+  changed(name) { for (const fn of [...this.heard]) fn(name); }
+  chosen(plc) { return (this.deps.memory.get("editorSource") || {})[plc?.name || ""]; }
+  async choose(plc, kind) {
+    const was = this.chosen(plc) || "simulation";
+    await this.deps.memory.update("editorSource", { ...this.deps.memory.get("editorSource"), [plc?.name || ""]: kind });
+    if (was !== kind) this.changed(plc?.name || "");
   }
+  // one PLC without an address of its own: the online target chosen in the side bar
+  address(plc) {
+    const now = this.deps.plcs().find(p => p.name === plc?.name) || plc;  // the project file may say another one since
+    return now?.address || (this.deps.plcs().length < 2 ? this.deps.target() : "") || "";
+  }
+  // what the ladder view and the status bar offer, without asking: {plc, address, kind, bridge: is one set}
+  about(file, plc = this.deps.plcOf(file)) {
+    return { plc: plc?.name || "", address: this.address(plc), kind: this.chosen(plc) || "simulation", bridge: !!this.deps.bridgeUrl() };
+  }
+  // {plc, kind, url, label} as chosen, without asking; undefined: through the bridge, and no address is known
+  async current(plc, kind = this.chosen(plc) || "simulation") {
+    const name = plc?.name ? `${plc.name} ` : "";
+    if (kind === "simulation") return { plc, kind, url: await this.deps.simulation(plc && require("path").join(plc.folder, "x")), label: `${name}simulation` };
+    const address = this.address(plc), bridge = this.deps.bridgeUrl();
+    return address ? { plc, kind, url: bridge ? `bridge:${address}` : `opc.tcp://${address}:4840`, label: `${name}${address} ${bridge ? "through the bridge" : "directly"}` } : undefined;
+  }
+  // the same for a file; asks for what is not known (once for each PLC), undefined when that is cancelled
+  async resolve(file, wanted, plc = this.deps.plcOf(file)) {
+    if (!plc && this.deps.plcs().length > 1) {  // a shared library's file
+      plc = (await vscode.window.showQuickPick(this.deps.plcs().map(p => ({ label: p.name, description: p.address, plc: p })),
+        { title: "Several PLCs share this file. Monitor it in which one?" }))?.plc;
+      if (!plc) return;
+    }
+    const name = plc?.name || "the PLC", through = this.deps.bridgeUrl() ? "through the bridge" : "directly";
+    let kind = wanted || this.chosen(plc);
+    if (!kind && this.address(plc)) {
+      kind = (await vscode.window.showQuickPick([{ label: "Simulation", description: "PLC Proof on this machine", kind: "simulation" },
+        { label: this.deps.bridgeUrl() ? "Bridge" : "PLC", description: `${this.address(plc)} ${through}: the PLC or PLCSIM`, kind: "bridge" }],
+        { title: `Monitor ${name} from`, placeHolder: "Remembered for this PLC; the status bar changes it" }))?.kind;
+      if (!kind) return;
+    }
+    if (kind === "bridge" && !this.address(plc) && !(plc && await this.deps.askAddress(plc.name))) {
+      if (!plc) vscode.window.showWarningMessage("Monitor: no PLC address yet. Type it on the Monitor page, or set up the project file (Project stage).");
+      return;
+    }
+    if (kind) await this.choose(plc, kind);
+    return this.current(plc, kind);
+  }
+}
+
+// deps: {start(args) -> child, request(method, params) -> the language server's answer, memory: the workspace's state,
+//        output, sources: a Sources}
+// Ends a helper. When its input closes it leaves by itself and ends its session with the PLC, which has only a few;
+// killed at once, the session would stay open there.
+function leave(helper) {
+  if (!helper) return;
+  try { helper.stdin.end(); } catch { }
+  const late = setTimeout(() => { try { helper.kill(); } catch { } }, 6000);
+  helper.on("exit", () => clearTimeout(late));
+}
+
+function register(context, deps) {
+  const watched = new Map();  // file -> {uri, kind: "scl"|"ladder", plan, names, update, link}
+  const links = new Map();  // key -> {url, label, kind, child, values, why}: files of several PLCs are watched side by side
+  const keyOf = source => `${source.url} ${source.plc?.name || ""}`;
+  const link = source => {
+    const key = keyOf(source);
+    if (!links.has(key)) links.set(key, { ...source, values: {}, why: "" });
+    return links.get(key);
+  };
+  const of = one => [...watched.values()].filter(e => e.link === one);
+  let last;  // the file monitoring was last turned on for
   const colour = vscode.window.createTextEditorDecorationType({});
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
-  status.command = "tiaScl.stopOnline";
+  status.command = "tiaScl.monitorSource";
   context.subscriptions.push(colour, status, { dispose: () => stop() });
 
+  // the file a click on the status bar is about: the one in front, else the last one
+  function current() {
+    const front = vscode.window.activeTextEditor?.document.uri.fsPath;
+    return watched.get(front) || watched.get(last) || [...watched.values()][0];
+  }
   function showStatus() {
-    if (!watched.size) return status.hide();
-    status.text = why ? `$(debug-disconnect) Monitor: ${why.slice(0, 80)}` : `$(eye) Monitoring ${source}`;
-    status.tooltip = `${why || "values at the end of a cycle, from the Monitor's data source"}\nClick to stop monitoring`;
+    const entry = current();
+    if (!entry) return status.hide();
+    const { why, label } = entry.link;
+    status.text = why ? `$(debug-disconnect) ${label}: ${why.slice(0, 80)}` : `$(eye) Monitoring ${label}`;
+    status.tooltip = `${why || "values at the end of a cycle, read only"}\n${require("path").basename(entry.uri.fsPath)}\nClick: simulation or bridge, or stop`;
     status.backgroundColor = why ? new vscode.ThemeColor("statusBarItem.warningBackground") : undefined;
     status.show();
   }
@@ -76,7 +149,7 @@ function register(context, deps) {
   function paintEditor(editor) {
     const entry = watched.get(editor.document.uri.fsPath);
     if (!entry || entry.kind !== "scl") return editor.setDecorations(colour, []);
-    const texts = why ? {} : lineTexts(entry.plan, values);
+    const texts = entry.link.why ? {} : lineTexts(entry.plan, entry.link.values);
     const widths = Object.keys(texts).map(n => n <= editor.document.lineCount ? editor.document.lineAt(n - 1).text.length : 0);
     const column = Math.min(100, Math.max(40, ...widths) + 3);
     editor.setDecorations(colour, Object.entries(texts).filter(([n]) => n <= editor.document.lineCount).map(([n, text]) => {
@@ -89,47 +162,85 @@ function register(context, deps) {
 
   function paint() {
     vscode.window.visibleTextEditors.forEach(paintEditor);
-    for (const entry of watched.values()) entry.update?.(why ? null : values);
+    for (const entry of watched.values()) entry.update?.(entry.link.why ? null : entry.link.values, entry.link);
     showStatus();
   }
 
-  function send() {
-    const names = [...new Set([...watched.values()].flatMap(e => e.names))];
-    child?.stdin.write(JSON.stringify({ watch: names }) + "\n");
+  function send(one) {
+    const names = [...new Set(of(one).flatMap(e => e.names))];
+    one.child?.stdin.write(JSON.stringify({ watch: names }) + "\n");
   }
 
-  function stopHelper() {
-    const old = child;
-    child = undefined;
-    if (old) { try { old.stdin.end(); old.kill(); } catch { } }
-  }
-
-  function startHelper() {
-    if (child) return send();
-    why = "connecting…";
-    const run = child = deps.start(["watch", "--source", source]);
+  function startHelper(one) {
+    if (one.child) return send(one);
+    one.why = "connecting…";
+    const run = one.child = deps.start(["watch", "--source", one.url]);
     readline.createInterface({ input: run.stdout }).on("line", line => {
-      if (child !== run) return;
+      if (one.child !== run) return;
       let said;
       try { said = JSON.parse(line); } catch { return deps.output.appendLine(line); }
-      if (said.error) why = said.error;
-      else if (said.values) { values = said.values; why = ""; }
+      if (said.error) one.why = said.error;
+      else if (said.values) { one.values = said.values; one.why = ""; }
       else return;
       paint();
     });
     run.stderr.on("data", data => deps.output.append(String(data)));
-    run.on("error", error => { why = error.message; paint(); });
-    run.on("exit", code => { if (child === run && code) { why = `the helper ended (${code}): see the TIA SCL output`; paint(); } });
+    run.on("error", error => { one.why = error.message; paint(); });
+    run.on("exit", code => { if (one.child === run && code) { one.why = `the helper ended (${code}): see the PLC Proof output`; paint(); } });
     run.stdin.on("error", () => { });
-    send();
+    send(one);
+  }
+
+  // a source nobody watches any more is closed
+  function release(one) {
+    if (of(one).length) return send(one);
+    const old = one.child;
+    one.child = undefined;
+    links.delete(keyOf(one));
+    leave(old);
   }
 
   function remove(file) {
     const entry = watched.get(file);
     if (!watched.delete(file)) return;
+    release(entry.link);
     entry.update?.(undefined);
-    if (!watched.size) { stopHelper(); values = {}; why = ""; } else send();
     paint();
+  }
+  function add(entry, source) {
+    entry.link = link(source);
+    watched.set(last = entry.uri.fsPath, entry);
+    startHelper(entry.link);
+    paint();
+  }
+
+  // what is watched moves to the source its PLC has now
+  async function follow() {
+    for (const old of [...links.values()]) {
+      const source = await deps.sources.current(old.plc);
+      if (!source || keyOf(source) === keyOf(old) || !of(old).length) continue;
+      const next = link(source);
+      for (const moved of of(old)) moved.link = next;
+      release(old);
+      startHelper(next);
+    }
+    paint();
+  }
+  context.subscriptions.push(deps.sources.onChange(follow));
+  // "simulation" or "bridge", for the file's PLC and every view of it
+  const setSource = (uri, kind) => deps.sources.resolve(uri.fsPath, kind, watched.get(uri.fsPath)?.link.plc);
+
+  async function chooseSource() {
+    const entry = current();
+    if (!entry) return;
+    const { plc, address, bridge } = deps.sources.about(entry.uri.fsPath, entry.link.plc);
+    const mark = kind => entry.link.kind === kind ? "$(check) " : "";
+    const picked = await vscode.window.showQuickPick([
+      { label: `${mark("simulation")}Simulation`, description: "PLC Proof on this machine", kind: "simulation" },
+      { label: `${mark("bridge")}${bridge ? "Bridge" : "PLC"}`, description: `${address || "asks for the address"}: the PLC or PLCSIM, read only`, kind: "bridge" },
+      { label: "$(debug-stop) Stop monitoring" }], { title: `Monitor ${plc || "the PLC"} from` });
+    if (!picked) return;
+    return picked.kind ? setSource(entry.uri, picked.kind) : stop();
   }
   const stop = () => [...watched.keys()].forEach(remove);
 
@@ -154,27 +265,29 @@ function register(context, deps) {
     if (!plan) return;
     if (!plan.items.length && !plan.conditions.length)
       return vscode.window.showInformationMessage("Monitor: nothing here has a value in the PLC to show (temporary variables, or a function block with no instance).");
-    await sourceFor(uri);
-    watched.set(file, { uri, kind: "scl", plan, names: names(plan) });
-    startHelper();
-    paint();
+    const source = await deps.sources.resolve(file);
+    if (source) add({ uri, kind: "scl", plan, names: names(plan) }, source);
   }
   const names = plan => [...new Set([...plan.items.map(i => i.name)])];
 
-  // the ladder view's side: names(plan) -> what it reads, update(values | null: no values | undefined: off)
+  // the ladder view's side: names(plan) -> what it reads, update(values | null: no values | undefined: off, link)
   async function ladder(uri, wanted, update) {
     const plan = await planFor(uri, true);
     if (!plan) return null;
-    await sourceFor(uri);
-    watched.set(uri.fsPath, { uri, kind: "ladder", plan, names: wanted(plan), update });
-    startHelper();
-    paint();
+    const source = await deps.sources.resolve(uri.fsPath);
+    if (!source) return null;
+    add({ uri, kind: "ladder", plan, names: wanted(plan), update }, source);
     return plan;
   }
 
   let timer;
   context.subscriptions.push(
+    vscode.window.onDidChangeActiveTextEditor(showStatus),
     vscode.window.onDidChangeVisibleTextEditors(() => vscode.window.visibleTextEditors.forEach(paintEditor)),
+    vscode.window.tabGroups.onDidChangeTabs(({ closed }) => {  // a file no tab shows any more is not read any more
+      const shown = new Set(vscode.window.tabGroups.all.flatMap(g => g.tabs).flatMap(t => [t.input?.uri, t.input?.modified]).map(u => u?.fsPath));
+      if (closed.length) for (const [file, entry] of [...watched]) if (entry.kind === "scl" && !shown.has(file)) remove(file);
+    }),
     vscode.workspace.onDidChangeTextDocument(event => {
       const entry = watched.get(event.document.uri.fsPath);
       if (!entry || entry.kind !== "scl" || !event.contentChanges.length) return;
@@ -184,7 +297,7 @@ function register(context, deps) {
         if (!plan || watched.get(entry.uri.fsPath) !== entry) return;
         entry.plan = plan;
         entry.names = names(plan);
-        send();
+        send(entry.link);
         paint();
       }, 500);
     }),
@@ -192,9 +305,10 @@ function register(context, deps) {
       const target = uri instanceof vscode.Uri ? uri : vscode.window.activeTextEditor?.document.uri;
       if (target) await toggle(target);
     }),
+    vscode.commands.registerCommand("tiaScl.monitorSource", chooseSource),
     vscode.commands.registerCommand("tiaScl.stopOnline", stop));
 
-  return { toggle, ladder, remove, has: file => watched.has(file), stop, restart: () => { if (child) { stopHelper(); startHelper(); } } };
+  return { toggle, ladder, remove, setSource, about: file => deps.sources.about(file, watched.get(file)?.link.plc), onChange: fn => deps.sources.onChange(fn), has: file => watched.has(file), stop };
 }
 
-module.exports = { register, evaluate, lineTexts };
+module.exports = { register, evaluate, lineTexts, Sources, leave };

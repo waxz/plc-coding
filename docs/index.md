@@ -27,6 +27,9 @@ Design and setup:
 - [**Market survey: what PLC engineers say about AI**](market-survey.md). It covers 1,326 r/PLC posts (2023–2025) and a hand-labelled validation sample of 151 comments. The pain weights come from that sample, and every product is re-rated against them, with uncertainty.
 - [**Slides**](slides/index.html) ([PDF](slides/deck.pdf)). The competitor analysis and business plan, 69 slides built with Typst from Markdown. Press N for speaker notes and G for the overview. A [text outline](deck-outline.md) is also available.
 
+## How we work with AI
+- [Coding with an AI assistant in PLC Proof: workflow, verification and permission boundary](reports/ai_coding_workflow_and_permission_boundary.md). The person decides on each change, each push and each load; what enforces that, and what was tested.
+
 ## Competitor due diligence
 - [TIA MCP (Beneš Automation): technical due diligence](reports/tia_mcp_benesl_automation_technical_due_diligence_report.md)
 - [T-IA Connect vs TIA MCP](reports/t_ia_connect_vs_tia_mcp_technical_due_diligence_comparison.md)

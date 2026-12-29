@@ -1,11 +1,13 @@
-// The monitor: watch tables and trends of one data source, fed by a helper (python/plc_watch.py). The source
-// is a URL: an OPC UA server (softplc, a PLC, PLCSIM) or bridge:<PLC address>. What is watched and how is a
-// config, kept with the workspace and saved to a .monitor.json file. The page: media/monitor-page.js.
+// The monitor of one PLC: watch tables and trends, fed by a helper (python/plc_watch.py). Its source is the one the
+// editors use for that PLC (livemonitor.js, Sources): the simulation, or the PLC through the bridge. What is watched
+// is kept in the PLC's own folder, monitor/watch.monitor.json. The page: media/monitor-page.js.
 const vscode = require("vscode");
+const fs = require("fs");
 const path = require("path");
+const { leave } = require("./livemonitor");
 const readline = require("readline");
 
-let panel, child;
+const panels = new Map();  // a PLC's name -> its panel
 
 const PAGE = (nonce, uri, csp) => `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${csp} data: blob:; style-src ${csp} 'unsafe-inline'; script-src ${csp} 'nonce-${nonce}';">
@@ -13,9 +15,9 @@ const PAGE = (nonce, uri, csp) => `<!doctype html><html><head><meta charset="utf
 </head><body>
 <header>
   <span id="dot" class="dot"></span><span id="status">not connected</span>
-  <select id="preset" title="data sources known or found"></select>
-  <input id="url" spellcheck="false" placeholder="opc.tcp://host:port  or  bridge:PLC-address">
-  <button id="scan" title="look for OPC UA servers on this machine and the known PLCs">Scan</button>
+  <span id="kind"><button data-kind="simulation" title="this PLC's simulation, on this machine">Simulation</button><button data-kind="bridge" title="the PLC or PLCSIM at this PLC's address, read through the bridge">Bridge</button></span>
+  <input id="address" spellcheck="false" autocomplete="off">
+  <button id="find" title="PLCSIM instances on the bridge's PC">Find</button>
   <button id="connect" class="primary">Connect</button>
   <span class="gap"></span>
   <button id="load">Load…</button><button id="save">Save…</button>
@@ -58,71 +60,99 @@ const PAGE = (nonce, uri, csp) => `<!doctype html><html><head><meta charset="utf
 <script nonce="${nonce}" src="${uri("media/monitor-page.js")}"></script>
 </body></html>`;
 
-// deps: {start(args) -> child process, output, memory: the workspace's state, root: () => folder,
-//        softplcUrl: () => url, plc: () => the target PLC's address or "", bridgeUrl: () => url,
-//        instances: async () => [PLCSIM addresses]}
-function open(context, deps) {
-  if (panel) return panel.reveal();
+const FILE = path.join("monitor", "watch.monitor.json");  // in the PLC's folder
+const parse = text => {
+  const found = JSON.parse(text.replace(/^\uFEFF/, ""));
+  if (!Array.isArray(found.tables) || !Array.isArray(found.trends)) throw new Error("not a monitor config");
+  return { tables: found.tables, trends: found.trends, span: found.span };
+};
+const empty = config => !config.tables.some(t => t.rows?.length) && !config.trends.some(t => t.variables?.length);
+
+// plc: {name, folder}; a folder that names no PLC: {name: "", folder}.
+// deps: {start(args) -> child process, output, memory: the workspace's state, sources: a Sources, plc: undefined for no PLC,
+//        setAddress: async (address), instances: async () => [PLCSIM addresses]}
+function open(context, plc, deps) {
+  if (panels.has(plc.name)) return panels.get(plc.name).reveal();
   const here = vscode.Uri.file(context.extensionPath);
-  panel = vscode.window.createWebviewPanel("tiaScl.monitor", "Monitor", vscode.ViewColumn.Active, {
+  const panel = vscode.window.createWebviewPanel("tiaScl.monitor", plc.name ? `Monitor: ${plc.name}` : "Monitor", vscode.ViewColumn.Active, {
     enableScripts: true, retainContextWhenHidden: true,
     localResourceRoots: [vscode.Uri.joinPath(here, "media"), vscode.Uri.joinPath(here, "vendor")] });
-  const post = message => panel?.webview.postMessage(message);
-  const config = () => deps.memory.get("monitorConfig") || { url: deps.softplcUrl(), tables: [], trends: [] };
-  let watched = [];
+  panels.set(plc.name, panel);
+  let closed = false, child, watched = [], url;  // url: what the helper reads, undefined when disconnected
+  const post = message => closed || panel.webview.postMessage(message);
+  const file = path.join(plc.folder, FILE);
+
+  function config() {
+    try { return parse(fs.readFileSync(file, "utf8")); }
+    catch (error) {
+      if (error.code !== "ENOENT") post({ message: `${file}: ${error.message}` });
+      // up to 0.44 one monitor was kept with the workspace: the first PLC's page that is opened takes it over
+      const old = deps.memory.get("monitorConfig");
+      return old?.tables && old.trends && !empty(old) ? { tables: old.tables, trends: old.trends, span: old.span } : { tables: [], trends: [] };
+    }
+  }
+  function keep(found) {
+    if (!fs.existsSync(file) && empty(found)) return;  // looking at a page leaves no file
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify({ version: 1, ...found }, null, 2) + "\n");
+      if (deps.memory.get("monitorConfig")) deps.memory.update("monitorConfig", undefined);
+    } catch (error) { post({ message: `not saved: ${error.message}` }); }
+  }
 
   const stop = () => {
     const old = child;
-    child = undefined;
-    if (old) { try { old.stdin.end(); old.kill(); } catch { } }
+    child = url = undefined;
+    leave(old);
   };
   const send = message => child?.stdin.write(JSON.stringify(message) + "\n");
-  const start = url => {
+  const start = from => {
     stop();
-    const root = deps.root();
-    const run = child = deps.start(["watch", "--source", url, ...(root ? ["--root", root] : [])]);
+    url = from;
+    post({ connecting: true });
+    const run = child = deps.start(["watch", "--source", url, "--root", plc.folder]);
     readline.createInterface({ input: run.stdout }).on("line", line => {
       if (child !== run) return;  // a source left behind has nothing to say
       try { post(JSON.parse(line)); } catch { deps.output.appendLine(line); }
     });
     run.stderr.on("data", data => deps.output.append(String(data)));
     run.on("error", error => post({ error: error.message }));
-    run.on("exit", code => { if (child === run && code) post({ error: `the monitor's helper ended (${code}): see the TIA SCL output` }); });
+    run.on("exit", code => { if (child === run && code) post({ error: `the monitor's helper ended (${code}): see the PLC Proof output` }); });
     run.stdin.on("error", () => { });
     send({ watch: watched });
   };
 
-  const presets = () => {
-    const plc = deps.plc();
-    return [...(deps.softplcs?.().length ? deps.softplcs() : [{ label: "softplc (this machine)", url: deps.softplcUrl() }]),
-      ...(plc && deps.bridgeUrl() ? [{ label: `PLC ${plc} through the bridge`, url: `bridge:${plc}` }] : []),
-      ...(plc ? [{ label: `PLC ${plc} directly`, url: `opc.tcp://${plc}:4840` }] : [])];
-  };
-
-  // OPC UA servers on this machine, the chosen PLC, the running PLCSIM instances and the host typed in the URL
-  async function scan(typed) {
-    const hosts = ["127.0.0.1", deps.plc(), /^opc\.tcp:\/\/([^/:]+)/.exec(typed || "")?.[1], ...await deps.instances()].filter(Boolean);
-    const run = deps.start(["watch-scan", ...new Set(hosts)]);
-    let found, why = "the scan ended without an answer";
-    readline.createInterface({ input: run.stdout }).on("line", line => {
-      try { const said = JSON.parse(line); found = said.result?.found || found; why = said.error || why; } catch { }
-    });
-    run.stderr.on("data", data => deps.output.append(String(data)));
-    run.on("close", () => post(found ? { found, hosts: [...new Set(hosts)] } : { message: why }));
-    run.on("error", error => post({ message: error.message }));
+  // shows the choice the editors have too, and reads from it: always, or only when something is being read
+  async function follow(connect) {
+    const now = await deps.sources.current(deps.plc);
+    if (closed) return;
+    post({ choice: { ...deps.sources.about(undefined, deps.plc), url: now?.url || "" } });
+    if (!now) {
+      stop();
+      return post({ disconnected: true, why: "type the PLC's address; it is kept in the project file" });
+    }
+    if (connect ? child === undefined || now.url !== url : url && now.url !== url) start(now.url);
   }
+  const heard = deps.sources.onChange(name => { if (name === undefined || name === plc.name) follow(name !== undefined); });
 
-  const folder = () => vscode.Uri.file(path.join(deps.root() || "", "monitor"));
+  const folder = () => vscode.Uri.file(path.dirname(file));
   const filters = { "Monitor config": ["monitor.json", "json"] };
 
   panel.webview.onDidReceiveMessage(async message => {
     if (message.ready) {
-      post({ setup: { config: config(), presets: presets() } });
+      post({ setup: { config: config() } });
+      await follow(true);
     } else if (message.connect) {
-      start(message.connect);
+      if (message.address && message.address !== deps.sources.address(deps.plc)) {
+        try { await deps.setAddress(message.address); } catch (error) { return post({ message: error.message }); }
+      }
+      await follow(true);
     } else if (message.disconnect) {
       stop();
       post({ disconnected: true });
+    } else if (message.kind) {
+      if (deps.sources.chosen(deps.plc) === message.kind) await follow(true);
+      else await deps.sources.choose(deps.plc, message.kind);  // every view of this PLC follows, this one too
     } else if (message.watch) {
       watched = message.watch;
       send({ watch: watched });
@@ -130,32 +160,29 @@ function open(context, deps) {
       send({ write: message.write });
     } else if (message.browse) {
       send({ browse: true });
-    } else if (message.scan !== undefined) {
-      await scan(message.scan);
+    } else if (message.find) {
+      post({ found: (await deps.instances()).map(ip => ({ address: ip, label: "PLCSIM" })) });
     } else if (message.config) {
-      await deps.memory.update("monitorConfig", message.config);
+      keep(message.config);
     } else if (message.save) {
-      const target = await vscode.window.showSaveDialog({ title: "Save the monitor config", filters,
-        defaultUri: vscode.Uri.joinPath(folder(), "default.monitor.json") });
+      const target = await vscode.window.showSaveDialog({ title: "Save a copy of these watch tables and trends", filters,
+        defaultUri: vscode.Uri.joinPath(folder(), "copy.monitor.json") });
       if (!target) return;
       await vscode.workspace.fs.createDirectory(vscode.Uri.file(path.dirname(target.fsPath)));
-      await vscode.workspace.fs.writeFile(target, Buffer.from(JSON.stringify(message.save, null, 2) + "\n"));
+      await vscode.workspace.fs.writeFile(target, Buffer.from(JSON.stringify({ version: 1, ...message.save }, null, 2) + "\n"));
       post({ message: `saved to ${target.fsPath}`, good: true });
     } else if (message.load) {
-      const picked = await vscode.window.showOpenDialog({ title: "Load a monitor config", filters, canSelectMany: false,
-        defaultUri: folder() });
+      const picked = await vscode.window.showOpenDialog({ title: "Load watch tables and trends", filters, canSelectMany: false,
+        defaultUri: fs.existsSync(folder().fsPath) ? folder() : vscode.Uri.file(plc.folder) });
       if (!picked) return;
-      try {
-        const loaded = JSON.parse(Buffer.from(await vscode.workspace.fs.readFile(picked[0])).toString("utf8"));
-        if (!Array.isArray(loaded.tables) || !Array.isArray(loaded.trends)) throw new Error("not a monitor config");
-        post({ load: loaded });
-      } catch (error) { post({ message: `not loaded: ${error.message}` }); }
+      try { post({ load: parse(Buffer.from(await vscode.workspace.fs.readFile(picked[0])).toString("utf8")) }); }
+      catch (error) { post({ message: `not loaded: ${error.message}` }); }
     }
   });
-  panel.onDidDispose(() => { panel = undefined; stop(); });
-  context.subscriptions.push({ dispose: stop });
+  panel.onDidDispose(() => { closed = true; panels.delete(plc.name); heard.dispose(); stop(); });
   panel.webview.html = PAGE(require("crypto").randomBytes(16).toString("base64"),
-    file => panel.webview.asWebviewUri(vscode.Uri.joinPath(here, ...file.split("/"))).toString(), panel.webview.cspSource);
+    name => panel.webview.asWebviewUri(vscode.Uri.joinPath(here, ...name.split("/"))).toString(), panel.webview.cspSource);
 }
+const closeAll = () => [...panels.values()].forEach(panel => panel.dispose());
 
-module.exports = { open, PAGE };
+module.exports = { open, closeAll, PAGE };

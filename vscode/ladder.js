@@ -262,6 +262,8 @@ svg { display: block; font-family: var(--vscode-editor-font-family); font-size: 
 .w.on, .s.on, .rail.on { stroke: var(--vscode-testing-iconPassed, #1b1); stroke-width: 2.5; }
 .w.off, .s.off { stroke: var(--vscode-textLink-foreground, #25e); stroke-dasharray: 6 4; }
 .bar { position: sticky; top: 0; background: var(--vscode-editor-background); padding: 6px 0; display: flex; gap: 10px; align-items: center; }
+.bar .kind { display: flex; } .bar button, #plc { white-space: nowrap; } .bar .kind button { background: transparent; color: var(--vscode-foreground); border: 1px solid var(--vscode-button-background); }
+.bar .kind button.chosen { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
 .bar button { color: var(--vscode-button-foreground); background: var(--vscode-button-background); border: none; padding: 4px 10px; cursor: pointer; }
 .box { fill: var(--vscode-editorWidget-background, transparent); stroke: var(--vscode-foreground); stroke-width: 1.5; }
 text { fill: var(--vscode-foreground); }
@@ -275,13 +277,18 @@ text { fill: var(--vscode-foreground); }
 .el:hover .s, .el:hover .box { stroke: var(--vscode-focusBorder); stroke-width: 2.5; }
 .bad .s, .bad .box { stroke: var(--vscode-errorForeground); stroke-width: 2.5; }
 </style></head><body>
-<div class="bar"><button id="monitor">👓 Monitor</button><span id="state"></span></div>
+<div class="bar"><button id="monitor">👓 Monitor</button><span class="kind"><button data-kind="simulation">Simulation</button><button data-kind="bridge">Bridge</button></span><span id="plc"></span><span id="state"></span></div>
 ${body}
 <p class="ro">Read only: drawn from ${esc(require("path").basename(file))}. Change the block in TIA Portal and pull, or edit the XML. Click an element to see it in the XML.</p>
 <script>
 const vscode = acquireVsCodeApi();
 addEventListener("message", ({ data: m }) => {
   if (m.nets) document.querySelectorAll(".net").forEach((net, n) => { if (m.nets[n] !== null) net.innerHTML = m.nets[n]; });
+  if (m.source) {
+    document.querySelectorAll("[data-kind]").forEach(b => b.classList.toggle("chosen", b.dataset.kind === m.source.kind));
+    document.querySelector("[data-kind=bridge]").textContent = m.source.bridge ? "Bridge" : "PLC";
+    document.getElementById("plc").textContent = [m.source.plc, m.source.kind === "bridge" ? m.source.address || "no address yet" : ""].filter(Boolean).join(" · ");
+  }
   if (m.state !== undefined) {
     document.getElementById("state").textContent = m.state;
     document.getElementById("monitor").textContent = m.on ? "■ Stop monitoring" : "👓 Monitor";
@@ -290,6 +297,7 @@ addEventListener("message", ({ data: m }) => {
 vscode.postMessage({ ready: true });
 document.addEventListener("click", event => {
   if (event.target.id === "monitor") return vscode.postMessage({ monitor: true });
+  if (event.target.dataset.kind) return vscode.postMessage({ source: event.target.dataset.kind });
   const at = event.target.closest("[data-line]");
   if (at && +at.dataset.line) vscode.postMessage({ line: +at.dataset.line });
 });
@@ -305,28 +313,38 @@ async function show(uri, run, output, live) {
     panel = vscode.window.createWebviewPanel("tiaScl.ladder", `Ladder: ${require("path").basename(file, ".xml")}`,
       { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true }, { enableScripts: true });
     panels.set(file, panel);
-    panel.onDidDispose(() => { panels.delete(file); live?.remove(file); subscriptions.forEach(s => s.dispose()); });
+    let closed = false;
+    const post = message => closed || panel.webview.postMessage(message);  // a closed page can't be told anything
+    const heard = live?.onChange(() => post({ source: live.about(file) }));
+    panel.onDidDispose(() => { closed = true; panels.delete(file); heard?.dispose(); live?.remove(file); subscriptions.forEach(s => s.dispose()); });
     panel.webview.onDidReceiveMessage(async message => {
+      const source = () => { if (live) post({ source: live.about(file) }); };
+      if (message.ready) source();
       if (message.ready && panel.monitoring) panel.refresh?.();
+      if (message.source) {
+        await live.setSource(uri, message.source);
+        return source();
+      }
       if (message.monitor) {
         if (panel.monitoring) return live.remove(file);
         let read;
-        const plan = await live.ladder(uri, found => (read = reading(found, panel.drawing)).names, values => {
+        const plan = await live.ladder(uri, found => (read = reading(found, panel.drawing)).names, (values, link) => {
           if (values === undefined) {  // stopped: the plain drawing again
             panel.monitoring = false;
-            panel.webview.postMessage({ state: "", on: false, nets: nets(panel.drawing) });
+            post({ state: "", on: false, nets: nets(panel.drawing) });
             return;
           }
           panel.monitoring = true;
-          panel.refresh = () => update(values);
-          update(values);
+          panel.refresh = () => update(values, link);
+          update(values, link);
         });
-        function update(values) {
-          if (values === null) return panel.webview.postMessage({ state: "no values: see the status bar", on: true, nets: nets(panel.drawing) });
-          panel.webview.postMessage({ state: "power flow from the data source (end of cycle)", on: true,
+        function update(values, link) {
+          if (values === null) return post({ state: link.why, on: true, nets: nets(panel.drawing) });
+          post({ state: "live, read only", on: true,
             nets: nets(panel.drawing, { value: read.value(values), output: read.output(values) }) });
         }
         if (!plan) panel.monitoring = false;
+        source();
         return;
       }
       if (!message.line) return;

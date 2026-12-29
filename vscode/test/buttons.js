@@ -1,0 +1,185 @@
+"use strict";
+// Every button of the side bar, pressed in a real editor: each row's click and each entry of its menus, with the real
+// rows. TIA Portal is a stand-in (workbench/python/fake_bridge.py) and a download never leaves the extension.
+// Dialogs are answered with what they offer first; a warning is declined. Whatever reports an error is a failure.
+//   SCL_TEST_PYTHON=<a Python with asyncua> SCL_TEST_REPORT=<file> code --extensionDevelopmentPath=<repo>/vscode --extensionTestsPath=<this file> <an empty folder>
+const assert = require("assert");
+const { spawn } = require("child_process");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const vscode = require("vscode");
+const viewer = require("../viewer");
+const manifest = require("../package.json");
+
+const PROJECT = "C:\\Projects\\Line1\\Line1.ap21";
+const menus = manifest.contributes.menus;
+const title = name => manifest.contributes.commands.find(c => c.command === name)?.title || name;
+const wait = ms => new Promise(done => setTimeout(done, ms));
+
+// the "when" of a menu entry, for a row with this context value
+function applies(when, viewItem) {
+  return (when || "true").split("||").some(any => any.split("&&").every(one => {
+    const [, key, sign, value] = /^\s*(\S+)\s*(==|=~)\s*(.+?)\s*$/.exec(one) || [];
+    const actual = { view: "tiaScl.main", viewItem }[key];
+    return sign === "==" ? actual === value : sign === "=~" ? new RegExp(value.slice(1, -1)).test(actual ?? "") : false;
+  }));
+}
+
+async function check() {
+  const real = fs.mkdtempSync(path.join(os.tmpdir(), "buttons-")), link = `${real}-link`;
+  fs.symlinkSync(real, link, "junction");  // opened through a link: the tools answer with the real names
+  const root = path.join(link, "line"), log = [], said = [], downloads = [];
+  const write = (name, text) => { const to = path.join(link, name); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to, text); };
+  const main = call => `ORGANIZATION_BLOCK "Main"\nVAR_TEMP\n    n : Int;\nEND_VAR\nBEGIN\n    #n := "${call}"(x := 1);\nEND_ORGANIZATION_BLOCK\n`;
+  const fc = name => `FUNCTION "${name}" : Int\nVAR_INPUT\n    x : Int;\nEND_VAR\nBEGIN\n    #${name} := #x + 1;\nEND_FUNCTION\n`;
+  const python = process.platform === "win32" ? "python" : "python3";
+  const fake = spawn(python, [path.join(__dirname, "..", "..", "workbench", "python", "fake_bridge.py")], { stdio: ["pipe", "pipe", "ignore"] });
+  const settings = () => vscode.workspace.getConfiguration("tiaScl");
+  try {
+    const { url, token, home } = JSON.parse(await new Promise((done, no) => { fake.stdout.once("data", d => done(String(d))); fake.on("exit", () => no(new Error("no stand-in"))); }));
+    process.env.PLC_BRIDGE_TOKEN = token;
+    process.env.PLC_CODING_CREDENTIALS = path.join(home, "cfg", "credentials.json");
+    write("shared/pumps/AddOne.scl", fc("AddOne"));
+    write("shared/valves/OpenIt.scl", fc("OpenIt"));
+    for (const plc of ["PLC_1", "PLC_2"]) {
+      write(`line/tia-source/${plc}/blocks/Main.scl`, main("AddOne"));
+      write(`line/tests/${plc}/first.txt`, "wait 0.1\n");
+      write(`line/tests/${plc}/second.txt`, "wait 0.1\n");
+    }
+
+    // what the person would see and answer
+    const w = vscode.window;
+    let tree;
+    const keep = w.registerTreeDataProvider.bind(w);
+    w.registerTreeDataProvider = (id, provider) => { if (id === "tiaScl.main") tree = provider; return keep(id, provider); };
+    w.showErrorMessage = async text => { said.push(`error: ${text}`); };
+    w.showWarningMessage = async text => { said.push(`warning: ${text}`); };
+    w.showInformationMessage = async text => { said.push(`says: ${text}`); };
+    w.showQuickPick = async (items, options) => { const list = await items; said.push(`asks: ${options?.title}`); return options?.canPickMany ? list : list[0]; };
+    w.showInputBox = async options => { said.push(`asks: ${options?.title}`); return options?.value; };
+    w.showOpenDialog = async options => { said.push(`asks: ${options?.title}`); };
+    const job = viewer.job;
+    viewer.job = async (start, output, args, report) => {
+      if (args[0] !== "download") return job(start, output, args, report);
+      downloads.push(args);
+      return { state: "Success", errors: 0, warnings: 0, messages: [], notes: [], compiled: [], said: [] };
+    };
+
+    // before the extension starts: its helpers get the bridge when they start
+    await settings().update("bridge", url, true);
+    if (process.env.SCL_TEST_PYTHON) await settings().update("python", process.env.SCL_TEST_PYTHON, true);  // one with asyncua: the simulation serves OPC UA
+    await vscode.extensions.all.find(e => e.packageJSON.contributes?.commands?.some(c => c.command === "tiaScl.verify")).activate();
+    const run = (name, ...args) => vscode.commands.executeCommand(name, ...args);
+    const good = async (name, ...args) => { const r = await run(name, ...args); assert.ok(!r?.failed, `${name}: ${r?.failed}`); return r; };
+    await settings().update("project", PROJECT, true);
+    await run("tiaScl.setFolder", root);
+
+    // ---- the project file: two PLCs, one library for both, one for PLC_2 ----
+    const made = await good("tiaScl.projectSetup", true);
+    assert.deepStrictEqual(made.plcs.map(p => p.name), ["PLC_1", "PLC_2"]);
+    await good("tiaScl.addLibrary", path.join(link, "shared", "pumps"));
+    await good("tiaScl.addLibrary", path.join(link, "shared", "valves"), "PLC_2");
+    await good("tiaScl.plcAddress", { plc: "PLC_1" }, "192.168.0.1");
+    const imported = await good("tiaScl.importProject", PROJECT);  // pulls both PLCs, and their hardware and commissioning files
+    assert.ok(imported.pulled.added.some(f => f.includes("PLC_2/")), JSON.stringify(imported));
+    const one = await good("tiaScl.plcVerify", { plc: "PLC_1" });
+    assert.ok(one.ok && one.plc === "PLC_1" && one.tests.scripts.length === 2, JSON.stringify(one).slice(0, 900));
+    assert.ok(one.check.blocks.includes("AddOne") && !one.check.blocks.includes("OpenIt"), one.check.blocks.join());
+    assert.ok((await good("tiaScl.plcVerify", { plc: "PLC_2" })).check.blocks.includes("OpenIt"));
+
+    // ---- the rows find their results, also when the folder was opened through a link ----
+    const rows = async () => {
+      const found = [];
+      const down = async (nodes, trail) => {
+        for (const node of nodes) {
+          const item = await tree.getTreeItem(node), label = typeof item.label === "object" ? item.label.label : item.label || path.basename(item.resourceUri?.fsPath || "?");
+          const row = { node, item, label, trail: [...trail, label] };
+          found.push(row);
+          if (item.collapsibleState) await down(await tree.getChildren(node), row.trail);
+        }
+      };
+      await down(await tree.getChildren(), []);
+      return found;
+    };
+    const verified = await good("tiaScl.verify");
+    assert.ok(verified.ok && verified.tests.passed === 4, JSON.stringify(verified).slice(0, 900));
+    let all = await rows();
+    assert.strictEqual(all.find(r => r.label === "Tests").item.description, "4/4 passed");
+    assert.deepStrictEqual(all.filter(r => r.label === "first.txt").map(r => r.item.iconPath.id), ["pass", "pass"]);
+    await good("tiaScl.softplcTest", vscode.Uri.file(path.join(root, "tests", "PLC_1", "first.txt")));
+    assert.strictEqual((await rows()).find(r => r.label === "Tests").item.description, "4/4 passed");
+    assert.ok(all.some(r => r.trail.join("/") === "Project/Shared libraries/pumps/AddOne.scl"), "the shared library's file");
+    assert.ok(all.some(r => r.trail.join("/") === "Project/PLC_2/valves/OpenIt.scl"), "the library of one PLC");
+
+    // the state of the (stand-in) simulator comes from a helper: its Start, STOP and restart show then
+    await good("tiaScl.plcTarget", { plc: "PLC_1" });
+    for (let n = 0; n < 40 && !(await rows()).some(r => r.item.contextValue === "target-plcsim"); n++) await wait(300);
+
+    // ---- every button ----
+    const LAST = ["softplcStop", "softplcRestart", "softplcOff", "removeLibrary", "release", "setFolder"];  // these take something away
+    const order = name => LAST.findIndex(l => name === `tiaScl.${l}`);
+    const pressed = new Set(), wrong = [];
+    // what a button rightly refuses in this project
+    const EXPECTED = [/Push to TIA: .*shared library|Send to TIA Source: .*shared library/];
+    const sources = () => fs.readdirSync(path.join(root, "tia-source"), { recursive: true }).map(f => path.join(root, "tia-source", f)).filter(f => fs.statSync(f).isFile());
+    const press = async (name, args, where) => {
+      const from = said.length, at = Date.now(), before = new Set(sources());
+      let result, why;
+      try { result = await Promise.race([run(name, ...args), wait(25000).then(() => { throw new Error("no answer in 25 s"); })]); }
+      catch (error) { why = error.message; }
+      const heard = said.slice(from);
+      why ||= result?.failed || heard.find(t => t.startsWith("error"));
+      const line = `${why ? "✗" : "✓"} ${where}  →  ${title(name)}${why ? `: ${why}` : ""}${heard.length && !why ? `   [${heard.join(" | ").slice(0, 150)}]` : ""}`;
+      log.push(Date.now() - at > 1500 ? `${line}   (${((Date.now() - at) / 1000).toFixed(1)} s)` : line);
+      if (/\.(stage|pushNow)$/.test(name)) for (const file of sources()) if (!before.has(file)) fs.unlinkSync(file);  // a copy beside the shared library
+      if (why && !EXPECTED.some(e => e.test(line))) wrong.push(line);
+    };
+    // rows change as buttons are pressed: look again until nothing new is there
+    for (let round = 0; round < 6; round++) {
+      const todo = new Map();
+      for (const { node, item, trail } of await rows()) {
+        const at = trail.join(" / "), kind = item.contextValue || "";
+        if (item.command) todo.set(`${item.command.command} ${kind || trail.slice(0, 2).join("/")}`, [item.command.command, item.command.arguments || [], `${at} (click)`]);
+        for (const entry of [...menus["view/item/context"], ...menus["view/item/context"].some(e => e.submenu && applies(e.when, kind)) ? menus["tiaScl.downloadMenu"].map(e => ({ ...e, when: `viewItem == ${kind}` })) : []])
+          if (entry.command && kind && applies(entry.when, kind)) todo.set(`${entry.command} ${kind}`, [entry.command, [node], at]);
+      }
+      if (!round) for (const entry of menus["view/title"]) if (applies(entry.when, "")) todo.set(`${entry.command} title`, [entry.command, [], "title bar"]);
+      const next = [...todo].filter(([key]) => !pressed.has(key)).sort((a, b) => order(a[1][0]) - order(b[1][0]));
+      log.push(`-- round ${round}: ${[...new Set((await rows()).map(r => r.item.contextValue).filter(Boolean))].join(" ")}`);
+      if (!next.length) break;
+      for (const [key, [name, args, where]] of next) {
+        pressed.add(key);
+        await press(name, args, where);
+        if (/softplcStart|softplcRestart|softplcUpdate/.test(name)) for (let n = 0; n < 60 && !(await rows()).some(r => /^softplc-(run|stop)/.test(r.item.contextValue || "")); n++) await wait(250);
+        await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+      }
+    }
+    const late = said.filter(t => t.startsWith("error") && !log.some(l => l.includes(t.slice(7, 90))));  // said after the press had ended
+    wrong.push(...late.map(t => `✗ later: ${t}`));
+    for (const terminal of w.terminals) terminal.dispose();
+    // what was sent to a PLC names the one PLC whose button it was
+    assert.ok(downloads.length && downloads.every(args => args.includes("--device")), JSON.stringify(downloads));
+    // the menu entries no row of this project shows
+    const missed = [...menus["view/item/context"]].filter(e => e.command && ![...pressed].some(p => p.startsWith(`${e.command} `))).map(e => e.command);
+    log.push(`${pressed.size} buttons pressed, ${wrong.length} wrong; not shown here: ${[...new Set(missed)].join(", ") || "none"}`);
+    for (const name of ["softplcStart", "softplcStop", "softplcRestart", "softplcOff", "plcStart", "plcStop", "plcRestart"])
+      if (![...pressed].some(p => p.startsWith(`tiaScl.${name} `))) wrong.push(`✗ no row had ${title(`tiaScl.${name}`)}`);
+    assert.ok(!wrong.length, wrong.join("\n"));
+    return `${log.join("\n")}\nPASSED`;
+  } catch (error) {
+    return `${log.join("\n")}\nFAILED: ${error.stack}`;
+  } finally {
+    await vscode.commands.executeCommand("tiaScl.release").then(() => { }, () => { });
+    for (const key of ["bridge", "project", "python"]) await settings().update(key, undefined, true);
+    fake.stdin.end();
+    fs.unlinkSync(link);
+    fs.rmSync(real, { recursive: true, force: true });
+  }
+}
+
+exports.run = async () => {
+  const said = await check();
+  if (process.env.SCL_TEST_REPORT) fs.writeFileSync(process.env.SCL_TEST_REPORT, said);
+  if (!said.endsWith("PASSED")) throw new Error(said);
+};

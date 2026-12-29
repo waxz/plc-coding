@@ -1,8 +1,8 @@
 {
   "name": "tia-scl",
-  "displayName": "TIA SCL",
-  "description": "SCL colouring, go to definition, offline checks, and check and compile with TIA Portal",
-  "version": "0.38.0",
+  "displayName": "PLC Proof",
+  "description": "Write, check, test, simulate and profile PLC programs on your machine, with an AI assistant you control; then TIA Portal, the PLC and live monitoring",
+  "version": "0.45.1",
   "publisher": "local",
   "private": true,
   "engines": {
@@ -50,415 +50,514 @@
     ],
     "commands": [
       {
+        "command": "tiaScl.verify",
+        "title": "Verify on This Machine (check and tests)",
+        "category": "PLC Proof",
+        "icon": "$(run-all)"
+      },
+      {
+        "command": "tiaScl.check",
+        "title": "Check the Program",
+        "category": "PLC Proof",
+        "icon": "$(checklist)"
+      },
+      {
         "command": "tiaScl.checkFile",
         "title": "Check File with TIA Portal",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(check)"
       },
       {
         "command": "tiaScl.compileProject",
-        "title": "Compile TIA Project",
-        "category": "TIA SCL",
+        "title": "Compile the TIA Project",
+        "category": "PLC Proof",
         "icon": "$(tools)"
       },
       {
         "command": "tiaScl.selectProject",
         "title": "Select TIA Project…",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(folder-opened)"
       },
       {
         "command": "tiaScl.refresh",
         "title": "Refresh",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(refresh)"
       },
       {
         "command": "tiaScl.pull",
         "title": "Pull Project from TIA",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(cloud-download)"
       },
       {
         "command": "tiaScl.push",
         "title": "Push Changes to TIA",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(cloud-upload)"
       },
       {
         "command": "tiaScl.resolve",
         "title": "Resolve Sync Conflict…",
-        "category": "TIA SCL"
+        "category": "PLC Proof"
       },
       {
         "command": "tiaScl.openViewer",
         "title": "Open Project Viewer",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(window)"
       },
       {
         "command": "tiaScl.stage",
         "title": "Send to TIA Source",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(arrow-right)"
       },
       {
         "command": "tiaScl.pushNow",
         "title": "Push to TIA",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(cloud-upload)"
       },
       {
         "command": "tiaScl.setTarget",
-        "title": "Set PLC Address",
-        "category": "TIA SCL"
+        "title": "Choose the PLC…",
+        "category": "PLC Proof"
       },
       {
         "command": "tiaScl.useDevice",
         "title": "Use as Target PLC",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(target)"
       },
       {
         "command": "tiaScl.scan",
-        "title": "Scan Accessible Devices…",
-        "category": "TIA SCL",
+        "title": "Scan the Network for PLCs…",
+        "category": "PLC Proof",
         "icon": "$(search)"
       },
       {
         "command": "tiaScl.plcState",
         "title": "Refresh CPU State",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(refresh)"
       },
       {
         "command": "tiaScl.download",
         "title": "Download to PLC…",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(arrow-down)"
       },
       {
         "command": "tiaScl.upload",
         "title": "Upload from PLC…",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(arrow-up)"
       },
       {
         "command": "tiaScl.plcStart",
         "title": "Start CPU",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(debug-start)"
       },
       {
         "command": "tiaScl.plcStop",
         "title": "Stop CPU",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(debug-stop)"
       },
       {
         "command": "tiaScl.plcRestart",
         "title": "Restart CPU",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(debug-restart)"
       },
       {
         "command": "tiaScl.openTags",
         "title": "Open PLC Tags",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(symbol-variable)"
       },
       {
         "command": "tiaScl.openWatch",
         "title": "Open Watch Table",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(eye)"
       },
       {
         "command": "tiaScl.openTrends",
         "title": "Open Trends",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(graph-line)"
       },
       {
         "command": "tiaScl.editBlock",
         "title": "Edit Block",
-        "category": "TIA SCL"
+        "category": "PLC Proof"
       },
       {
         "command": "tiaScl.release",
-        "title": "Release Project (close TIA Portal)",
-        "category": "TIA SCL",
+        "title": "Close TIA Portal (release the project)",
+        "category": "PLC Proof",
         "icon": "$(unlock)"
       },
       {
         "command": "tiaScl.compare",
-        "title": "Compare with Project",
-        "category": "TIA SCL",
+        "title": "Compare and Sync with the TIA Project",
+        "category": "PLC Proof",
         "icon": "$(git-compare)"
       },
       {
         "command": "tiaScl.audit",
         "title": "Check All Files (offline)",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(checklist)"
       },
       {
         "command": "tiaScl.deploy",
-        "title": "Deploy to PLC (push, download, check)",
-        "category": "TIA SCL",
+        "title": "Deploy to the PLC (compare, push, download)",
+        "category": "PLC Proof",
         "icon": "$(rocket)"
       },
       {
         "command": "tiaScl.comparePlc",
-        "title": "Compare PLC with the TIA project",
-        "category": "TIA SCL",
+        "title": "Compare the PLC with the TIA Project",
+        "category": "PLC Proof",
         "icon": "$(vm)"
       },
       {
         "command": "tiaScl.importProject",
-        "title": "Import a TIA project into this folder",
-        "category": "TIA SCL",
+        "title": "Import a TIA Project…",
+        "category": "PLC Proof",
         "icon": "$(desktop-download)"
       },
       {
         "command": "tiaScl.buildProject",
-        "title": "Make a TIA project from these files",
-        "category": "TIA SCL",
+        "title": "Make a TIA Project from the Sources…",
+        "category": "PLC Proof",
         "icon": "$(package)"
       },
       {
         "command": "tiaScl.setBridge",
         "title": "Set Bridge URL…",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(cloud)"
       },
       {
         "command": "tiaScl.bridgeLogin",
         "title": "Log In to Bridge…",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(key)"
       },
       {
         "command": "tiaScl.bridgeCheck",
         "title": "Check Bridge Connection",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(pulse)"
       },
       {
         "command": "tiaScl.openProject",
         "title": "Open Project on TIA PC",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(file)"
       },
       {
         "command": "tiaScl.refreshProjects",
-        "title": "Refresh Projects on TIA PC",
-        "category": "TIA SCL",
+        "title": "Refresh the List of Projects",
+        "category": "PLC Proof",
         "icon": "$(refresh)"
       },
       {
         "command": "tiaScl.refreshStatus",
         "title": "Refresh PLC Status",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(refresh)"
       },
       {
         "command": "tiaScl.enablePutGet",
         "title": "Enable PUT/GET in the TIA Project…",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(unlock)"
       },
       {
         "command": "tiaScl.enableOpcUa",
         "title": "Enable OPC UA Server in the TIA Project…",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(broadcast)"
       },
       {
         "command": "tiaScl.pullSettings",
         "title": "Pull Project Settings",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(settings-gear)"
       },
       {
         "command": "tiaScl.pushSettings",
         "title": "Push Project Settings",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(cloud-upload)"
       },
       {
         "command": "tiaScl.showLadder",
         "title": "Show Ladder",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(type-hierarchy)"
       },
       {
         "command": "tiaScl.openMonitor",
-        "title": "Open Monitor (watch table, trends)",
-        "category": "TIA SCL",
+        "title": "Monitor: Watch Tables and Trends",
+        "category": "PLC Proof",
         "icon": "$(graph-line)"
       },
       {
         "command": "tiaScl.softplcFolder",
-        "title": "Choose softplc Folder…",
-        "category": "TIA SCL",
+        "title": "Choose Project Folder…",
+        "category": "PLC Proof",
         "icon": "$(folder-opened)"
       },
       {
         "command": "tiaScl.softplcCheck",
-        "title": "softplc: Check Program",
-        "category": "TIA SCL",
+        "title": "Check the Program",
+        "category": "PLC Proof",
         "icon": "$(checklist)"
       },
       {
         "command": "tiaScl.softplcTest",
-        "title": "softplc: Run Tests",
-        "category": "TIA SCL",
+        "title": "Run Tests",
+        "category": "PLC Proof",
         "icon": "$(run-all)"
       },
       {
+        "command": "tiaScl.softplcProfile",
+        "title": "Profile the Program (heat map)",
+        "category": "PLC Proof",
+        "icon": "$(flame)"
+      },
+      {
+        "command": "tiaScl.softplcProfileClear",
+        "title": "Clear the Heat Map",
+        "category": "PLC Proof"
+      },
+      {
         "command": "tiaScl.softplcStart",
-        "title": "softplc: Start",
-        "category": "TIA SCL",
+        "title": "Start the Simulation",
+        "category": "PLC Proof",
         "icon": "$(play)"
       },
       {
         "command": "tiaScl.softplcStop",
-        "title": "softplc: STOP",
-        "category": "TIA SCL",
+        "title": "Stop the Simulation",
+        "category": "PLC Proof",
         "icon": "$(debug-stop)"
       },
       {
         "command": "tiaScl.editTagTable",
         "title": "Edit Tag Table",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(table)"
       },
       {
         "command": "tiaScl.newTagTable",
         "title": "New Tag Table…",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(new-file)"
       },
       {
         "command": "tiaScl.importTagTable",
         "title": "Make Tag Tables from CSV/Excel…",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(cloud-download)"
       },
       {
         "command": "tiaScl.toggleOnline",
         "title": "Monitor On/Off (values beside the code)",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(eye)"
+      },
+      {
+        "command": "tiaScl.monitorSource",
+        "title": "Monitor from Simulation or Bridge…",
+        "category": "PLC Proof"
       },
       {
         "command": "tiaScl.stopOnline",
         "title": "Stop Monitoring",
-        "category": "TIA SCL"
+        "category": "PLC Proof"
       },
       {
         "command": "tiaScl.softplcRestart",
-        "title": "softplc: Restart",
+        "title": "Restart the Simulation",
         "icon": "$(debug-restart)"
       },
       {
         "command": "tiaScl.softplcDeploy",
-        "title": "softplc: Deploy (compile the files)",
+        "title": "Compile the Files for the Simulation",
         "icon": "$(package)"
       },
       {
         "command": "tiaScl.softplcDownload",
-        "title": "softplc: Download to the instance",
+        "title": "Load the Compiled Files into the Simulation",
         "icon": "$(arrow-down)"
       },
       {
         "command": "tiaScl.softplcOff",
-        "title": "softplc: Shut Down Instance",
+        "title": "Shut Down the Simulation",
         "icon": "$(close)"
       },
       {
         "command": "tiaScl.openSource",
         "title": "Open Source Folder",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(folder-opened)"
       },
       {
         "command": "tiaScl.setSourceFolder",
-        "title": "Set Source Folder",
-        "category": "TIA SCL"
+        "title": "Set the Source Folder…",
+        "category": "PLC Proof"
       },
       {
         "command": "tiaScl.setFolder",
-        "title": "Choose the Working Folder",
-        "category": "TIA SCL"
+        "title": "Choose the Project Folder…",
+        "category": "PLC Proof"
       },
       {
         "command": "tiaScl.plcDeploy",
         "title": "Deploy (push, then download)",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(rocket)"
       },
       {
         "command": "tiaScl.plcDownloadChanges",
         "title": "Software (only changes)",
-        "category": "TIA SCL"
+        "category": "PLC Proof"
       },
       {
         "command": "tiaScl.plcDownloadAll",
         "title": "Software (all)",
-        "category": "TIA SCL"
+        "category": "PLC Proof"
       },
       {
         "command": "tiaScl.plcDownloadHardware",
         "title": "Hardware and software",
-        "category": "TIA SCL"
+        "category": "PLC Proof"
       },
       {
         "command": "tiaScl.plcCompare",
         "title": "Compare with the Project",
-        "category": "TIA SCL",
+        "category": "PLC Proof",
         "icon": "$(git-compare)"
       },
       {
         "command": "tiaScl.plcCompareOnline",
         "title": "Compare PLC with Project (online)",
-        "category": "TIA SCL"
+        "category": "PLC Proof"
       },
       {
         "command": "tiaScl.plcPull",
         "title": "Pull from the Project",
-        "category": "TIA SCL"
+        "category": "PLC Proof"
       },
       {
         "command": "tiaScl.plcCompile",
-        "title": "Compile",
-        "category": "TIA SCL"
+        "title": "Compile This PLC in TIA Portal",
+        "category": "PLC Proof",
+        "icon": "$(tools)"
       },
       {
         "command": "tiaScl.plcPullSettings",
         "title": "Pull Settings",
-        "category": "TIA SCL"
+        "category": "PLC Proof"
       },
       {
         "command": "tiaScl.plcPushSettings",
         "title": "Push Settings",
-        "category": "TIA SCL"
+        "category": "PLC Proof"
       },
       {
         "command": "tiaScl.plcPutGet",
         "title": "Enable PUT/GET",
-        "category": "TIA SCL"
+        "category": "PLC Proof"
       },
       {
         "command": "tiaScl.plcOpcUa",
         "title": "Enable OPC UA Server",
-        "category": "TIA SCL"
+        "category": "PLC Proof"
       },
       {
         "command": "tiaScl.plcTarget",
         "title": "Set as Online Target",
-        "category": "TIA SCL"
+        "category": "PLC Proof"
+      },
+      {
+        "command": "tiaScl.softplcUpdate",
+        "title": "Load Changes into the Simulation",
+        "category": "PLC Proof",
+        "icon": "$(sync)"
+      },
+      {
+        "command": "tiaScl.chatOpen",
+        "title": "Ask the Assistant",
+        "category": "PLC Proof",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "tiaScl.chatChoose",
+        "title": "AI Settings of the Assistant…",
+        "category": "PLC Proof",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "tiaScl.chatModel",
+        "title": "Choose the Assistant's Model…",
+        "category": "PLC Proof"
+      },
+      {
+        "command": "tiaScl.chatNew",
+        "title": "New Chat",
+        "category": "PLC Proof",
+        "icon": "$(add)"
+      },
+      {
+        "command": "tiaScl.copyMcp",
+        "title": "Copy the MCP Configuration (for other AI programs)",
+        "category": "PLC Proof",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "tiaScl.projectSetup",
+        "title": "Set Up or Open the Project File…",
+        "category": "PLC Proof",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "tiaScl.addPlc",
+        "title": "Add a PLC to the Project…",
+        "category": "PLC Proof",
+        "icon": "$(add)"
+      },
+      {
+        "command": "tiaScl.addLibrary",
+        "title": "Add a Shared Library…",
+        "category": "PLC Proof",
+        "icon": "$(add)"
+      },
+      {
+        "command": "tiaScl.removeLibrary",
+        "title": "Stop Using This Library",
+        "category": "PLC Proof",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "tiaScl.plcVerify",
+        "title": "Verify This PLC (check and tests)",
+        "category": "PLC Proof",
+        "icon": "$(checklist)"
+      },
+      {
+        "command": "tiaScl.plcAddress",
+        "title": "Set This PLC's Address…",
+        "category": "PLC Proof"
       }
     ],
     "menus": {
@@ -494,6 +593,11 @@
           "group": "navigation"
         },
         {
+          "command": "tiaScl.softplcProfile",
+          "when": "resourceExtname == .plctest || resourceExtname == .txt && resourcePath =~ /[\\\\/]tests[\\\\/]/",
+          "group": "navigation"
+        },
+        {
           "command": "tiaScl.editTagTable",
           "when": "resourceExtname == .xml && resourcePath =~ /[\\\\/]tags[\\\\/]/",
           "group": "navigation"
@@ -501,20 +605,105 @@
       ],
       "view/title": [
         {
+          "command": "tiaScl.verify",
+          "when": "view == tiaScl.main",
+          "group": "navigation@1"
+        },
+        {
           "command": "tiaScl.refresh",
           "when": "view == tiaScl.main",
           "group": "navigation@4"
+        },
+        {
+          "command": "tiaScl.setFolder",
+          "when": "view == tiaScl.main",
+          "group": "1_project@1"
+        },
+        {
+          "command": "tiaScl.setSourceFolder",
+          "when": "view == tiaScl.main",
+          "group": "1_project@2"
+        },
+        {
+          "command": "tiaScl.newTagTable",
+          "when": "view == tiaScl.main",
+          "group": "1_project@3"
+        },
+        {
+          "command": "tiaScl.selectProject",
+          "when": "view == tiaScl.main",
+          "group": "2_tia@1"
+        },
+        {
+          "command": "tiaScl.importProject",
+          "when": "view == tiaScl.main",
+          "group": "2_tia@2"
+        },
+        {
+          "command": "tiaScl.buildProject",
+          "when": "view == tiaScl.main",
+          "group": "2_tia@3"
+        },
+        {
+          "command": "tiaScl.release",
+          "when": "view == tiaScl.main",
+          "group": "2_tia@4"
+        },
+        {
+          "command": "tiaScl.setBridge",
+          "when": "view == tiaScl.main",
+          "group": "3_bridge@1"
+        },
+        {
+          "command": "tiaScl.bridgeLogin",
+          "when": "view == tiaScl.main",
+          "group": "3_bridge@2"
+        },
+        {
+          "command": "tiaScl.chatOpen",
+          "when": "view == tiaScl.main",
+          "group": "navigation@2"
+        },
+        {
+          "command": "tiaScl.chatNew",
+          "when": "view == tiaScl.chat",
+          "group": "navigation@1"
+        },
+        {
+          "command": "tiaScl.chatChoose",
+          "when": "view == tiaScl.chat",
+          "group": "navigation@2"
+        },
+        {
+          "command": "tiaScl.copyMcp",
+          "when": "view == tiaScl.chat",
+          "group": "1_mcp@1"
+        },
+        {
+          "command": "tiaScl.addPlc",
+          "when": "view == tiaScl.main",
+          "group": "1_project@4"
+        },
+        {
+          "command": "tiaScl.projectSetup",
+          "when": "view == tiaScl.main",
+          "group": "1_project@5"
         }
       ],
       "view/item/context": [
         {
+          "command": "tiaScl.openMonitor",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "inline@3"
+        },
+        {
           "command": "tiaScl.stage",
-          "when": "viewItem == library",
+          "when": "viewItem =~ /^library/",
           "group": "inline@1"
         },
         {
           "command": "tiaScl.pushNow",
-          "when": "viewItem == library",
+          "when": "viewItem =~ /^library/",
           "group": "inline@2"
         },
         {
@@ -534,38 +723,38 @@
         },
         {
           "command": "tiaScl.softplcStart",
-          "when": "view == tiaScl.main && viewItem =~ /^softplc-(off|stop)$/",
+          "when": "view == tiaScl.main && viewItem =~ /^softplc-(off|stop)(-changed)?$/",
           "group": "inline@1"
         },
         {
           "command": "tiaScl.softplcStop",
-          "when": "view == tiaScl.main && viewItem =~ /^softplc-(run)$/",
+          "when": "view == tiaScl.main && viewItem =~ /^softplc-run(-changed)?$/",
           "group": "inline@2"
         },
         {
           "command": "tiaScl.softplcRestart",
-          "when": "view == tiaScl.main && viewItem =~ /^softplc-(run|stop)$/",
+          "when": "view == tiaScl.main && viewItem =~ /^softplc-(run|stop)(-changed)?$/",
           "group": "inline@3"
         },
         {
           "command": "tiaScl.softplcDeploy",
-          "when": "view == tiaScl.main && viewItem =~ /^softplc-(off|run|stop)$/",
-          "group": "inline@4"
+          "when": "view == tiaScl.main && viewItem =~ /^softplc-/",
+          "group": "load@1"
         },
         {
           "command": "tiaScl.softplcDownload",
-          "when": "view == tiaScl.main && viewItem =~ /^softplc-(off|run|stop)$/",
-          "group": "inline@5"
+          "when": "view == tiaScl.main && viewItem =~ /^softplc-/",
+          "group": "load@2"
         },
         {
           "command": "tiaScl.softplcOff",
-          "when": "view == tiaScl.main && viewItem =~ /^softplc-(run|stop)$/",
+          "when": "view == tiaScl.main && viewItem =~ /^softplc-(run|stop)(-changed)?$/",
           "group": "instance@1"
         },
         {
           "command": "tiaScl.openSource",
-          "when": "view == tiaScl.main && viewItem == sourceFolder",
-          "group": "inline"
+          "when": "view == tiaScl.main && viewItem == workFolder",
+          "group": "inline@1"
         },
         {
           "command": "tiaScl.release",
@@ -590,27 +779,12 @@
         {
           "command": "tiaScl.plcDeploy",
           "when": "view == tiaScl.main && viewItem == tiaPlc",
-          "group": "inline@1"
-        },
-        {
-          "submenu": "tiaScl.downloadMenu",
-          "when": "view == tiaScl.main && viewItem == tiaPlc",
-          "group": "inline@2"
-        },
-        {
-          "command": "tiaScl.plcCompare",
-          "when": "view == tiaScl.main && viewItem == tiaPlc",
-          "group": "inline@3"
-        },
-        {
-          "command": "tiaScl.plcDeploy",
-          "when": "view == tiaScl.main && viewItem == tiaPlc",
           "group": "1_load@1"
         },
         {
-          "submenu": "tiaScl.downloadMenu",
           "when": "view == tiaScl.main && viewItem == tiaPlc",
-          "group": "1_load@2"
+          "group": "1_load@2",
+          "submenu": "tiaScl.downloadMenu"
         },
         {
           "command": "tiaScl.plcCompare",
@@ -656,6 +830,116 @@
           "command": "tiaScl.plcTarget",
           "when": "view == tiaScl.main && viewItem == tiaPlc",
           "group": "5_target@1"
+        },
+        {
+          "command": "tiaScl.softplcUpdate",
+          "when": "view == tiaScl.main && viewItem =~ /^softplc-(run|stop|off)-changed$/",
+          "group": "inline@4"
+        },
+        {
+          "command": "tiaScl.verify",
+          "when": "view == tiaScl.main && viewItem == stageVerify",
+          "group": "inline@1"
+        },
+        {
+          "command": "tiaScl.softplcTest",
+          "when": "view == tiaScl.main && viewItem == softplcTests",
+          "group": "inline@1"
+        },
+        {
+          "command": "tiaScl.compare",
+          "when": "view == tiaScl.main && viewItem == stageTia",
+          "group": "inline@1"
+        },
+        {
+          "command": "tiaScl.deploy",
+          "when": "view == tiaScl.main && viewItem == stagePlc",
+          "group": "inline@1"
+        },
+        {
+          "command": "tiaScl.setSourceFolder",
+          "when": "view == tiaScl.main && viewItem == workFolder",
+          "group": "1@1"
+        },
+        {
+          "command": "tiaScl.importProject",
+          "when": "view == tiaScl.main && viewItem == tiaProject",
+          "group": "1@1"
+        },
+        {
+          "command": "tiaScl.buildProject",
+          "when": "view == tiaScl.main && viewItem == tiaProject",
+          "group": "1@2"
+        },
+        {
+          "command": "tiaScl.pullSettings",
+          "when": "view == tiaScl.main && viewItem == tiaProject",
+          "group": "2@1"
+        },
+        {
+          "command": "tiaScl.pushSettings",
+          "when": "view == tiaScl.main && viewItem == tiaProject",
+          "group": "2@2"
+        },
+        {
+          "command": "tiaScl.plcVerify",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "inline@1"
+        },
+        {
+          "command": "tiaScl.plcCompile",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "inline@2"
+        },
+        {
+          "command": "tiaScl.plcCompare",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "inline@3"
+        },
+        {
+          "command": "tiaScl.plcDeploy",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "inline@4"
+        },
+        {
+          "command": "tiaScl.plcVerify",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "3_build@0"
+        },
+        {
+          "command": "tiaScl.addLibrary",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "6_project@1"
+        },
+        {
+          "command": "tiaScl.plcAddress",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "5_target@0"
+        },
+        {
+          "command": "tiaScl.addLibrary",
+          "when": "view == tiaScl.main && viewItem == projectLibraries",
+          "group": "inline@1"
+        },
+        {
+          "command": "tiaScl.removeLibrary",
+          "when": "view == tiaScl.main && viewItem == projectLibrary",
+          "group": "inline@1"
+        },
+        {
+          "command": "tiaScl.addLibrary",
+          "when": "view == tiaScl.main && viewItem == library-folder",
+          "group": "inline@0"
+        },
+        {
+          "command": "tiaScl.addPlc",
+          "when": "view == tiaScl.main && viewItem == workFolder",
+          "group": "1@0"
+        },
+        {
+          "command": "tiaScl.projectSetup",
+          "when": "view == tiaScl.main && viewItem == workFolder",
+          "group": "inline@2"
         }
       ],
       "commandPalette": [
@@ -734,6 +1018,42 @@
         {
           "command": "tiaScl.openTrends",
           "when": "false"
+        },
+        {
+          "command": "tiaScl.audit",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.softplcCheck",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.softplcFolder",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.openSource",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.refreshStatus",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.softplcUpdate",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.removeLibrary",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.plcVerify",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.plcAddress",
+          "when": "false"
         }
       ],
       "explorer/context": [
@@ -744,6 +1064,11 @@
         },
         {
           "command": "tiaScl.softplcTest",
+          "when": "resourceExtname == .plctest || resourceExtname == .txt && resourcePath =~ /[\\\\/]tests[\\\\/]/",
+          "group": "navigation"
+        },
+        {
+          "command": "tiaScl.softplcProfile",
           "when": "resourceExtname == .plctest || resourceExtname == .txt && resourcePath =~ /[\\\\/]tests[\\\\/]/",
           "group": "navigation"
         },
@@ -779,13 +1104,13 @@
       ]
     },
     "configuration": {
-      "title": "TIA SCL",
+      "title": "PLC Proof",
       "properties": {
         "tiaScl.bridge": {
           "type": "string",
           "default": "",
           "scope": "machine",
-          "markdownDescription": "URL of the plc-coding bridge on the Windows PC with TIA Portal. **Empty:** TIA Portal on this machine (the editor runs on that Windows PC). **Set:** TIA Portal, PLCSIM and the network scan are those of the bridge's PC — for an editor on Linux or macOS, locally or over SSH, e.g. `https://tia-pc.example.com`; on the PC itself `http://127.0.0.1:8765` also works. Use **TIA SCL: Set Bridge URL…**, then **Log In to Bridge…** (the secrets go to `~/.config/plc-coding/credentials.json`, typed in a terminal)."
+          "markdownDescription": "URL of the plc-coding bridge on the Windows PC with TIA Portal. **Empty:** TIA Portal on this machine (the editor runs on that Windows PC). **Set:** TIA Portal, PLCSIM and the network scan are those of the bridge's PC — for an editor on Linux or macOS, locally or over SSH, e.g. `https://tia-pc.example.com`; on the PC itself `http://127.0.0.1:8765` also works. Use **PLC Proof: Set Bridge URL…**, then **Log In to Bridge…** (the secrets go to `~/.config/plc-coding/credentials.json`, typed in a terminal)."
         },
         "tiaScl.toolsPath": {
           "type": "string",
@@ -817,10 +1142,100 @@
           "default": "",
           "description": "Folder of reusable SCL blocks. Empty: library/ of the tools folder."
         },
+        "tiaScl.softplcSanitizer": {
+          "type": "boolean",
+          "default": true,
+          "description": "Watch a program running in PLC Proof for index errors, overflows, cut strings and values nothing wrote, and list them in Problems. Slows it a little."
+        },
         "tiaScl.softplcPort": {
           "type": "number",
           "default": 4841,
-          "description": "Port of softplc's OPC UA server (Start softplc): the program runs on this machine, its tags named as on PLCSIM."
+          "description": "Port of PLC Proof's OPC UA server (start its simulation): the program runs on this machine, its tags named as on PLCSIM."
+        },
+        "tiaScl.assistant": {
+          "type": "string",
+          "enum": [
+            "",
+            "api",
+            "claude",
+            "kilo"
+          ],
+          "enumDescriptions": [
+            "Not chosen yet: the Assistant view asks",
+            "An AI provider's API or a local server, in the Assistant view (apiProvider, apiModel)",
+            "Claude Code: your Claude account, in the Assistant view",
+            "Kilo Code (open source), in its own side bar"
+          ],
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "The AI assistant. Change it in [the assistant's AI settings](command:tiaScl.chatChoose), which also write Kilo Code's rules for the project."
+        },
+        "tiaScl.apiProviders": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "provider": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string",
+                "description": "For custom: the base address, usually ending in /v1"
+              }
+            },
+            "required": [
+              "provider"
+            ]
+          },
+          "default": [],
+          "scope": "machine",
+          "markdownDescription": "The AI providers you set up. Add and remove them in [the assistant's AI settings](command:tiaScl.chatChoose), which also take the keys (kept in the editor's secret storage, not here)."
+        },
+        "tiaScl.apiProvider": {
+          "type": "string",
+          "enum": [
+            "",
+            "openai",
+            "anthropic",
+            "gemini",
+            "openrouter",
+            "deepseek",
+            "mistral",
+            "ollama",
+            "lmstudio",
+            "custom"
+          ],
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "The AI provider in use, one of `#tiaScl.apiProviders#`. [Choose a model](command:tiaScl.chatModel) of any of them."
+        },
+        "tiaScl.apiModel": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "The model in use. [Choose it from the providers' lists](command:tiaScl.chatModel) instead of typing it. It has to be able to call tools."
+        },
+        "tiaScl.apiUrl": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "For the provider custom, the one in use: the base address of a server that takes OpenAI chat completions, usually ending in /v1."
+        },
+        "tiaScl.claudePath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "The Claude Code program the assistant runs. Empty: found on PATH, or in Claude Code's own extension."
+        },
+        "tiaScl.aiModel": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "The model Claude Code uses in the assistant. [Choose it from Claude Code's list](command:tiaScl.chatModel) instead of typing it. Empty: Claude Code's own setting. It applies from your next message."
+        },
+        "tiaScl.mcpServer": {
+          "type": "boolean",
+          "default": true,
+          "description": "Let other AI programs of this user call the extension's tools over MCP while the editor is open (see Copy the MCP Configuration). They can check, test and simulate, not save to TIA Portal or load a PLC."
         }
       }
     },
@@ -828,7 +1243,14 @@
       "activitybar": [
         {
           "id": "tiaScl",
-          "title": "TIA SCL",
+          "title": "PLC Proof",
+          "icon": "icon.svg"
+        }
+      ],
+      "secondarySidebar": [
+        {
+          "id": "tiaSclAi",
+          "title": "PLC Proof Assistant",
           "icon": "icon.svg"
         }
       ]
@@ -837,7 +1259,15 @@
       "tiaScl": [
         {
           "id": "tiaScl.main",
-          "name": "Project"
+          "name": "Workflow"
+        }
+      ],
+      "tiaSclAi": [
+        {
+          "id": "tiaScl.chat",
+          "type": "webview",
+          "name": "Assistant",
+          "when": "config.tiaScl.assistant != 'kilo'"
         }
       ]
     },
@@ -846,6 +1276,18 @@
         "id": "tiaScl.downloadMenu",
         "label": "Download to device",
         "icon": "$(arrow-down)"
+      }
+    ],
+    "viewsWelcome": [
+      {
+        "view": "tiaScl.main",
+        "contents": "Write, check and test S7 programs here, then bring them into TIA Portal and the PLC.\n\nStart with a folder that holds the sources of one project, or an empty one to import a TIA project into.\n[Choose a Project Folder](command:tiaScl.setFolder)\nIs TIA Portal on another PC?\n[Set the Bridge's Address](command:tiaScl.setBridge)"
+      }
+    ],
+    "jsonValidation": [
+      {
+        "fileMatch": "plc-project.json",
+        "url": "./plc-project.schema.json"
       }
     ]
   }

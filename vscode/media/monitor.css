@@ -6,7 +6,8 @@ input, select, button { background: var(--vscode-input-background, #fff); color:
 button { cursor: pointer; }
 button.primary, button.on { background: var(--vscode-button-background, #0a66c2); color: var(--vscode-button-foreground, #fff); }
 header { display: flex; gap: 6px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--vscode-panel-border, #8884); flex-wrap: wrap; }
-#url { flex: 1; min-width: 220px; } .gap { width: 12px; }
+#address { flex: 1; min-width: 220px; }
+#kind { display: flex; } #kind button:first-child { border-radius: 2px 0 0 2px; border-right: 0; } #kind button:last-child { border-radius: 0 2px 2px 0; } .gap { width: 12px; }
 .dot { width: 11px; height: 11px; border-radius: 50%; background: #888; flex: none; }
 .dot.good { background: var(--vscode-testing-iconPassed, #2a2); } .dot.bad { background: var(--vscode-testing-iconFailed, #c22); }
 .dot.busy { background: var(--vscode-problemsWarningIcon-foreground, #c90); }
@@ -29,6 +30,7 @@ aside { width: 250px; display: flex; flex-direction: column; gap: 4px; padding: 
 #suggest { position: fixed; z-index: 10; overflow: auto; background: var(--vscode-dropdown-background, #fff); color: var(--vscode-dropdown-foreground, inherit);
   border: 1px solid var(--vscode-dropdown-border, #8886); box-shadow: 0 2px 8px #0004; }
 #suggest div { padding: 2px 8px; cursor: pointer; white-space: nowrap; }
+#suggest small { opacity: .7; margin-left: 12px; } #suggest p { margin: 0; padding: 3px 8px; opacity: .7; }
 #suggest div.on { background: var(--vscode-list-activeSelectionBackground, #0a66c2); color: var(--vscode-list-activeSelectionForeground, #fff); }
 .tabs { display: flex; gap: 2px; flex-wrap: wrap; border-bottom: 2px solid var(--vscode-button-background, #0a66c2); }
 .tabs button { border-bottom: 0; }

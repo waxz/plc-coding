@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Installs the TIA SCL extension on Windows. Options are install.py's: --list, --only NAME, --all.
+  Installs the PLC Proof extension on Windows. Options are install.py's: --list, --only NAME, --all.
   With several editors found and no option, it asks which.
 .EXAMPLE
   .\vscode\install.ps1

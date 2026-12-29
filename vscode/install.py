@@ -1,4 +1,4 @@
-"""Builds the TIA SCL extension and installs it into the VS Code-family editors on this machine.
+"""Builds the PLC Proof extension and installs it into the VS Code-family editors on this machine.
 
     python vscode/install.py              build tia-scl-<version>.vsix and install it; asks which editor
                                           when it finds more than one

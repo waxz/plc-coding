@@ -35,17 +35,69 @@ function read(root) {
     address: p.bridge?.address || p.address || described.get(p.name)?.address || "", instance: p.bridge?.instance || "" })) };
 }
 
+// ---- shared libraries, as sclang/plcs.py reads them ----
+const OWN = "library:";
+let ownLibrary = () => undefined;  // plc-coding's own library folder; set by the extension
+const setLibrary = get => { ownLibrary = get; };
+
+// [{reference, name, path, plc: undefined for every PLC, there}]
+function libraries(root) {
+  const own = root && json(path.join(root, "plc-project.json"));
+  if (!own) return [];
+  const found = [], names = new Set();
+  const list = value => Array.isArray(value) ? value.filter(r => typeof r === "string" && r.trim()) : [];
+  for (const [plc, listed] of [[undefined, list(own.libraries)], ...(own.plcs || []).map(p => [p.name, list(p.libraries)])]) {
+    for (const reference of listed) {
+      const at = reference.startsWith(OWN) ? path.join(ownLibrary() || path.join(root, "library"), reference.slice(OWN.length)) : path.resolve(root, reference);
+      const seen = found.find(f => f.path === at)?.name, base = path.basename(at);
+      let name = seen || base;
+      for (let n = 2; !seen && names.has(name.toLowerCase()); n++) name = `${base}~${n}`;
+      names.add(name.toLowerCase());
+      found.push({ reference, name, path: at, plc, there: fs.existsSync(at) });
+    }
+  }
+  return found;
+}
+
+// The file behind a path of the sync record: <source>/<PLC>/@library/<name>/... is only a name for a library's file.
+function real(root, relative) {
+  const parts = relative.split("/"), at = parts.indexOf("@library");
+  const library = at < 0 || relative.startsWith(".tia-sync/") ? undefined : libraries(root).find(l => l.name === parts[at + 1]);
+  return library ? path.join(library.path, ...parts.slice(at + 2)) : path.join(root, ...parts);
+}
+
+// The tools name files by their real place. When the folder was opened through a link, that is another name than the
+// editor's, and results would not find their rows, nor findings their open files: they are given the editor's names.
+function respell(value) {
+  const { workspace, Uri } = require("vscode");
+  const pairs = [];
+  for (const shown of new Set([folder(), ...(workspace.workspaceFolders || []).map(f => f.uri.fsPath)].filter(Boolean))) {
+    let real;
+    try { real = fs.realpathSync(shown); } catch { continue; }
+    if (real !== shown) pairs.push([real, shown], [Uri.file(real).toString(), Uri.file(shown).toString()]);
+  }
+  if (!pairs.length) return value;
+  const text = s => {
+    for (const [real, shown] of pairs) if (s === real || s.startsWith(real) && /[\\/]/.test(s[real.length])) return shown + s.slice(real.length);
+    return s;
+  };
+  const walk = v => typeof v === "string" ? text(v) : Array.isArray(v) ? v.map(walk)
+    : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)])) : v;
+  return walk(value);
+}
+
 const inside = (folder, file) => {
   const to = path.relative(folder, file);
   return !!to && !to.startsWith("..") && !path.isAbsolute(to);
 };
 
-// The address TIA reaches the file's PLC at. With one PLC the chosen target comes first; with several only the
-// file's own PLC counts, never another's: "" when the file is in none, or its PLC has no address.
-function addressOf(root, file, target) {
+// The PLC whose subfolder a file lies in: {name, folder, address}. With one PLC every file is its; with several,
+// undefined for a file that is in none of them (a shared library's): never another PLC.
+function plcOf(root, file) {
   const { plcs } = read(root);
-  if (plcs.length < 2) return target || plcs[0]?.address || "";
-  return plcs.find(p => inside(p.folder, file))?.address || "";
+  if (plcs.length < 2) return plcs[0];
+  const real = name => { try { return fs.realpathSync(name); } catch { return name; } };  // a folder opened through a link
+  return plcs.find(p => inside(p.folder, file) || inside(real(p.folder), real(file)));
 }
 
-module.exports = { SOURCE, use, folder, read, addressOf, inside };
+module.exports = { SOURCE, use, folder, read, plcOf, inside, libraries, setLibrary, real, respell };

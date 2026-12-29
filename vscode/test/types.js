@@ -34,4 +34,8 @@ assert.strictEqual(value("16#FF", "Byte"), "255");
 assert.strictEqual(value("T#1s500ms", "Time"), "1500");
 assert.strictEqual(value("9223372036854775807", "LInt"), "9223372036854775807");
 assert.strictEqual(value("true", "Bool"), "true");
+const { address } = require("../media/monitor-types");
+for (const text of [" 192.168.0.1 ", "opc.tcp://192.168.0.1:4840"]) assert.strictEqual(address(text).host, "192.168.0.1");
+for (const text of ["", "https://bridge.example", "a b"]) assert.ok(address(text).error, text);
+
 console.log("types: PASSED");

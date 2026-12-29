@@ -34,7 +34,7 @@ class Status {
     const s = this.state;
     const ip = this.deps.target();
     const set = { command: "tiaScl.setTarget", title: "Set" };
-    if (!ip) return [row("No PLC chosen", icon("circle-large-outline"), "set the target PLC", undefined, set)];
+    if (!ip) return [row("Choose the PLC…", icon("target"), "its address", undefined, set)];
     const running = s?.state === "RUN", stopped = s?.state === "STOP";
     const rows = [row(running ? "RUN" : stopped ? "STOP" : s ? "state unknown" : "reading…",
       running ? icon("pass-filled", "testing.iconPassed") : stopped ? icon("error", "testing.iconFailed")
@@ -42,9 +42,9 @@ class Status {
       `${ip}${s?.instance ? ` · PLCSIM ${s.instance}` : s?.kind === "real" ? " · real PLC" : ""}`,
       s?.error ? `Could not read the state: ${s.error}` : "Operating state, read every few seconds (read only). Click to change the target.",
       set, s?.kind === "plcsim" ? "target-plcsim" : "target")];
-    if (s?.kind) rows.push(row(s.kind === "plcsim" ? "Simulator" : "Real PLC",
-      icon(s.kind === "plcsim" ? "vm" : "warning", s.kind === "plcsim" ? undefined : "problemsWarningIcon.foreground"),
-      s.confirm === false ? "downloads and writes go ahead" : "a person confirms every download and write",
+    if (s?.kind) rows.push(row("Downloads and writes",
+      icon(s.confirm === false ? "unlock" : "shield"),
+      s.confirm === false ? "go ahead" : "a person confirms each",
       s.confirm === false ? "The bridge runs with --confirm real: PLCSIM goes ahead." : "The bridge asks a person for every download and write to this PLC."));
     const last = this.deps.lastDownload();
     if (last) rows.push(row("Last download", icon("arrow-down"), `${last.when} · ${last.state}`, last.target));

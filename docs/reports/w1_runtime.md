@@ -47,7 +47,7 @@ Our extension already has what the editor role needs: the language server, the l
 
 ## OpenPLC as the runtime: what a translator must cover
 
-The test blocks in `examples/bridge-test` are small, but they already use Siemens forms:
+The test blocks in `examples/bridge-test` (now [`examples/motor`](../../examples/motor/README.md)) are small, but they already use Siemens forms:
 
 | Siemens | IEC / OpenPLC | Work |
 |---|---|---|

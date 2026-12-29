@@ -1,0 +1,75 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PLC Proof project",
+  "type": "object",
+  "required": [
+    "plcs"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "sourceFolder": {
+      "type": "string",
+      "default": "tia-source",
+      "description": "The folder that holds one subfolder per PLC; \".\" when they lie beside this file."
+    },
+    "libraries": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "markdownDescription": "Folders of source files that stay where they are: a path from this file's folder (`../shared/pumps`), or `library:tcpstd` for a library that comes with PLC Proof.",
+      "description": "Shared by every PLC."
+    },
+    "plcs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "As in the TIA project."
+          },
+          "folder": {
+            "type": "string",
+            "description": "The subfolder with this PLC's source code (default: its name)."
+          },
+          "libraries": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "markdownDescription": "Folders of source files that stay where they are: a path from this file's folder (`../shared/pumps`), or `library:tcpstd` for a library that comes with PLC Proof.",
+            "description": "For this PLC only."
+          },
+          "bridge": {
+            "type": "object",
+            "properties": {
+              "address": {
+                "type": "string",
+                "description": "The PLC's network address."
+              },
+              "instance": {
+                "type": "string",
+                "description": "Its PLCSIM Advanced instance."
+              }
+            }
+          },
+          "softplc": {
+            "type": "object",
+            "properties": {
+              "port": {
+                "type": "integer",
+                "description": "The simulation's OPC UA port."
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

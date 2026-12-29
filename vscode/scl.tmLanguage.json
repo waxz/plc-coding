@@ -3,7 +3,7 @@
   "scopeName": "source.scl",
   "patterns": [
     { "name": "comment.line.double-slash.scl", "match": "//.*$" },
-    { "name": "comment.block.scl", "begin": "\\(\\*", "end": "\\*\\)" },
+    { "include": "#nested-comment" },
     { "name": "comment.block.scl", "begin": "/\\*", "end": "\\*/" },
     { "name": "meta.attribute.scl", "match": "\\{[^}]*\\}" },
     { "name": "string.quoted.single.scl", "match": "'(\\$.|[^'$])*'" },
@@ -19,5 +19,11 @@
     { "name": "storage.modifier.scl", "match": "(?i)\\b(VAR|VAR_INPUT|VAR_OUTPUT|VAR_IN_OUT|VAR_TEMP|END_VAR|CONSTANT|RETAIN|NON_RETAIN|DB_SPECIFIC|AT|REF_TO|VERSION|TITLE|AUTHOR|FAMILY|NAME|END_FUNCTION|END_FUNCTION_BLOCK|END_ORGANIZATION_BLOCK|END_DATA_BLOCK|END_TYPE)\\b" },
     { "name": "storage.type.scl", "match": "(?i)\\b(BOOL|BYTE|WORD|DWORD|LWORD|SINT|INT|DINT|LINT|USINT|UINT|UDINT|ULINT|REAL|LREAL|CHAR|WCHAR|STRING|WSTRING|TIME|LTIME|DATE|TOD|LTOD|DT|LDT|DTL|ARRAY|STRUCT|END_STRUCT|VOID|VARIANT|TON|TOF|TP|TONR|TON_TIME|TOF_TIME|TP_TIME|R_TRIG|F_TRIG|CTU|CTD|CTUD)\\b" },
     { "name": "keyword.operator.scl", "match": ":=|=>|\\+=|-=|\\*=|/=|<>|<=|>=|\\*\\*|[-+*/=<>&]" }
-  ]
+  ],
+  "repository": {
+    "nested-comment": {
+      "name": "comment.block.scl", "begin": "\\(\\*", "end": "\\*\\)",
+      "patterns": [{ "include": "#nested-comment" }]
+    }
+  }
 }

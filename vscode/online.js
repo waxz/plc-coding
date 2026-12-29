@@ -87,14 +87,10 @@ function register(context, deps) {
     if (node?.id === "devices") return devices.map(d => item(d.name || d.mac, "server", {
       description: `${d.ip || "no IP"}  ${d.type}`, tooltip: `${d.mac}\n${d.role}`, contextValue: "device", device: d,
       command: { command: "tiaScl.useDevice", title: "Use", arguments: [d] } }));
-    if (node) return [];
-    const run = (label, icon, name) => item(label, icon, { command: { command: name, title: label } });
-    return [
-      run("Scan accessible devices…", "search", "tiaScl.scan"),
-      ...(devices.length ? [item("Accessible devices", "list-tree", { id: "devices", collapsibleState: OPEN })] : []),
-      run("Compare PLC \u2194 project", "git-compare", "tiaScl.comparePlc"),
-      run("Upload from PLC…", "arrow-up", "tiaScl.upload")];
+    return [];
   }, x => x);
+  // [the rows of the last scan, how many it found]: the PLC stage adds what is done to the chosen one
+  online.parts = () => [devices.length ? [item("Accessible devices", "list-tree", { id: "devices", collapsibleState: OPEN })] : [], devices.length];
 
   command("tiaScl.setTarget", async (ip, pc) => {
     if (typeof ip === "string") await setIp(ip);

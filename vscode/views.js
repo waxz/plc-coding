@@ -1,10 +1,11 @@
 "use strict";
-// The side bar: one tree of sections - the folder, softplc, the TIA project, online, the bridge, monitor, library.
+// The side bar's parts, and the one tree that shows the stages made of them (workflow.js).
 const vscode = require("vscode");
 const fs = require("fs");
 const path = require("path");
 
 const projectFiles = require("./project");
+const { icon } = require("./workflow");
 const SOURCE = projectFiles.SOURCE;
 const CODE = /\.(scl|udt|db|awl)$/i;
 const SKIP = new Set(["node_modules", "backups", "__pycache__", SOURCE]);
@@ -46,7 +47,7 @@ class Files {
   getTreeItem(node) {
     const item = new vscode.TreeItem(vscode.Uri.file(node.path), node.folder
       ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.None);
-    item.contextValue = this.context;
+    item.contextValue = this.context === "library" && node.folder ? "library-folder" : this.context;
     // an own icon and a highlighted name: git's colours would otherwise hide the change
     const mark = this.marks.get(node.path.toLowerCase());
     if (mark) {
@@ -62,31 +63,6 @@ class Files {
     }
     if (!node.folder) item.command = { command: "vscode.open", title: "Open", arguments: [item.resourceUri] };
     return item;
-  }
-}
-
-// The working folder: the one everything else works on, and where in it the PLC sources are.
-class Workspace {
-  constructor() {
-    this.changed = new vscode.EventEmitter();
-    this.onDidChangeTreeData = this.changed.event;
-  }
-
-  refresh() { this.changed.fire(); }
-  getTreeItem(item) { return item; }
-
-  getChildren(node) {
-    if (node) return [];
-    const root = projectFiles.folder();
-    const row = (label, icon, command, description, more) => Object.assign(new vscode.TreeItem(label),
-      { iconPath: new vscode.ThemeIcon(icon), command: { command, title: label }, description }, more);
-    if (!root) return [row("Choose the working folder…", "folder", "tiaScl.setFolder")];
-    return [
-      row("Folder", "root-folder", "tiaScl.setFolder", path.basename(root),
-        { contextValue: "workFolder", tooltip: `${root}\nsoftplc, TIA, the checks and monitoring work on this folder. Click to choose another.` }),
-      row("Source folder", "folder", "tiaScl.setSourceFolder", projectFiles.read(root).sourceFolder,
-        { contextValue: "sourceFolder", tooltip: "Where the PLC sources are inside the folder. Click to change." }),
-      row("Check all files", "checklist", "tiaScl.audit", "offline")];
   }
 }
 
@@ -182,35 +158,29 @@ class BridgeProjects {
   }
 }
 
-// Values and logic of whatever runs: the watch table and trends, and LAD/FBD blocks as ladder.
+// The Monitor row of each PLC: its watch tables and trends, and under it its LAD/FBD blocks as ladder.
 class Monitoring {
-  // blocks: async () => [.xml files of LAD/FBD blocks in the working folder]; source: () => what is read
-  constructor(blocks, source) {
+  // blocks: async () => [.xml files of LAD/FBD blocks in the working folder]; about(plc) -> {kind, address, bridge}
+  constructor(blocks, about) {
     this.blocks = blocks;
-    this.source = source;
-    this.changed = new vscode.EventEmitter();
-    this.onDidChangeTreeData = this.changed.event;
+    this.about = about;
   }
 
-  refresh() { this.changed.fire(); }
-  getTreeItem(item) { return item; }
+  // plc: undefined for a folder that names no PLC
+  row(plc) {
+    const { kind, address, bridge } = this.about(plc);
+    return Object.assign(new vscode.TreeItem("Monitor", vscode.TreeItemCollapsibleState.Collapsed), { id: `monitor:${plc?.name || ""}`, monitored: plc || {},
+      iconPath: new vscode.ThemeIcon("pulse"), description: kind === "simulation" ? "simulation" : `${bridge ? "bridge" : "PLC"} · ${address || "no address yet"}`,
+      tooltip: `Watch tables and trends${plc ? ` of ${plc.name}` : ""}, kept in its folder (monitor/). The SCL editors and the ladder view read the same source.`,
+      command: { command: "tiaScl.openMonitor", title: "Open", arguments: [plc?.name || ""] } });
+  }
 
-  async getChildren(node) {
-    if (node?.id === "monitor:ladder") {
-      return node.files.map(file => Object.assign(new vscode.TreeItem(path.basename(file, ".xml")), {
-        iconPath: new vscode.ThemeIcon("type-hierarchy"), resourceUri: vscode.Uri.file(file), tooltip: `${file}\nclick: the ladder view`,
-        description: path.relative(projectFiles.folder() || "", path.dirname(file)),
-        command: { command: "tiaScl.showLadder", title: "Show Ladder", arguments: [vscode.Uri.file(file)] } }));
-    }
-    if (node) return [];
-    const rows = [Object.assign(new vscode.TreeItem("Watch table and trends"), {
-      iconPath: new vscode.ThemeIcon("graph-line"), description: `from ${this.source()}`,
-      tooltip: "Values from softplc or a PLC: the data source is chosen on the page. The editors' monitoring reads from it too.",
-      command: { command: "tiaScl.openMonitor", title: "Open" } })];
-    const files = projectFiles.folder() ? await this.blocks().catch(() => []) : [];
-    if (files.length) rows.push(Object.assign(new vscode.TreeItem("LAD blocks", vscode.TreeItemCollapsibleState.Collapsed),
-      { id: "monitor:ladder", files, iconPath: new vscode.ThemeIcon("type-hierarchy"), description: "ladder view" }));
-    return rows;
+  async ladders(plc) {
+    const found = (await this.blocks().catch(() => [])).filter(file => !plc.folder || projectFiles.inside(plc.folder, file));
+    return found.length ? found.map(file => Object.assign(new vscode.TreeItem(path.basename(file, ".xml")), {
+      iconPath: new vscode.ThemeIcon("type-hierarchy"), resourceUri: vscode.Uri.file(file), tooltip: `${file}\nclick: the ladder view`, description: "ladder view",
+      command: { command: "tiaScl.showLadder", title: "Show Ladder", arguments: [vscode.Uri.file(file)] } }))
+      : [Object.assign(new vscode.TreeItem("No LAD/FBD blocks"), { iconPath: new vscode.ThemeIcon("info") })];
   }
 }
 
@@ -221,23 +191,27 @@ class Sections {
     this.sections = sections;
     this.changed = new vscode.EventEmitter();
     this.onDidChangeTreeData = this.changed.event;
-    for (const section of sections) section.provider.onDidChangeTreeData?.(() => this.changed.fire());
+    let timer;  // one change is often told by several parts: the tree is drawn once
+    const later = () => { clearTimeout(timer); timer = setTimeout(() => this.changed.fire(), 80); };
+    for (const section of sections) section.provider.onDidChangeTreeData?.(later);
   }
 
   getTreeItem(element) {
     if (!element.provider) return element.tree.getTreeItem(element);
+    const said = projectFiles.folder() ? element.provider.summary?.() : undefined;  // where the stage stands
     return Object.assign(new vscode.TreeItem(element.label,
       element.open ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.Collapsed),
-      { id: `section:${element.id}`, iconPath: new vscode.ThemeIcon(element.icon), contextValue: element.context });
+      { id: `section:${element.id}`, iconPath: icon(said?.mark || element.icon),
+        description: said?.text, contextValue: element.context });
   }
 
   // the rows stay what their provider made, so that a row's buttons get what the provider expects
   async getChildren(element) {
-    if (!element) return this.sections;
+    if (!element) return projectFiles.folder() ? this.sections : [];  // none: package.json's viewsWelcome
     const provider = element.provider || element.tree;
     const rows = await provider.getChildren(element.provider ? undefined : element) || [];
     return rows.map(row => Object.assign(row, { tree: provider }));
   }
 }
 
-module.exports = { Sections, Bridge, Workspace, Monitoring, BridgeProjects, Files, filesUnder, SOURCE, CODE, SKIP };
+module.exports = { Sections, Bridge, Monitoring, BridgeProjects, Files, filesUnder, SOURCE, CODE, SKIP };

@@ -13,7 +13,7 @@ const STATUS = {
   skipped: ["–", "not compared", ""],
   same: ["=", "identical", ""],
 };
-const PUSHABLE = file => /\.(scl|udt|db|awl)$/i.test(file || "") || /\/tags\/.*\.xml$/i.test(file || "");
+const PUSHABLE = file => /\.(scl|udt|db|awl)$/i.test(file || "") || /\/(tags|blocks|watch)\/.*\.xml$/i.test(file || "");
 const sendable = row => PUSHABLE(row.file) && ["here", "only-here", "both", "deleted"].includes(row.status);
 
 let panel, handle;

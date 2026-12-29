@@ -74,7 +74,8 @@ git pull; cd workbench; .\build-windows.ps1 -SkipTests; .\remote\start-bridge.ps
 |---|---|
 | [`workbench/`](workbench/) | **The prototype** (merged from `tia-dev`, history kept): `tia.exe`, a command line over TIA Portal V21 Openness (C#), its Python API, the offline SCL checker and language server `sclang`, and a web monitor. See [`workbench/README.md`](workbench/README.md) |
 | [`vscode/`](vscode/) | **The VS Code extension** for the prototype (any VS Code-family editor, also over SSH). Install with `./vscode/install.sh` on Ubuntu or `vscode\install.ps1` on Windows. See [`vscode/README.md`](vscode/README.md) |
-| [`softplc/`](softplc/) | **A soft PLC for TIA projects**, kept apart so it can be released on its own: it runs a project folder's SCL, and LAD translated to SCL, on any machine. Test scripts run in simulated time, tags are served over OPC UA as PLCSIM names them, and extensions add plant models, devices and technology objects. A first check before TIA and PLCSIM. See [`softplc/README.md`](softplc/README.md) |
+| [`softplc/`](softplc/) | **PLC Proof: run, sanitize and profile a TIA program without TIA or a PLC**, kept apart so it can be released on its own: it runs a project folder's SCL, and LAD translated to SCL, on any machine. Test scripts run in simulated time, tags are served over OPC UA as PLCSIM names them, and extensions add plant models, devices and technology objects. A first check before TIA and PLCSIM. See [`softplc/README.md`](softplc/README.md) |
+| [`examples/`](examples/) | **Example projects**: small PLC programs to open, verify and simulate. Start with [`motor`](examples/motor/README.md) |
 | [`docs/`](docs/) | **The GitHub Pages site**: every report as a web page (start at [`docs/index.md`](docs/index.md)) |
 | [`slides/`](slides/) | **Slide source**: `deck.md` (Markdown) and `deck.typ` (Typst), built into [`docs/slides/`](docs/slides/) (HTML viewer and PDF) by `build.py` |
 | [`docs/reports/`](docs/reports/) | Technical due-diligence reports on TIA MCP (Beneš Automation), T-IA Connect, AnyAutomation Studio and Coilmind (each compared with TIA MCP), plus a cross-product note on workflow, roles and assurance |
@@ -83,6 +84,7 @@ git pull; cd workbench; .\build-windows.ps1 -SkipTests; .\remote\start-bridge.ps
 | [`docs/business-plan-guidance.md`](docs/business-plan-guidance.md) | Business-plan and competitive-analysis guidance (CMU Swartz Center and others), with a check of the deck against it |
 
 ## Reports
+- [Coding with an AI assistant in PLC Proof: workflow, verification, permission boundary](docs/reports/ai_coding_workflow_and_permission_boundary.md)
 - [TIA MCP technical due diligence](docs/reports/tia_mcp_benesl_automation_technical_due_diligence_report.md)
 - [T-IA Connect vs TIA MCP](docs/reports/t_ia_connect_vs_tia_mcp_technical_due_diligence_comparison.md)
 - [AnyAutomation Studio vs TIA MCP](docs/reports/anyautomation_studio_vs_tia_mcp_technical_due_diligence_comparison.md)
@@ -122,7 +124,7 @@ Which PLC counts as which:
    - offers downloads only when started with `--downloads`.
 2. **tia-cli remote mode** (`src/Remote.cs`): refuses download unless the bridge started it with `--allow-download`.
 3. **Outside the bridge**, as before:
-   - `tia download`, `Plc.download()` and the web monitor's S7 writes refuse to run when an AI agent started the process (`CLAUDECODE`, `human_only.py`);
+   - `tia download`, `Plc.download()` and the web monitor's S7 writes refuse to run when an AI agent started the process (`CLAUDECODE`; in Python also Kilo Code's `KILO_CLIENT`; `human_only.py`);
    - `.claude/settings.json` denies those commands to Claude Code.
 
    The bridge's own `download` is deliberately not denied, because the person at the PC is its gate.
