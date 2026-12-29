@@ -15,9 +15,9 @@ from sclang.audit import audit
 from sclang.lsp import Server
 from sclang.project import Workspace
 
-EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
-CONVEYOR = (EXAMPLES / "ladder" / "Conveyor.xml").read_text(encoding="utf-8")
-TAGS = (EXAMPLES / "monitor" / "IO.xml").read_text(encoding="utf-8")
+EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
+CONVEYOR = (EXAMPLES / "conveyor" / "blocks" / "Conveyor.xml").read_text(encoding="utf-8")
+TAGS = (EXAMPLES / "monitor" / "tags" / "IO.xml").read_text(encoding="utf-8")
 SCALE = '''FUNCTION "Scale" : Real
 { S7_Optimized_Access := 'TRUE' }
 VERSION : 0.1

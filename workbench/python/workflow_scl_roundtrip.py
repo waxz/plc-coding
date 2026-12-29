@@ -13,7 +13,7 @@ from pathlib import Path
 from scl import SclSource
 from tia import Tia
 
-SOURCES = Path(__file__).resolve().parent.parent / "examples" / "source"
+SOURCES = Path(__file__).resolve().parents[1] / "samples" / "motor-source"
 CPU = "OrderNumber:6ES7 511-1AK02-0AB0/V2.8"
 INPUTS = "OrderNumber:6ES7 521-1BL00-0AB0/V2.1"
 

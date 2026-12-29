@@ -2,7 +2,7 @@
 
     python python/workflow_tcp_plcsim.py C:\\Temp\\tcp --download --trust-plc
 
-Creates a project, imports examples/tcp/TcpClient.scl with the server's address, builds it,
+Creates a project, imports library/tcp/TcpClient.scl with the server's address, builds it,
 downloads it to a running PLCSIM Advanced instance, and exchanges telegrams with the PLC.
 The instance must be running (TCP/IP mode) with the address given by --plc-ip, and this PC's
 adapter to it must have the address given by --pc-ip. Without --download it stops after the build.
@@ -16,7 +16,7 @@ from pathlib import Path
 
 from tia import Tia
 
-CLIENT = Path(__file__).resolve().parent.parent / "examples" / "tcp" / "TcpClient.scl"
+CLIENT = [Path(__file__).resolve().parents[1] / "library" / "tcp" / name for name in ("TcpClient.scl", "TcpClient_DB.db")]
 CPU = "OrderNumber:6ES7 511-1AK02-0AB0/V2.8"  # compiles without protection passwords
 TELEGRAM = struct.Struct(">ii")  # S7 byte order: two DInt
 
@@ -88,7 +88,7 @@ def build(tia, directory, args):
 
     main = directory / "Main.scl"
     main.write_text(MAIN.format(*args.pc_ip.split("."), port=args.port), encoding="utf-8-sig")
-    plc.import_sources(CLIENT, main)
+    plc.import_sources(*CLIENT, main)
 
     for hardware in (True, False):
         result = plc.compile(hardware=hardware)

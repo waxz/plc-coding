@@ -390,7 +390,7 @@ def _base_path(root, config, entry):
 def load(root):
     path = Path(root) / CONFIG
     if not path.is_file():
-        raise ValueError(f"no {CONFIG} in {root}: save it from a project first")
+        raise ValueError(f"no {CONFIG} in {root}: it holds the hardware. Import the TIA project into this folder first")
     config = json.loads(path.read_text(encoding="utf-8-sig"))
     several = "plcs" in config
     missing = [k for k in ("project", "sources", "plcs" if several else "plc") if not config.get(k)]
@@ -548,11 +548,29 @@ def keep_numbers(root, numbers, device=None):
 
 
 def _sources(root, config, entry):
-    from project_sync import safe
-    found = Path(root) / config["sources"] / safe(entry["name"])
+    from project_sync import Folder
+    found = Path(root) / Folder(root).of(entry["name"])
     if not found.is_dir():
         raise ValueError(f"no sources in {found}")
     return found
+
+
+def _with_libraries(root, name, sources, into):
+    """The PLC's sources, and with them the files of its libraries: a copy when there are any."""
+    from project_sync import APART, LINK, Folder
+    folder = Folder(root)
+    own = folder.of(name)
+    linked = {r[len(own):]: file for r, file in folder.linked.items() if r.startswith(own)}
+    if not linked and own:
+        return sources
+    shutil.copytree(sources, into, ignore=lambda _, names: [n for n in names if n.startswith(".") or not own and n in APART])
+    for relative, file in linked.items():
+        # tag tables, LAD blocks and watch tables are looked for in the folders with these names
+        kind = next((k for k in ("blocks", "tags", "watch") if file.suffix.lower() == ".xml" and f"/{k}/" in f"/{relative}"), None)
+        to = into / kind / LINK / file.name if kind else into / relative
+        to.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(file, to)
+    return into
 
 
 def _copy_project(project, folder, say):
@@ -570,7 +588,9 @@ def _changed(tia, name, sources, work, say):
     from project_sync import Folder, alike, exported
     say("Comparing the files with the copy…")
     _, rows = exported(tia, Folder(Path(work) / "copy"), name, say)
-    own = {row["file"].split("/", 2)[2]: row["text"] for row in rows if row.get("file") and "text" in row}
+    rows = [row for row in rows if row.get("file") and "text" in row]
+    own = {row["file"].split("/", 2)[2]: row["text"] for row in rows}
+    named = {row["name"].lower() + Path(row["file"]).suffix: row["text"] for row in rows}  # a library's files lie elsewhere
     out = Path(work) / "changed"
     out.mkdir()
 
@@ -578,7 +598,7 @@ def _changed(tia, name, sources, work, say):
         return text.lstrip("\ufeff").replace("\r\n", "\n").rstrip("\n")
     files = [f for f in sorted(Path(sources).rglob("*")) if f.is_file()]
     differ = [f for f in files if not alike(plain(f.read_text(encoding="utf-8-sig", errors="replace")),
-                                            plain(own.get(f.relative_to(sources).as_posix(), "")))]
+                                            plain(own.get(f.relative_to(sources).as_posix(), named.get(f.name.lower(), "") if "@library" in f.parts else "")))]
     for file in differ:
         to = out / file.relative_to(sources)
         to.parent.mkdir(parents=True, exist_ok=True)
@@ -625,6 +645,8 @@ def build(root, into, say=lambda text: None, only=(), copy_of=None):
         # a copy keeps the original's name, in a folder of its own
         project = tia.run("project", "retrieve", archive, f"{into}/{name}") if archive else tia.create_project(into, name)
         tia.set_simulation(config.get("simulation", False))
+        sources = [_with_libraries(root, entry["name"], folder, Path(work) / f"sources{n}")
+                   for n, (entry, folder) in enumerate(zip(wanted, sources))]
         _add_languages(tia, _cultures(sources), say)
         filled = []
         for place, (entry, folder) in enumerate(zip(wanted, sources)):
@@ -643,6 +665,12 @@ def build(root, into, say=lambda text: None, only=(), copy_of=None):
             found += [f if len(wanted) == 1 else {**f, "message": f"{entry['name']}: {f['message']}"}
                       for f in result["findings"]]
         tia.save_project()
+        if not only and not errors:  # the next pull reads back what TIA made of the libraries' files
+            from project_sync import Folder
+            made = Folder(root)
+            for relative in made.linked:
+                made.base(relative).unlink(missing_ok=True)
+                made.sent(relative)
         if archive:  # only needed on the way
             if bridge_url():
                 tia.run("file", "delete", copies, check=False)

@@ -128,6 +128,13 @@ class SyncRecord(unittest.TestCase):
             (self.root / relative).write_text((self.root / relative).read_text() + "// x\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "one PLC at a time"):
             project_sync.push(Tia(), self.root, [], "p", lambda text: None, lambda *a: nullcontext())
+        with self.assertRaisesRegex(ValueError, "belong to PLC_1, not to PLC_2"):
+            project_sync.push(Tia(), self.root, [self.root / self.files[0]], "p", lambda text: None, lambda *a: nullcontext(), device="PLC_2")
+        sent = []
+        with mock.patch.object(project_sync, "_send", lambda tia, plc, folder, wanted, *rest: sent.extend(wanted)), \
+                mock.patch.object(project_sync, "present", lambda plc: {("block", "motor"): ".scl"}):
+            project_sync.push(Tia(), self.root, [], "p", lambda text: None, lambda *a: nullcontext(), device="PLC_2")
+        self.assertEqual([self.files[1]], sent)
 
     def test_staging_says_which_plc(self):
         source = self.root / "new.scl"

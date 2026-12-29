@@ -1,0 +1,8 @@
+TYPE "Tcp_typeBuffer"
+VERSION : 0.1
+// A frame, a payload or what one TRCV brought.
+   STRUCT
+      data : Array[0..2047] of Byte;
+   END_STRUCT;
+
+END_TYPE

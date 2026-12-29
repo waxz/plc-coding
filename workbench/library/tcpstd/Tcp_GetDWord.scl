@@ -1,0 +1,31 @@
+FUNCTION "Tcp_GetDWord" : DWord
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// 4 bytes from pos as a DWord. little: low byte first; otherwise high byte first, as S7.
+   VAR_INPUT
+      pos : DInt;
+      little : Bool;
+   END_VAR
+
+   VAR_IN_OUT
+      buffer : "Tcp_typeBuffer";
+   END_VAR
+
+   VAR_TEMP
+      bits : DWord;
+   END_VAR
+
+BEGIN
+   IF #little THEN
+      #bits := BYTE_TO_DWORD(#buffer.data[#pos]);
+      #bits := #bits OR SHL(IN := BYTE_TO_DWORD(#buffer.data[#pos + 1]), N := 8);
+      #bits := #bits OR SHL(IN := BYTE_TO_DWORD(#buffer.data[#pos + 2]), N := 16);
+      #bits := #bits OR SHL(IN := BYTE_TO_DWORD(#buffer.data[#pos + 3]), N := 24);
+   ELSE
+      #bits := SHL(IN := BYTE_TO_DWORD(#buffer.data[#pos]), N := 24);
+      #bits := #bits OR SHL(IN := BYTE_TO_DWORD(#buffer.data[#pos + 1]), N := 16);
+      #bits := #bits OR SHL(IN := BYTE_TO_DWORD(#buffer.data[#pos + 2]), N := 8);
+      #bits := #bits OR SHL(IN := BYTE_TO_DWORD(#buffer.data[#pos + 3]), N := 0);
+   END_IF;
+   #Tcp_GetDWord := #bits;
+END_FUNCTION

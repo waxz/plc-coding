@@ -10,7 +10,7 @@ from pathlib import Path
 
 import tagtable
 
-EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "monitor" / "IO.xml"
+EXAMPLE = Path(__file__).resolve().parents[2] / "examples" / "monitor" / "tags" / "IO.xml"
 
 
 def xlsx(path, rows, sheet="PLC Tags"):

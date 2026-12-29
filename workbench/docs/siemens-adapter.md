@@ -212,6 +212,8 @@ The person types the PLC's address and presses Allow. Deny, closing the window, 
 - **`open`:** no code. An AI agent with the tokens can allow.
 - **Off by default.** Every decision is logged on the bridge's console.
 
+**Several PLCs:** requests to one PLC run in order; each PLC address has a queue of its own, so one that is off or waits for a person's confirmation does not hold up the others.
+
 **PLC state:** `GET /v1/plc/state?address=` needs no lease. For PLCSIM it reads the instance list; for a real PLC, an S7 state query (read only).
 
 **Requirements on the PC:**

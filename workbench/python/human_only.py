@@ -2,7 +2,8 @@
 
 The project's rule: a human programmer authors every change, and the AI only drafts and checks.
 A download, a write or a force can move a machine, so these refuse to run inside an AI agent's
-shell. Claude Code marks its shells and the programs they start with ``CLAUDECODE=1``.
+shell. Claude Code marks its shells and the programs they start with ``CLAUDECODE=1``, Kilo Code's engine
+carries ``KILO_CLIENT``.
 
 This guards against mistakes, not against an attacker: a process can drop the variable. The other
 layers are the deny rules in ``.claude/settings.json`` and the confirmation a person gives in VS
@@ -10,7 +11,7 @@ Code or in TIA Portal.
 """
 import os
 
-AGENT_MARKERS = ("CLAUDECODE",)
+AGENT_MARKERS = ("CLAUDECODE", "KILO_CLIENT")
 
 
 class HumanOnly(PermissionError):

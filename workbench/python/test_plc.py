@@ -110,6 +110,15 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual([], person.asked)
         self.assertEqual([{'"Cmd".start': True}], link.writes)
 
+    def test_a_connection_nobody_uses_is_closed(self):
+        service = self.service(Person(), FakeLink({"a": 1}))
+        left, kept = (service.connect("opcua", "192.168.0.50")["id"] for _ in range(2))
+        for connection in service.connections.values():
+            connection.used -= 700
+        service.read(kept, ["a"])
+        service.close_unused(600)
+        self.assertEqual([kept], list(service.connections))
+
     def test_a_real_plc_is_read_freely_and_written_only_after_a_person_confirms(self):
         person, link = Person(allow=False), FakeLink({'"Rig".speed': 600})
         service = self.service(person, link)
@@ -324,6 +333,80 @@ class OverTheBridgeTests(unittest.TestCase):
                     plc.write({'"Cmd".start': True})
                 self.assertEqual(3, raised.exception.code)
                 self.assertIn("denied", str(raised.exception))
+
+    def two_plcs(self):
+        """.21 is off: a connect hangs until off is set, then fails. .20 answers."""
+        self.off, self.trying, self.closed, self.order = threading.Event(), threading.Event(), [], []
+        test = self
+
+        class Link(FakeLink):
+            def __init__(self, address):
+                super().__init__({"a": 1})
+                self.address = address
+
+            def read(self, tags):
+                test.order.append((self.address, *tags))
+                return super().read(tags)
+
+            def close(self):
+                test.closed.append(self.address)
+
+        def opener(protocol, address, options):
+            if address == "192.168.0.21" and not self.off.is_set():
+                self.trying.set()
+                self.off.wait(20)
+                if self.fails:
+                    raise TimeoutError("no answer")
+            return Link(address)
+        self.fails = True
+        self.service.opener = opener
+        self.addCleanup(self.off.set)
+
+    def data(self, job):
+        found = self.bridge.wait(job, 10)
+        self.assertEqual("done", found["state"])
+        return found["reply"]
+
+    def test_a_plc_that_is_off_does_not_hold_up_another(self):
+        self.two_plcs()
+        with HttpTia(self.start(), token=self.token, poll=1) as tia:
+            dead = self.bridge.call(self.service.connect, "opcua", "192.168.0.21", on="192.168.0.21")
+            self.assertTrue(self.trying.wait(5))
+            started = time.monotonic()
+            with tia.connect_plc("opcua", "192.168.0.20") as plc:
+                self.assertEqual({"a": 1}, plc.read("a"))
+            self.assertLess(time.monotonic() - started, 5)
+            self.assertEqual("running", self.bridge.jobs[dead]["state"])
+            self.assertEqual(["192.168.0.20"], self.closed)
+            self.off.set()
+            self.assertEqual((1, "TimeoutError: no answer"), (self.data(dead)["code"], self.data(dead)["err"]))
+
+    def test_requests_to_one_plc_keep_their_order_and_leave_no_thread(self):
+        self.two_plcs()
+        self.start()
+        key = self.service.connect("opcua", "192.168.0.20")["id"]
+        jobs = [self.bridge.call(self.service.read, key, [str(n)], on="192.168.0.20") for n in range(200)]
+        self.data(jobs[-1])
+        self.assertEqual([("192.168.0.20", str(n)) for n in range(200)], self.order)
+        end = time.monotonic() + 5
+        while self.bridge._lanes and time.monotonic() < end:
+            time.sleep(0.01)
+        self.assertEqual({}, self.bridge._lanes)
+
+    def test_the_end_of_a_lease_closes_every_plc_even_one_still_connecting(self):
+        self.two_plcs()
+        self.fails = False
+        self.start()
+        lease = self.bridge.take_lease()
+        self.service.connect("opcua", "192.168.0.20")
+        self.bridge.call(self.service.connect, "opcua", "192.168.0.21", on="192.168.0.21")
+        self.assertTrue(self.trying.wait(5))
+        self.assertTrue(self.bridge.release(lease))
+        self.off.set()  # it answers only now, after its client has gone
+        end = time.monotonic() + 5
+        while len(self.closed) < 2 and time.monotonic() < end:
+            time.sleep(0.01)
+        self.assertEqual((["192.168.0.20", "192.168.0.21"], {}), (sorted(self.closed), self.service.connections))
 
     def test_download_to_plcsim_goes_ahead(self):
         with HttpTia(self.start(), token=self.token, poll=1) as tia:

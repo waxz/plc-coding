@@ -112,7 +112,7 @@ and small test projects with an S7-1511 and an S7-1513.
 |---|---|---|
 | Offline check of SCL, LAD/FBD, types, tags, addresses (`sclang`) | Partly | own checker, not TIA's compiler. On machine projects it reports errors that TIA does not (next row) |
 | Completion, signatures, references, symbols, call hierarchy | Tested | no rename |
-| Run and test the program without TIA (`softplc`) | Partly | the test projects run. **Of the 21 PLCs of the two machine projects, 1 gets through its check** (2026-12-29): `DTL`, axes (`TO_PositioningAxis`), and members of timers and communication instructions are among what it does not know |
+| Run and test the program without TIA (`softplc`) | Partly | the test projects run, with a sanitizer and a profiler. **Of the 21 PLCs of the two machine projects, 17 pass the offline check; TIA refuses the other 4 too** (2026-12-29). Few have a main program to run: TIA did not export `Main` where it was not compiled |
 | Scan for devices, CPU state, start and stop | Live | PLCSIM Advanced; start and stop only there |
 | **Download**, after a person confirms | Live on PLCSIM | **a real PLC not yet** |
 | Upload from a device | Live on PLCSIM | into a new project |

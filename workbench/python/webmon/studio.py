@@ -2,7 +2,7 @@
 
 It is separate from the monitor: nothing is built or loaded until the page asks, and the game has
 its own project, variable addresses and PLC connection. Edits are kept in the workspace folder;
-the originals in examples/game stay as they are.
+the originals in examples/game/src stay as they are.
 """
 import ipaddress
 import re
@@ -15,7 +15,7 @@ from .model import load_export
 from .monitor import Monitor
 
 ROOT = Path(__file__).resolve().parents[2]
-ORIGINALS = ROOT / "examples" / "game"
+ORIGINALS = ROOT.parent / "examples" / "game" / "src"
 WORKSPACE = ROOT / "game_workspace"
 FILES = ("Input.scl", "Rally.scl", "NightShift.scl", "Reversi.scl", "Main.scl")
 INTERFACE = "Siemens PLCSIM Virtual Ethernet Adapter"

@@ -1,0 +1,23 @@
+FUNCTION "Tcp_PutWord" : Void
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// A Word into 2 bytes from pos. little: low byte first; otherwise high byte first, as S7.
+   VAR_INPUT
+      pos : DInt;
+      value : Word;
+      little : Bool;
+   END_VAR
+
+   VAR_IN_OUT
+      buffer : "Tcp_typeBuffer";
+   END_VAR
+
+BEGIN
+   IF #little THEN
+      #buffer.data[#pos] := WORD_TO_BYTE(#value);
+      #buffer.data[#pos + 1] := WORD_TO_BYTE(SHR(IN := #value, N := 8));
+   ELSE
+      #buffer.data[#pos] := WORD_TO_BYTE(SHR(IN := #value, N := 8));
+      #buffer.data[#pos + 1] := WORD_TO_BYTE(#value);
+   END_IF;
+END_FUNCTION

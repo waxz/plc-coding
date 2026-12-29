@@ -492,6 +492,7 @@ class Connection:
     link: object
     granted_until: float = 0.0
     log: list = field(default_factory=list)
+    used: float = field(default_factory=time.monotonic)
 
 
 class PlcService:
@@ -687,10 +688,20 @@ class PlcService:
             self.connections[key] = Connection(protocol, address, kind, link)
         return {"id": key, "kind": kind, "protocol": protocol, "address": address}
 
+    def address_of(self, key):
+        """The address a connection goes to, None for one that isn't there."""
+        found = self.connections.get(key)
+        return found and found.address.lower()
+
+    def addresses(self, unused=0):
+        """The addresses with a connection, or only those with one unused for so many seconds."""
+        return {c.address.lower() for c in list(self.connections.values()) if time.monotonic() - c.used >= unused}
+
     def _get(self, key):
         found = self.connections.get(key)
         if found is None:
             raise ValueError("no such connection (connect first)")
+        found.used = time.monotonic()
         return found
 
     def read(self, key, tags):
@@ -775,9 +786,17 @@ class PlcService:
             connection.link.close()
         return {}
 
-    def close_all(self):
-        for key in list(self.connections):
-            self.disconnect(key)
+    def close_unused(self, seconds, address=None):
+        """A client that was killed says no goodbye, and a PLC has only a few sessions."""
+        for key, connection in list(self.connections.items()):
+            if address in (None, connection.address.lower()) and time.monotonic() - connection.used >= seconds:
+                self.disconnect(key)
+
+    def close_all(self, address=None):
+        """Every connection, or those to one address."""
+        for key, connection in list(self.connections.items()):
+            if address in (None, connection.address.lower()):
+                self.disconnect(key)
 
     def confirm_download(self, details):
         """Raises Denied unless a person confirms, or the target is PLCSIM and confirm is "real"."""

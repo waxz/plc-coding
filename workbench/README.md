@@ -133,19 +133,19 @@ object that already exists in another group; a SimaticSD import then fails with
 
 ## Example workflows
 
-PowerShell scripts in `examples/`; each runs its commands in one TIA session and stops at the
-first failure. `Get-Help .\examples\Export-Plc.ps1 -Full` shows the parameters.
+PowerShell scripts in `powershell/`, run from this folder; each runs its commands in one TIA session and stops at the
+first failure. `Get-Help .\powershell\Export-Plc.ps1 -Full` shows the parameters.
 
 | Script | Does |
 |---|---|
-| `New-ProjectFromSources.ps1` | new project with a CPU 1511, blocks generated from `examples/source`, compile |
+| `New-ProjectFromSources.ps1` | new project with a CPU 1511, blocks generated from `samples/motor-source`, compile |
 | `Export-Plc.ps1` | types, tag tables and blocks of a PLC (and of named software units) into folders; does not save the project |
 | `Import-Plc.ps1` | imports those folders into a PLC and compiles |
 
 ```powershell
-.\examples\New-ProjectFromSources.ps1 -Directory C:\Temp\demo
-.\examples\Export-Plc.ps1 -Project C:\Temp\demo\Demo\Demo.ap21 -Out C:\Temp\export -Compile
-.\examples\Import-Plc.ps1 -Project C:\Projects\Other\Other.ap21 -From C:\Temp\export
+.\powershell\New-ProjectFromSources.ps1 -Directory C:\Temp\demo
+.\powershell\Export-Plc.ps1 -Project C:\Temp\demo\Demo\Demo.ap21 -Out C:\Temp\export -Compile
+.\powershell\Import-Plc.ps1 -Project C:\Projects\Other\Other.ap21 -From C:\Temp\export
 ```
 
 ## Python
@@ -169,7 +169,7 @@ does not check statements; `compile` does.
 
 | Script | Does |
 |---|---|
-| `python/example.py <dir>` | new project from `examples/source`, compile, export |
+| `python/example.py <dir>` | new project from `samples/motor-source`, compile, export |
 | `python/workflow_scl_roundtrip.py <dir>` | new project with CPU, input module and IP address; then export a block as SCL, add a function, import, compile |
 
 See [docs/scl-tooling.md](docs/scl-tooling.md) for language server and compile-check options.
@@ -196,7 +196,7 @@ write to, or only administrators if other programs run under your account.
 
 ## Example: TCP client on PLCSIM Advanced
 
-`python/workflow_tcp_plcsim.py` creates a project with a TCP client (`examples/tcp/TcpClient.scl`),
+`python/workflow_tcp_plcsim.py` creates a project with a TCP client (`library/tcp/TcpClient.scl`),
 builds it, downloads it to a running PLCSIM Advanced instance and serves the PLC from this PC.
 Twice a second the PLC sends `(sequence, last value received)` as two big-endian `DInt`; the server
 answers `(sequence, 2 * sequence)`, so an echoed value shows that data went both ways.
@@ -340,7 +340,7 @@ addresses or names.
 
 ## Example: games run by the PLC
 
-Three games whose rules all run in the PLC (`examples/game`); the web page holds the pictures,
+Three games whose rules all run in the PLC ([`../examples/game`](../examples/game/README.md)); the web page holds the pictures,
 sends your input and draws what the game's data block says.
 
 | Game | Code | What it is |
@@ -363,7 +363,7 @@ downloaded until you ask.
 - **Connect** plays games that are already in the PLC from an earlier upload.
 - **Code** is an SCL editor. **Check** compiles without touching the PLC, and **Compile and
   upload** downloads. Errors are listed with their file and row; click one to jump there. Edits are
-  saved under `game_workspace/`; the files in `examples/game` stay as they are.
+  saved under `game_workspace/`; the files in `../examples/game/src` stay as they are.
 
 Only the page you last touched plays, and the games pause when it is hidden or shows the editor.
 

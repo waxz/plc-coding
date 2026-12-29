@@ -1,0 +1,27 @@
+FUNCTION "Tcp_GetWord" : Word
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// 2 bytes from pos as a Word. little: low byte first; otherwise high byte first, as S7.
+   VAR_INPUT
+      pos : DInt;
+      little : Bool;
+   END_VAR
+
+   VAR_IN_OUT
+      buffer : "Tcp_typeBuffer";
+   END_VAR
+
+   VAR_TEMP
+      bits : Word;
+   END_VAR
+
+BEGIN
+   IF #little THEN
+      #bits := BYTE_TO_WORD(#buffer.data[#pos]);
+      #bits := #bits OR SHL(IN := BYTE_TO_WORD(#buffer.data[#pos + 1]), N := 8);
+   ELSE
+      #bits := SHL(IN := BYTE_TO_WORD(#buffer.data[#pos]), N := 8);
+      #bits := #bits OR SHL(IN := BYTE_TO_WORD(#buffer.data[#pos + 1]), N := 0);
+   END_IF;
+   #Tcp_GetWord := #bits;
+END_FUNCTION

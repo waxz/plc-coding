@@ -1,15 +1,26 @@
 """One project, several PLCs: the project file, and which PLC a file belongs to.
 
-    <root>/plc-project.json   {"version": 1, "sourceFolder": "tia-source", "plcs": [{"name", "folder"}]}
+    <root>/plc-project.json   {"version": 1, "sourceFolder": "tia-source", "libraries": ["library:tcpstd", "../shared/pumps"],
+                               "plcs": [{"name", "folder", "libraries"}]}
     <root>/<sourceFolder>/<folder>/...   one PLC's blocks, data types and tag tables
 
 The file is optional: tia-source/<PLC>/ is read as one PLC without it. Keys this version does not know are
 kept. A file outside every PLC folder is shared by all of them.
+
+"sourceFolder" may be "." (the PLC folders lie in the root), and the folder of an only PLC may be "." too.
+"libraries" are folders of source files that stay where they are and belong to the program of every PLC, or of
+the one PLC they are listed at: paths from the root, or "library:<folder>" for plc-coding's own library
+(workbench/library, or PLC_LIBRARY).
 """
 import json
+import os
 from pathlib import Path
 
 PROJECT, SOURCE = "plc-project.json", "tia-source"
+OWN = "library:"
+SOURCES = (".scl", ".udt", ".db", ".awl")
+SKIP = ("node_modules", "backups", "__pycache__", "tia-project", "tests", "hardware", "commissioning")
+PARTS = ("src", "source", "sources", "blocks", "types", "tags", "watch", "db", "udt", "program", "lib", "library")
 
 
 def read(root):
@@ -31,8 +42,14 @@ def read(root):
     for plc in listed:
         folder = plc.setdefault("folder", plc["name"])
         parts = Path(str(folder).replace("\\", "/")).parts
-        if not parts or ".." in parts or Path(folder).is_absolute():
+        if not parts and len(listed) > 1:
+            raise ValueError(f'{path}: "." is the folder of an only PLC; with several, each needs its own')
+        if ".." in parts or Path(folder).is_absolute():
             raise ValueError(f"{path}: the folder of {plc['name']} must lie inside the source folder")
+    for where in (data, *listed):
+        held = where.get("libraries", [])
+        if not isinstance(held, list) or not all(isinstance(r, str) and r.strip() for r in held):
+            raise ValueError(f'{path}: "libraries" must be a list of folders')
     if len({p["name"].lower() for p in listed}) != len(listed) \
             or len({str(p["folder"]).lower().strip("/") for p in listed}) != len(listed):
         raise ValueError(f"{path}: two PLCs share a name or a folder")
@@ -56,6 +73,222 @@ def write(root):
         raise ValueError(f"no PLC folder in {Path(root) / SOURCE}: pull a TIA project first, or write {PROJECT}")
     _save(root, found)
     return found, True
+
+
+def _holds_sources(folder):
+    for _, folders, files in os.walk(folder):
+        folders[:] = [f for f in folders if not f.startswith(".") and f not in SKIP]
+        if any(f.lower().endswith((*SOURCES, ".xml")) for f in files):
+            return True
+    return False
+
+
+def propose(root):
+    """What the project file of a folder without one could say: {"sourceFolder", "plcs", "why"}."""
+    root = Path(root)
+    found = _named(root)
+    if found["plcs"]:
+        return {**found, "why": "as imported"}
+    inner = [p for p in sorted(root.iterdir()) if p.is_dir() and not p.name.startswith(".") and p.name not in SKIP
+             and _holds_sources(p)]
+    direct = any(p.is_file() and p.suffix.lower() in SOURCES for p in root.iterdir())
+    if inner and not direct and not any(p.name.lower() in PARTS for p in inner):
+        return {"version": 1, "sourceFolder": ".", "plcs": [{"name": p.name, "folder": p.name} for p in inner],
+                "why": "each subfolder is a PLC"}
+    if inner or direct:
+        return {"version": 1, "sourceFolder": ".", "plcs": [{"name": root.resolve().name, "folder": "."}],
+                "why": "the folder is one PLC"}
+    return {"version": 1, "sourceFolder": SOURCE, "plcs": [{"name": "PLC_1", "folder": "PLC_1"}], "why": "new"}
+
+
+def _check_name(name):
+    if not name or name != name.strip(" .") or any(c in '<>:"/\\|?*' or ord(c) < 32 for c in name):
+        raise ValueError(f'"{name}" cannot be the name of a PLC and its folder')
+
+
+def create(root, names=None):
+    """Writes the project file of a folder that has none: as proposed, or with one new folder per name."""
+    if read(root) is not None:
+        raise ValueError(f"{PROJECT} is there already")
+    data = propose(root)
+    if names:
+        new = data["why"] == "new"
+        data = {"version": 1, "sourceFolder": SOURCE if new else data["sourceFolder"],
+                "plcs": [{"name": n, "folder": n} for n in names]}
+    data.pop("why", None)
+    for plc in data["plcs"]:
+        _check_name(plc["name"])
+        (Path(root) / data["sourceFolder"] / plc["folder"]).mkdir(parents=True, exist_ok=True)
+    return _write(root, data)
+
+
+def _write(root, data):
+    """Saves what was changed, unless it would not be read again."""
+    path = Path(root) / PROJECT
+    before = path.read_bytes() if path.is_file() else None
+    _save(root, data)
+    try:
+        return read(root)
+    except ValueError:
+        path.unlink() if before is None else path.write_bytes(before)
+        raise
+
+
+def _editable(root):
+    found = read(root)
+    if found is None:
+        raise ValueError(f"there is no {PROJECT} yet: set up the project file first")
+    return found
+
+
+def _entry(data, name):
+    found = next((p for p in data["plcs"] if p["name"] == name), None)
+    if found is None:
+        raise ValueError(f"no PLC {name}; there are: {', '.join(p['name'] for p in data['plcs'])}")
+    return found
+
+
+def add_plc(root, name):
+    _check_name(name)
+    data = _editable(root)
+    if any(not Path(p["folder"]).parts for p in data["plcs"]):
+        raise ValueError(f"{data['plcs'][0]['name']} uses the whole folder: move its sources into a subfolder, and say "
+                         f"which in {PROJECT}, before adding another PLC")
+    data["plcs"].append({"name": name, "folder": name})
+    found = _write(root, data)
+    (Path(root) / data["sourceFolder"] / name).mkdir(parents=True, exist_ok=True)
+    return found
+
+
+def set_address(root, name, address):
+    data = _editable(root)
+    _entry(data, name).setdefault("bridge", {})["address"] = address
+    return _write(root, data)
+
+
+def reference_to(root, folder):
+    """How a library folder is written down: so that the project file works on another PC too, where it can."""
+    folder, root = Path(folder).resolve(), Path(root).resolve()
+    own = own_library()
+    if own and own.resolve() in folder.parents:
+        return OWN + folder.relative_to(own.resolve()).as_posix()
+    try:
+        common = Path(os.path.commonpath([folder, root]))
+    except ValueError:  # another drive
+        return folder.as_posix()
+    return Path(os.path.relpath(folder, root)).as_posix() if len(common.parts) > 1 else folder.as_posix()
+
+
+def add_library(root, folder, plc=None):
+    """Lists a folder (or "library:<folder>") as a library of every PLC, or of one."""
+    data, root = _editable(root), Path(root)
+    path = library_path(root, folder)
+    if not path.is_dir():
+        raise ValueError(f"{path} is not a folder")
+    if not _holds_sources(path):
+        raise ValueError(f"no source files in {path}")
+    real = path.resolve()
+    for p in data["plcs"]:
+        own = (root / data["sourceFolder"] / p["folder"]).resolve()
+        if real == own or own in real.parents or real in own.parents:
+            raise ValueError(f"{path} and the folder of {p['name']} lie inside each other: its files are in the program already")
+    where = _entry(data, plc) if plc else data
+    for one in libraries(root, data):
+        other = one["path"].resolve()
+        if (one["plc"] in (None, plc) or plc is None) and (real == other or real in other.parents or other in real.parents):
+            raise ValueError(f"{one['reference']} is listed already" + (f" at {one['plc']}" if one["plc"] else ""))
+    where.setdefault("libraries", []).append(reference_to(root, path))
+    return _write(root, data)
+
+
+def remove_library(root, reference, plc=None):
+    """Takes a library off the list. Its files are not touched."""
+    data = _editable(root)
+    where = _entry(data, plc) if plc else data
+    if reference not in where.get("libraries", []):
+        raise ValueError(f"{reference} is not listed" + (f" at {plc}" if plc else ""))
+    where["libraries"].remove(reference)
+    if not where["libraries"]:
+        del where["libraries"]
+    return _write(root, data)
+
+
+def own_library():
+    """plc-coding's library folder, or None (sclang on its own has none)."""
+    here = Path(__file__).resolve().parents
+    asked = os.environ.get("PLC_LIBRARY", "").strip()
+    for folder in ([Path(asked)] if asked else []) + [here[2] / "library", here[min(3, len(here) - 1)] / "workbench" / "library"]:
+        if folder.is_dir():
+            return folder
+    return None
+
+
+def library_path(root, reference):
+    reference = str(reference).replace("\\", "/") if os.name == "nt" or "/" not in str(reference) else str(reference)
+    if reference.startswith(OWN):
+        return (own_library() or Path(root) / "library") / reference[len(OWN):].strip("/")
+    return Path(os.path.normpath(Path(root) / Path(reference).expanduser()))
+
+
+def libraries(root, data=None):
+    """[{"reference", "name", "path", "plc": None for every PLC}]; the names are unique."""
+    data = data or read(root) or {"plcs": []}
+    found, names = [], set()
+    for plc, listed in [(None, data.get("libraries", [])), *((p["name"], p.get("libraries", [])) for p in data["plcs"])]:
+        for reference in listed:
+            path = library_path(root, reference)
+            seen = next((f["name"] for f in found if f["path"] == path), None)  # listed at two PLCs: one library
+            name, number = seen or path.name, 1
+            while not seen and name.lower() in names:
+                number += 1
+                name = f"{path.name}~{number}"
+            names.add(name.lower())
+            found.append({"reference": reference, "name": name, "path": path, "plc": plc})
+    return found
+
+
+def project_of(path):
+    """(root, content) of the project a file or folder belongs to, or None."""
+    for folder in (Path(path), *Path(path).parents):
+        if (folder / PROJECT).is_file():
+            try:
+                return folder, read(folder)
+            except ValueError:
+                return None
+    return None
+
+
+def libraries_of(folder):
+    """The libraries of the program in a folder: a PLC's own folder, or the root of a project with one PLC.
+    None for any other folder, such as a copy of the sources kept inside the project."""
+    folder = Path(folder).resolve()
+    for root in (folder, *folder.parents):
+        if not (root / PROJECT).is_file():
+            continue
+        data = read(root)
+        plc = next((p for p in data["plcs"] if (root / data["sourceFolder"] / p["folder"]).resolve() == folder), None)
+        if plc is None and root == folder and len(data["plcs"]) == 1:
+            plc = data["plcs"][0]
+        return [f for f in libraries(root, data) if f["plc"] in (None, plc["name"])] if plc else None
+    return None
+
+
+def name_of(folder):
+    """The name of the PLC whose folder this is, or None."""
+    folder = Path(folder).resolve()
+    found = project_of(folder)
+    return next((p["name"] for p in found[1]["plcs"] if (found[0] / found[1]["sourceFolder"] / p["folder"]).resolve() == folder),
+                None) if found else None
+
+
+def libraries_under(folder):
+    """The library folders of the files in a folder, for looking names up: never fails."""
+    try:
+        mine = libraries_of(folder)
+        found = project_of(folder)
+        return [f["path"] for f in (mine if mine is not None else libraries(*found) if found else [])]
+    except (OSError, ValueError):
+        return []
 
 
 def source_of(root):
@@ -120,10 +353,26 @@ class Owners:
         return None
 
 
+def _not_its(near, mine):
+    """The libraries of the project that are listed at other PLCs only."""
+    found = project_of(near) if mine else None
+    if not found:
+        return []
+    try:
+        listed = libraries(*found)
+        its = {f["path"] for f in libraries_of(Path(*mine)) or []}
+    except ValueError:
+        return []
+    return [path.resolve() for path in {f["path"] for f in listed} - its]
+
+
 def visible(paths, near):
     """Of these files, those that a file at "near" may use: its own PLC's and the shared ones."""
     owners = Owners()
     mine = owners.of(near)
+    others = _not_its(near, mine)
+    if others:
+        paths = [p for p in paths if not any(folder in Path(p).resolve().parents for folder in others)]
     held = [(path, owners.of(path)) for path in paths]
     if mine is None and len({o for _, o in held if o}) < 2:
         return [path for path, _ in held]  # one PLC: nothing to keep apart

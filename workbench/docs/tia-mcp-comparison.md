@@ -65,7 +65,7 @@ PC), **docs** (a public source, section 7), **vendor** (TIA-MCP's claim), **unch
 | **PLCSIM Advanced API** 8.0 | read/write signals by name, single-step and time-synchronised modes, sync-point events, virtual time scale, power and memory reset, storage archive | list, start, stop only | simulation only; speed of single-step unknown | files |
 | **DCP (Npcap)** | scan, set IP and name, flash LED | scan | needs the adapter on the machine network | used (scan) |
 | **`sclang` parser and LSP** | offline checks, outline, go to definition | yes | SCL, DB, UDT only; TIA's compiler has the last word | used |
-| **MCP** | agents call our functions | no (only `tia serve` JSON and the LSP plugin) | needs write rules first | - |
+| **MCP** | agents call our functions | yes since 0.41.0: 10 tools (check, test, simulate, profile, read, compile), none that pushes or loads | needs write rules first | - |
 | **Web UI** (webmon) | project viewer, editors, watch, trends, progress | yes | local use, no user accounts | used |
 | **Simulator** (`conveyor-flow-simulator`) | 2D physics, 3D view, mock PLC, TCP/MQTT, its own MCP server | separate project | Pymunk, not MuJoCo; not connected to TIA projects | used (with AX) |
 | **MuJoCo / Isaac Sim** | contacts and joints / rendering, cameras, robots | MuJoCo not installed; Isaac Sim 5.1 on disk, unused | Isaac is heavy to start and to script | - |
@@ -171,7 +171,7 @@ is too slow or unstable, use the time-synchronised mode; if neither repeats, F11
 
 | Function | What it does | Why it is useful | Theirs | Ours |
 |---|---|---|---|---|
-| MCP server | agent calls the tools | agent does the work, person approves | Yes (607 tools; another page says 433) | No |
+| MCP server | agent calls the tools | agent does the work, person approves | Yes (607 tools; another page says 433) | Yes: 10 tools; none pushes or loads (0.41.0) |
 | In-TIA menu | hand the selected object to the AI | no retyping names | Yes (Add-In) | No |
 | Masking names and IPs | hide them from the model | customer confidentiality | Yes | No |
 | Local models | no cloud | data stays in the plant | Yes | - (any MCP client) |
@@ -185,6 +185,20 @@ objects. TIA-MCP claims all of these.
 **Their strengths:** safety rules for an agent, breadth, diagnosis, testing with reports, one installer.
 **Ours:** folder as source, offline checking, visible three-way compare and version gate, own code, no
 data sent to a vendor, a much stronger physics simulator to connect.
+
+### The side bar compared (0.40.0)
+
+From the vendors' screenshots and descriptions; none of their products was tried.
+
+| Product | How its screen is ordered | What we took |
+|---|---|---|
+| TIA MCP | a control centre: connection, write permission, plans waiting for approval | the state of each stage is on its header |
+| T-IA Connect | workplans whose phases are implemented, verified or blocked | verification as steps with a visible result |
+| AnyAutomation Studio | project tree beside editor and test bench; tests before Git | the project first, checks and tests before TIA |
+| TIA Portal | project tree, online actions on the PLC | one node per PLC, its actions on a right-click |
+
+Ours was ordered by technology (Folder, softplc, TIA Project, Online, Monitor, Bridge, Library). It now follows the
+work: **Project, Verify with PLC Proof, TIA Portal, PLC, Monitor**. A result is marked old once a source changes.
 
 ## 6. Notes on particular features
 

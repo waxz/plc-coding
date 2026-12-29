@@ -13,6 +13,11 @@ Three versions decide what happens: the file, the base, and what TIA holds now.
   project (after a backup) only if it then compiles without errors.
 
 Text is compared and stored with "\\n" line ends; TIA gets CRLF (see vscode_bridge.for_import).
+A library that plc-project.json lists for a PLC (sclang/plcs.py) is part of it: its files appear here as
+<source>/<PLC>/@library/<name>/..., which is only a name; they stay in the library's folder and are never written.
+What TIA made of a library file at the last push is its base, and the text that was sent is kept beside it
+(.tia-sync/sent), because TIA formats a source in its own way.
+
 The files are the source: a tag table is pushed like a block, and deleting a file deletes the
 object in TIA with the next push.
 """
@@ -31,6 +36,8 @@ ORDER = {".udt": 0, ".xml": 1, ".scl": 2, ".awl": 2, ".db": 3}  # types, tags, c
 STATE = ".tia-sync"
 DECLARATION = re.compile(r'^\s*(FUNCTION_BLOCK|FUNCTION|ORGANIZATION_BLOCK|DATA_BLOCK|TYPE)\s+"([^"]+)"', re.M)
 SUFFIX_OF = {"TYPE": ".udt", "DATA_BLOCK": ".db"}  # everything else is .scl
+LINK = "@library"
+APART = ("tia-project", "node_modules", "backups")  # beside a PLC's sources when its folder is the project's
 FOLDER = {"watch": "watch"}  # tia-source/<PLC>/watch/ for TIA's watch tables; other kinds take a plural
 
 
@@ -60,6 +67,14 @@ def split(text):
         found.append((match[1], match[2], text[at:stop].strip("\n") + "\n"))
         at = stop
     return found
+
+
+def declares(relative, text):
+    """[(kind, name in small letters)] of a source file, as the manifest has them."""
+    if relative.lower().endswith(".xml"):
+        kind = "block" if "/blocks/" in f"/{relative}" else "watch" if "/watch/" in f"/{relative}" else "tag"
+        return [(kind, Path(relative).stem.lower())]
+    return [("type" if word == "TYPE" else "block", name.lower()) for word, name, _ in split(text or "")]
 
 
 def stable(xml):
@@ -97,13 +112,45 @@ class Folder:
             self.manifest = json.loads((self.state / "manifest.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             self.manifest = {"device": "", "objects": {}}  # relative path -> {"name", "kind"}
+        self.prefix = "" if self.source == "." else self.source + "/"
+        model = plcs.read(self.root) or {"plcs": []}
+        self.folders = {p["name"]: "/".join(Path(p["folder"].replace("\\", "/")).parts) for p in model["plcs"]}
+        self.linked = {}  # relative path -> the library's file
+        for name, folder in self.folders.items():
+            for library in plcs.libraries_of(self.root / self.source / folder) or []:
+                if not library["path"].is_dir():
+                    raise ValueError(f"the library {library['reference']} is not there ({library['path']}): see {plcs.PROJECT}")
+                for file in sorted(library["path"].rglob("*")):
+                    inner = file.relative_to(library["path"]).as_posix()
+                    if file.is_file() and pushable(inner):
+                        self.linked[f"{self.of(name)}{LINK}/{library['name']}/{inner}"] = file
+
+    def of(self, device):
+        """Where a PLC's files are: "tia-source/PLC_1/", or "" when they are the whole folder."""
+        inner = self.folders.get(device, safe(device))
+        return self.prefix + (inner + "/" if inner else "")
+
+    def local(self, relative):
+        """The text of a file as it is compared. A library file that is as it was sent counts as what TIA made of it."""
+        text = read(self.inside(relative))
+        if relative in self.linked and text is not None and text == read(self.state / "sent" / relative):
+            made = read(self.base(relative))
+            return text if made is None else made
+        return text
+
+    def sent(self, relative):
+        if relative in self.linked:
+            write(self.state / "sent" / relative, read(self.linked[relative]))
 
     def save(self):
         write(self.state / "manifest.json", json.dumps(self.manifest, indent=1, sort_keys=True))
 
     # one record for the whole folder: an object's PLC is the folder it lies in, tia-source/<PLC>/
     def plc_of(self, relative):
-        parts = relative[len(self.source) + 1:].split("/") if relative.startswith(self.source + "/") else []
+        for name in sorted(self.folders, key=lambda n: -len(self.folders[n])):
+            if relative.startswith(self.of(name)):
+                return name
+        parts = relative[len(self.prefix):].split("/") if relative.startswith(self.prefix) else []
         if len(parts) < 2:
             return self.manifest["device"]
         known = self.manifest.get("devices", {})
@@ -111,10 +158,12 @@ class Folder:
 
     def devices(self):
         """The PLCs that have been pulled into the folder."""
-        held = {self.plc_of(r) for r in self.manifest["objects"] if r.startswith(self.source + "/")}
+        held = {self.plc_of(r) for r in self.manifest["objects"] if r.startswith(self.prefix)}
         return sorted(held | ({self.manifest["device"]} - {""}))
 
     def inside(self, relative):
+        if relative in self.linked:
+            return self.linked[relative]
         path = (self.root / relative).resolve()
         if self.root not in path.parents:
             raise ValueError(f"{relative} is outside the folder")
@@ -149,11 +198,15 @@ class Folder:
             raise ValueError(f"{file.name} declares no block or data type")
         known = {(o["kind"], o["name"].lower()): relative for relative, o in self.manifest["objects"].items()
                  if self.plc_of(relative) == device}
+        shared = {key: r for r, path in self.linked.items() if self.plc_of(r) == device for key in declares(r, read(path))}
         plan = []
         for keyword, name, body in blocks:
             kind = "type" if keyword == "TYPE" else "block"
-            relative = known.get((kind, name.lower())) or "/".join(
-                (self.source, safe(device), kind + "s", safe(name) + SUFFIX_OF.get(keyword, ".scl")))
+            relative = shared.get((kind, name.lower())) or known.get((kind, name.lower())) or "/".join(
+                (*self.of(device).strip("/").split("/"), kind + "s", safe(name) + SUFFIX_OF.get(keyword, ".scl")))
+            relative = relative.lstrip("/")
+            if relative in self.linked:
+                raise ValueError(f"{device} has {name} from its shared library {relative.split(LINK + '/')[-1].split('/')[0]} already: a copy would be a second one")
             plan.append((relative, body, read(self.inside(relative))))
         differing = [relative for relative, body, there in plan if there is not None and there != body]
         if differing and not overwrite:
@@ -177,6 +230,9 @@ class Folder:
         theirs = read(self.state / "theirs" / relative)
         if theirs is None:
             raise ValueError(f"{relative} is not in conflict")
+        if take_theirs and relative in self.linked:
+            raise ValueError(f"{self.linked[relative]} belongs to a library that other programs may use: change it there by hand, "
+                             "or keep your file and push it")
         if take_theirs:
             write(self.inside(relative), theirs)
         write(self.base(relative), theirs)
@@ -185,17 +241,19 @@ class Folder:
     def changed(self):
         """Files that differ from their base, and new ones: what a push would send."""
         found = []
-        for path in sorted((self.root / self.source).rglob("*")):
-            if path.is_file():
-                relative = self.relative(path)
+        top = self.root / self.source
+        for path in sorted(top.rglob("*")):
+            inner = path.relative_to(top).parts
+            if path.is_file() and not (self.source == "." and (inner[0] in APART or any(p.startswith(".") for p in inner))):
+                relative = self.prefix + "/".join(inner)
                 if pushable(relative) and not alike(read(path), read(self.base(relative))):
                     found.append(relative)
-        return found
+        return found + [r for r in self.linked if not alike(self.local(r), read(self.base(r)))]
 
     def deleted(self):
         """Files that were pulled and are gone: a push deletes what they held."""
-        return sorted(r for r in self.manifest["objects"] if r.startswith(self.source + "/") and pushable(r)
-                      and not (self.root / r).exists() and self.base(r).is_file())
+        return sorted(r for r in self.manifest["objects"] if r.startswith(self.prefix) and pushable(r)
+                      and not self.inside(r).exists() and self.base(r).is_file())
 
 
 def move_source(root, wanted):
@@ -332,7 +390,17 @@ def export_batch(plc, listed, work, say):
 def merge(folder, relative, theirs, report):
     """Brings one object's TIA text into the folder."""
     local_path, base_path = folder.inside(relative), folder.base(relative)
-    local, base = read(local_path), read(base_path)
+    local, base = folder.local(relative), read(base_path)
+    if relative in folder.linked:  # it is not ours to change: TIA's version is noted, never written over it
+        if base is None and local == read(folder.state / "sent" / relative):
+            base = local = theirs  # the project was just made from it
+        if not alike(local, theirs):
+            if alike(base, theirs):
+                report["kept"].append(relative)
+                return
+            write(folder.state / "theirs" / relative, theirs)
+            report["conflicts"].append(relative)
+            return
     if local is None and base is not None and alike(base, theirs):
         report["kept"].append(relative)  # deleted here only: do not bring it back
         return
@@ -359,12 +427,18 @@ def exported(tia, folder, device, say, work=None):
     name = device_name(tia, device)
     plc = tia.plc(name)
     known = {(o["kind"], o["name"].lower()): relative for relative, o in folder.manifest["objects"].items()
-             if relative.startswith(f"{folder.source}/{safe(name)}/")}
+             if relative.startswith(folder.of(name))}
+    for relative in folder.linked:  # a library's block, unless the PLC has a file of its own for it
+        if relative.startswith(folder.of(name)):
+            for kind, declared in declares(relative, read(folder.linked[relative])):
+                mine = known.get((kind, declared))
+                if not mine or not folder.inside(mine).is_file():
+                    known[kind, declared] = relative
     used = set()
 
     def place(kind, object_name, group, suffix):
         relative = known.get((kind, object_name.lower()))
-        parts = [folder.source, safe(name), FOLDER.get(kind, kind + "s"), *map(safe, filter(None, group.split("/")))]
+        parts = [*filter(None, folder.of(name).split("/")), FOLDER.get(kind, kind + "s"), *map(safe, filter(None, group.split("/")))]
         stem, number = safe(object_name), 1
         while not relative or relative.lower() in used:
             relative = "/".join([*parts, stem + (f"~{number}" if number > 1 else "") + suffix])
@@ -421,8 +495,8 @@ def pull(tia, root, device, say):
     folder = Folder(root)
     name, rows = exported(tia, folder, device, say)
     report = {key: [] for key in ("added", "updated", "kept", "conflicts", "skipped", "gone")}
-    own = f"{folder.source}/{safe(name)}/"
-    others = {r: o for r, o in folder.manifest["objects"].items() if r.startswith(folder.source + "/") and not r.startswith(own)}
+    own = folder.of(name)
+    others = {r: o for r, o in folder.manifest["objects"].items() if r.startswith(folder.prefix) and not r.startswith(own)}
     devices = {safe(d): d for d in [*folder.devices(), name]}
     seen = {}
     for row in rows:
@@ -495,7 +569,7 @@ def compare(tia, root, device, say):
     if not device and len(folder.devices()) > 1:  # never one of them unasked
         raise ValueError(f"the folder has several PLCs ({', '.join(folder.devices())}): set tiaScl.device to say which one")
     name, rows = exported(tia, folder, device or folder.manifest["device"] or None, say)
-    own = f"{folder.source}/{safe(name)}/"
+    own = folder.of(name)
     shutil.rmtree(folder.state / "compare", ignore_errors=True)
     found, seen = [], set()
     for row in rows:
@@ -505,7 +579,7 @@ def compare(tia, root, device, say):
             found.append({"file": relative, "name": row["name"], "kind": "block", "status": "skipped", "why": row["skipped"]})
             continue
         write(folder.state / "compare" / relative, row["text"])
-        local, base = read(folder.inside(relative)), read(folder.base(relative))
+        local, base = folder.local(relative), read(folder.base(relative))
         gone_here = local is None and base is not None
         status = (("deleted" if alike(base, row["text"]) else "both") if gone_here else
                   "only-tia" if local is None else "same" if alike(local, row["text"]) else
@@ -519,15 +593,16 @@ def compare(tia, root, device, say):
         else:
             noted.unlink(missing_ok=True)
         found.append({"file": relative, "name": row["name"], "kind": row["kind"], "status": status})
-    for relative in sorted(set(folder.changed()) | {r for r in folder.manifest["objects"] if r.startswith(folder.source + "/")}):
+    for relative in sorted(set(folder.changed()) | {r for r in folder.manifest["objects"] if r.startswith(folder.prefix)}):
         if relative.startswith(own) and relative not in seen and folder.inside(relative).is_file():
             status = "gone" if relative in folder.manifest["objects"] else "only-here"
             found.append({"file": relative, "name": Path(relative).stem, "kind": "block", "status": status})
     return {"rows": found}
 
 
-def push(tia, root, files, project, say, backup, overwrite=False):
+def push(tia, root, files, project, say, backup, overwrite=False, device=None):
     """overwrite: replace what TIA holds even if it changed there (the backup still has it).
+    device: only this PLC's files, when no files are named.
 
     Returns {"saved", "errors", "warnings", "findings", "conflicts"} for the changed files given.
     """
@@ -537,8 +612,19 @@ def push(tia, root, files, project, say, backup, overwrite=False):
     if not folder.manifest["device"]:
         raise ValueError("pull the project into this folder first")
     changed, deleted = set(folder.changed()), set(folder.deleted())
-    wanted = sorted({folder.relative(f) for f in files} if files else changed | deleted,
-                    key=lambda r: (order(r), r))
+    chosen = {folder.relative(f) for f in files} if files else {
+        r for r in changed | deleted if not device or folder.plc_of(r) == device}
+    # a block whose file was deleted because another file has it now (a shared library's, or the PLC's own again)
+    # is replaced, not deleted: the two files go together
+    replaced = {}  # new file -> the deleted one
+    gone = {(folder.plc_of(r), folder.manifest["objects"][r]["kind"], folder.manifest["objects"][r]["name"].lower()): r for r in deleted}
+    for relative in changed if gone else ():
+        for kind, name in declares(relative, read(folder.inside(relative)) or ""):
+            old = gone.get((folder.plc_of(relative), kind, name))
+            if old and (old in chosen or relative in chosen):
+                replaced[relative] = old
+                chosen |= {old, relative}
+    wanted = sorted(chosen, key=lambda r: (order(r), r))
     removed = [r for r in wanted if r in deleted]
     wanted = [r for r in wanted if r in changed]
     if not wanted and not removed:
@@ -548,6 +634,8 @@ def push(tia, root, files, project, say, backup, overwrite=False):
         held.setdefault(folder.plc_of(relative), []).append(relative)
     if len(held) > 1:
         raise ValueError("push one PLC at a time: " + ", ".join(f"{d} has {len(f)} file(s)" for d, f in sorted(held.items())))
+    if device and device not in held:
+        raise ValueError(f"these files belong to {next(iter(held))}, not to {device}")
     device = next(iter(held))
     plc = tia.plc(device)
     outcome = {"saved": False, "errors": 0, "warnings": 0, "findings": [], "conflicts": []}
@@ -563,6 +651,8 @@ def push(tia, root, files, project, say, backup, overwrite=False):
                     if theirs is not None:
                         write(folder.state / "theirs" / relative, theirs)
                     outcome["conflicts"].append(relative)
+            elif relative in replaced:
+                pass  # what TIA holds was looked at with the deleted file
             elif relative.lower().endswith(".xml"):  # a new tag table, or a new LAD/FBD block
                 kind = "block" if "/blocks/" in f"/{relative}" else "watch" if "/watch/" in f"/{relative}" else "tag"
                 if (kind, Path(relative).stem.lower()) in existing:
@@ -570,7 +660,8 @@ def push(tia, root, files, project, say, backup, overwrite=False):
             else:  # a new file must not silently replace a block that was not pulled from it
                 declared = [name for _, name, _ in split(read(folder.inside(relative)) or "")]
                 if len(declared) != 1:  # after a push the file is rewritten with its one block
-                    raise ValueError(f"{relative}: one block per file; send it to the TIA source to split it")
+                    raise ValueError(f"{folder.linked[relative]}: a library needs one block per file" if relative in folder.linked
+                                     else f"{relative}: one block per file; send it to the TIA source to split it")
                 if any((kind, declared[0].lower()) in existing for kind in ("block", "type")):
                     outcome["conflicts"].append(relative)
         if outcome["conflicts"] and not overwrite:
@@ -578,7 +669,7 @@ def push(tia, root, files, project, say, backup, overwrite=False):
         outcome["conflicts"] = []
 
         with backup(project, say) as guard:
-            _send(tia, plc, folder, wanted, removed, existing, work, say, outcome, guard, device)
+            _send(tia, plc, folder, wanted, removed, existing, work, say, outcome, guard, device, set(replaced.values()))
     return outcome
 
 
@@ -602,7 +693,7 @@ def current(plc, known, relative, work):
         return stable(read(Path(files[0]))) if files else None
 
 
-def _send(tia, plc, folder, wanted, removed, existing, work, say, outcome, guard, device):
+def _send(tia, plc, folder, wanted, removed, existing, work, say, outcome, guard, device, replaced=()):
     from tia import TiaError
     from vscode_bridge import begin_lines, findings, for_import, refused
     copies, sent = [], {}
@@ -612,7 +703,7 @@ def _send(tia, plc, folder, wanted, removed, existing, work, say, outcome, guard
         sent[relative] = read(copies[-1])
     for relative in removed:
         known = folder.manifest["objects"][relative]
-        if (known["kind"], known["name"].lower()) in existing:
+        if relative not in replaced and (known["kind"], known["name"].lower()) in existing:
             say(f"Deleting {known['name']} from the project…")
             getattr(plc, {"block": "blocks", "type": "types", "tag": "tags", "watch": "watch"}[known["kind"]]).delete(known["name"])
     for relative, copy in zip(wanted, copies):
@@ -657,7 +748,10 @@ def _send(tia, plc, folder, wanted, removed, existing, work, say, outcome, guard
             continue
         text = current(plc, known, relative, work)  # as TIA formats it
         if read(folder.inside(relative)) == sent[relative]:
-            write(folder.inside(relative), text)
+            if relative in folder.linked:
+                folder.sent(relative)
+            else:
+                write(folder.inside(relative), text)
         else:  # edited while TIA compiled: that edit stays, as a change that is not pushed yet
             outcome.setdefault("edited", []).append(relative)
             say(f"{relative} was edited during the push: the edit is kept, and not in TIA yet")

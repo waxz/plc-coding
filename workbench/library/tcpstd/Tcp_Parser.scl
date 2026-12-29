@@ -1,0 +1,244 @@
+FUNCTION_BLOCK "Tcp_Parser"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// Frames of any "Tcp_typeFormat" out of a TCP byte stream. TCP keeps the order of the bytes, not the borders of
+// the messages: one TRCV may bring half a frame, or three and the start of a fourth.
+//
+// A call takes the new bytes (newData) and gives at most one frame (frameReady for that call). Call it again in the
+// same cycle, with newData := FALSE, until frameReady is FALSE: at 250 frames a second and a 10 ms cycle several
+// arrive together.
+//
+// Bytes that start no valid frame are dropped one at a time until one starts (a format without head bytes cannot be
+// found again that way: close the connection when badFrames counts). A frame longer than the buffer is stepped over.
+// Receive only while `ready`: the rest then waits in the TCP connection.
+   VAR_INPUT
+      newData : Bool;
+      rcvdLen : DInt;
+      timeout : Time := T#2S;   // an unfinished frame waits this long for its other bytes
+      reset : Bool;             // forgets what is kept: set it when a connection starts
+   END_VAR
+
+   VAR_OUTPUT
+      frameReady : Bool;
+      payloadLen : DInt;
+      frameType : Byte;
+      node : Byte;
+      ready : Bool;             // room for a whole chunk
+      pending : DInt;           // bytes kept
+      framesOk : UDInt;
+      badFrames : UDInt;        // a length, CRC or tail that is wrong
+      skippedFrames : UDInt;    // too long for the buffer
+      droppedBytes : UDInt;
+   END_VAR
+
+   VAR_IN_OUT
+      format : "Tcp_typeFormat";
+      chunk : "Tcp_typeBuffer";
+      payload : "Tcp_typeBuffer";
+   END_VAR
+
+   VAR
+      statFramesOk : UDInt;
+      statBadFrames : UDInt;
+      statSkippedFrames : UDInt;
+      statDroppedBytes : UDInt;
+      statPayloadLen : DInt;
+      statType : Byte;
+      statNode : Byte;
+      acc : Array[0..4095] of Byte;
+      head : DInt;              // the first byte not used yet
+      fill : DInt;              // after the last byte kept
+      skip : DInt;              // bytes still to come of a frame that is stepped over
+      cut : Bool;               // the start of an over-long line was dropped: its end is no frame
+      waiting : TON_TIME;
+      waitPulse : Bool;
+   END_VAR
+
+   VAR_TEMP
+      i : DInt;
+      n : DInt;
+      len : DInt;
+      total : DInt;
+      endAt : DInt;             // after the payload
+      size : UDInt;
+      crc : Word;
+      good : Bool;
+      searching : Bool;
+   END_VAR
+
+   VAR CONSTANT
+      ACC_SIZE : DInt := 4096;
+      CHUNK_SIZE : DInt := 2048;
+   END_VAR
+
+BEGIN
+   #frameReady := FALSE;
+   IF #reset THEN
+      #head := 0;
+      #fill := 0;
+      #skip := 0;
+      #cut := FALSE;
+   END_IF;
+
+   // 1. the new bytes go behind those kept
+   IF #newData AND #rcvdLen > 0 THEN
+      IF #head > 0 THEN
+         FOR #i := #head TO #fill - 1 DO
+            #acc[#i - #head] := #acc[#i];
+         END_FOR;
+         #fill := #fill - #head;
+         #head := 0;
+      END_IF;
+      #n := MIN(IN1 := #rcvdLen, IN2 := #CHUNK_SIZE);
+      IF #fill + #n > #ACC_SIZE THEN       // the caller did not wait for ready
+         #statDroppedBytes += DINT_TO_UDINT(#fill);
+         #fill := 0;
+         #skip := 0;
+      END_IF;
+      FOR #i := 0 TO #n - 1 DO
+         #acc[#fill + #i] := #chunk.data[#i];
+      END_FOR;
+      #fill := #fill + #n;
+   END_IF;
+
+   // 2. the next frame
+   #searching := #format.headerLen + #format.tailLen > 0;
+   WHILE #searching DO
+      IF #skip > 0 THEN
+         #n := MIN(IN1 := #skip, IN2 := #fill - #head);
+         #head := #head + #n;
+         #skip := #skip - #n;
+      END_IF;
+      // the head bytes, as far as they have come
+      #good := TRUE;
+      #n := MIN(IN1 := #format.headLen, IN2 := #fill - #head);
+      FOR #i := 0 TO #n - 1 DO
+         IF #acc[#head + #i] <> #format.head[#i] THEN
+            #good := FALSE;
+            EXIT;
+         END_IF;
+      END_FOR;
+      IF NOT #good THEN
+         #head += 1;
+         #statDroppedBytes += 1;
+      ELSIF #fill - #head < #format.headerLen OR #fill = #head THEN
+         #searching := FALSE;                 // the header is still on its way
+      ELSE
+         #len := -1;
+         IF #format.lengthAt >= 0 THEN
+            #size := 0;
+            FOR #i := 0 TO #format.lengthSize - 1 DO
+               IF #format.little THEN
+                  #n := #format.lengthAt + #format.lengthSize - 1 - #i;
+               ELSE
+                  #n := #format.lengthAt + #i;
+               END_IF;
+               IF #size < 16#100_0000 THEN    // more than that is no length anyway
+                  #size := #size * 256 + BYTE_TO_UDINT(#acc[#head + #n]);
+               END_IF;
+            END_FOR;
+            IF #size <= 16#FF_FFFF THEN
+               #len := UDINT_TO_DINT(#size) + #format.lengthAdd;
+            END_IF;
+            #good := #len >= 0 AND #len <= #format.maxPayload;
+         ELSIF #format.fixedLen > 0 THEN
+            #len := #format.fixedLen;
+         ELSE                                 // up to the tail
+            FOR #i := #head + #format.headerLen TO #fill - #format.tailLen DO
+               #good := TRUE;
+               FOR #n := 0 TO #format.tailLen - 1 DO
+                  IF #acc[#i + #n] <> #format.tail[#n] THEN
+                     #good := FALSE;
+                     EXIT;
+                  END_IF;
+               END_FOR;
+               IF #good THEN
+                  #len := #i - #head - #format.headerLen;
+                  EXIT;
+               END_IF;
+            END_FOR;
+            #good := TRUE;
+         END_IF;
+         #total := #format.headerLen + #len + #format.tailLen;
+         IF #format.crcFrom >= 0 THEN
+            #total := #total + 2;
+         END_IF;
+
+         IF NOT #good THEN                    // not a length: no frame starts here
+            #statBadFrames += 1;
+            #head += 1;
+            #statDroppedBytes += 1;
+         ELSIF #len < 0 THEN                  // a line without its end yet
+            IF #fill - #head >= #CHUNK_SIZE THEN
+               #n := #fill - #head - (#format.tailLen - 1);
+               #head := #head + #n;
+               #statDroppedBytes += DINT_TO_UDINT(#n);
+               #cut := TRUE;
+            END_IF;
+            #searching := FALSE;
+         ELSIF #len > #CHUNK_SIZE THEN
+            #statSkippedFrames += 1;
+            #skip := #total;
+         ELSIF #fill - #head < #total THEN
+            #searching := FALSE;              // the rest is still on its way
+         ELSE
+            #endAt := #head + #format.headerLen + #len;
+            IF #format.crcFrom >= 0 THEN
+               #crc := 16#FFFF;
+               FOR #i := #head + #format.crcFrom TO #endAt - 1 DO
+                  #crc := "Tcp_CrcStep"(crc := #crc, value := #acc[#i]);
+               END_FOR;
+               #good := #acc[#endAt] = WORD_TO_BYTE(SHR(IN := #crc, N := 8)) AND #acc[#endAt + 1] = WORD_TO_BYTE(#crc);
+            END_IF;
+            FOR #i := 0 TO #format.tailLen - 1 DO
+               IF #acc[#head + #total - #format.tailLen + #i] <> #format.tail[#i] THEN
+                  #good := FALSE;
+               END_IF;
+            END_FOR;
+            IF NOT #good THEN
+               #statBadFrames += 1;
+               #head += 1;
+               #statDroppedBytes += 1;
+            ELSIF #cut THEN
+               #cut := FALSE;
+               #statSkippedFrames += 1;
+               #head := #head + #total;
+            ELSE
+               FOR #i := 0 TO #len - 1 DO
+                  #payload.data[#i] := #acc[#head + #format.headerLen + #i];
+               END_FOR;
+               #statPayloadLen := #len;
+               IF #format.typeAt >= 0 THEN
+                  #statType := #acc[#head + #format.typeAt];
+               END_IF;
+               IF #format.nodeAt >= 0 THEN
+                  #statNode := #acc[#head + #format.nodeAt];
+               END_IF;
+               #statFramesOk += 1;
+               #frameReady := TRUE;
+               #head := #head + #total;
+               #searching := FALSE;
+            END_IF;
+         END_IF;
+      END_IF;
+   END_WHILE;
+
+   // 3. an unfinished frame that gets nothing new for too long: search on behind its first byte
+   #waiting(IN := #fill > #head AND NOT #newData AND NOT #frameReady AND NOT #waitPulse, PT := #timeout);
+   #waitPulse := #waiting.Q;
+   IF #waitPulse THEN
+      #statBadFrames += 1;
+      #statDroppedBytes += 1;
+      #head += 1;
+   END_IF;
+
+   #pending := #fill - #head;
+   #ready := #pending <= #ACC_SIZE - #CHUNK_SIZE;
+   #payloadLen := #statPayloadLen;
+   #frameType := #statType;
+   #node := #statNode;
+   #framesOk := #statFramesOk;
+   #badFrames := #statBadFrames;
+   #skippedFrames := #statSkippedFrames;
+   #droppedBytes := #statDroppedBytes;
+END_FUNCTION_BLOCK

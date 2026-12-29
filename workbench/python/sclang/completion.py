@@ -9,13 +9,14 @@ import re
 import xml.etree.ElementTree as ET
 
 from . import navigate
+from .check import COMMENT
 from .parser import ELEMENTARY, parse
 from .semantics import INSTANCES, NAMED, SIGNED, UNSIGNED, SYSTEM_STRUCTS, Checker
 
 # LSP's CompletionItemKind
 FUNCTION, FIELD, VARIABLE, CLASS, MODULE, KEYWORD, SNIPPET, CONSTANT, STRUCT = 3, 5, 6, 7, 9, 14, 15, 21, 22
 
-LEX = re.compile(r"""(?P<comment>//[^\n]*|\(\*.*?(?:\*\)|\Z))|(?P<string>'(?:\$.|[^'$\n])*'?)
+LEX = re.compile(rf"""(?P<comment>//[^\n]*|{COMMENT}|\(\*.*\Z)|(?P<string>'(?:\$.|[^'$\n])*'?)
     |(?P<local>\#(?:"[^"\n]*"?|\w*))|(?P<quoted>"[^"\n]*"?)|(?P<word>[A-Za-z_]\w*)|(?P<number>\d[\w.#]*)
     |(?P<symbol>:=|=>|\.\.|<=|>=|<>|\S)""", re.X | re.S)
 

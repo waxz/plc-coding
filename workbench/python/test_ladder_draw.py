@@ -7,7 +7,7 @@ from pathlib import Path
 
 from sclang.ladder_draw import drawing
 
-EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
+EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 
 
 def block(parts, wires, language="LAD"):
@@ -58,7 +58,7 @@ def network(data, n=0):
 
 class DrawingTests(unittest.TestCase):
     def test_the_example_conveyor(self):
-        found = drawing((EXAMPLES / "ladder" / "Conveyor.xml").read_bytes())["blocks"][0]["networks"]
+        found = drawing((EXAMPLES / "conveyor" / "blocks" / "Conveyor.xml").read_bytes())["blocks"][0]["networks"]
         self.assertEqual([{"||": [["NO #start"], ["NO #run"]]}, "NC #stop", "= #run"], short(found[0]["tree"]))
         self.assertEqual(["NO #run", "box TON", '= "Lamp"'], short(found[1]["tree"]))
         timer = found[1]["tree"]["items"][1]
@@ -99,7 +99,7 @@ class DrawingTests(unittest.TestCase):
         self.assertEqual(["open", '= "q"'], short(network(data)["tree"]))
 
     def test_every_element_says_where_it_is_in_the_xml(self):
-        found = drawing((EXAMPLES / "ladder" / "Conveyor.xml").read_bytes())["blocks"][0]["networks"][0]["tree"]
+        found = drawing((EXAMPLES / "conveyor" / "blocks" / "Conveyor.xml").read_bytes())["blocks"][0]["networks"][0]["tree"]
         coil = found["items"][-1]
         self.assertTrue(coil["line"] > 0 and coil["uid"] == "29")
 

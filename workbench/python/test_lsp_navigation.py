@@ -50,7 +50,7 @@ END_FUNCTION_BLOCK
                '<DataTypeName>Bool</DataTypeName><LogicalAddress>%I0.0</LogicalAddress><Name>Start</Name>'
                '</AttributeList></SW.Tags.PlcTag></ObjectList></SW.Tags.PlcTagTable></Document>'),
 }
-LAMP = (Path(__file__).resolve().parents[1] / "examples" / "bridge-test" / "blocks" / "Lamp.xml").read_text()
+LAMP = (Path(__file__).resolve().parents[2] / "examples" / "motor" / "blocks" / "Lamp.xml").read_text()
 
 
 class Navigation(unittest.TestCase):

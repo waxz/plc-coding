@@ -4,12 +4,13 @@ one output written in several places, absolute access into an optimized data blo
 import re
 
 from . import addresses
+from .check import COMMENT as BLOCK_COMMENT
 from .ladder import writes as ladder_writes
 
 OPTIMIZED = re.compile(r'(FUNCTION_BLOCK|DATA_BLOCK|FUNCTION|ORGANIZATION_BLOCK)\s+"([^"]+)"[^{]*?\{([^}]*)\}', re.S)
 ATTRIBUTE = re.compile(r"S7_Optimized_Access\s*:=\s*'(TRUE|FALSE)'", re.I)
 ABSOLUTE = re.compile(r'%DB(\d+)\.DB[XBWDL]\d+(?:\.\d)?|"([^"]+)"\.DB[XBWDL]\d+(?:\.\d)?|"([^"]+)"\.%DB[XBWDL]\d+(?:\.\d)?', re.I)
-COMMENT = re.compile(r"//[^\n]*|\(\*.*?\*\)", re.S)
+COMMENT = re.compile(rf"//[^\n]*|{BLOCK_COMMENT}", re.S)
 
 
 def mark_optimized(blocks, text):

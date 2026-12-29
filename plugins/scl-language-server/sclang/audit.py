@@ -52,6 +52,33 @@ def table_tags(path):
             for element in ET.parse(path).getroot().iter("SW.Tags.PlcTag")}
 
 
+def twice(entries):
+    """A block or data type that a PLC has from two places: its own files and a library, or two libraries."""
+    found = []
+    for where in entries:
+        folder = Path(*where)
+        try:
+            listed = plcs.libraries_of(folder)
+        except ValueError:
+            continue
+        if not listed:
+            continue
+        sources = [("", entries[where])]
+        for library in listed:
+            inside = library["path"].resolve()
+            sources.append((library["name"], [(path, b) for other, held in entries.items() for path, b in held
+                                              if inside in Path(path).resolve().parents]))
+        first = {}
+        for name, held in sources:
+            for path, block in held:
+                other = first.setdefault(block.name.lower(), (name, path, block))
+                if name != other[0]:  # said at the PLC's own file, which is the one to remove
+                    at, its = other[1:] if other[0] == "" else (path, block)
+                    found.append({"file": str(at), "line": its.pos[0], "column": its.pos[1], "severity": "error",
+                                  "message": f'"{its.name}" is in the library {name} too: {folder.name} can have only one of them'})
+    return found
+
+
 def audit(roots):
     """{"files": count, "findings": [{file, line, column, severity, message}]}"""
     workspace = Workspace(roots)
@@ -117,6 +144,7 @@ def audit(roots):
     for where, blocks in entries.items():
         if blocks:
             findings += writes.project_findings(blocks, workspace.symbols(blocks[0][0]))
+    findings += twice(entries)
     return {"files": count, "findings": findings}
 
 

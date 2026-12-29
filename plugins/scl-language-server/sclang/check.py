@@ -5,9 +5,19 @@ get in the way of correct code.
 """
 import re
 
-TOKEN = re.compile(r"""
-    (?P<space>\s+) | (?P<comment>//[^\n]* | \(\*.*?\*\) | /\*.*?\*/) | (?P<open>\(\* | /\*)
-  | (?P<attribute>\{(?:'(?:\$.|[^'$])*'|[^}'])*\})
+def nested_comment(depth=8):
+    """A pattern for "(* ... *)" with comments inside: TIA nests them, so the first "*)" need not be the end."""
+    plain = r"[^(*]|\((?!\*)|\*(?!\))"
+    pattern = rf"\(\*(?:{plain})*\*\)"
+    for _ in range(depth):
+        pattern = rf"\(\*(?:{plain}|{pattern})*\*\)"
+    return pattern
+
+
+COMMENT = nested_comment()
+TOKEN = re.compile(rf"""
+    (?P<space>\s+) | (?P<comment>//[^\n]* | {COMMENT} | /\*.*?\*/) | (?P<open>\(\* | /\*)
+  | (?P<attribute>\{{(?:'(?:\$.|[^'$])*'|[^}}'])*\}})
   | (?P<string>'(?:\$.|[^'$\n])*') | (?P<local>\#(?:"[^"\n]*"|\w+)) | (?P<quoted>"[^"\n]*")
   | (?P<badquote>['"]) | (?P<number>\d[\w\#.]*?(?=\.\.) | \d[\w\#.]*) | (?P<word>[^\W\d]\w*(?:\#[\w\#.\-:]+)?)
   | (?P<symbol>:= | => | <= | >= | <> | \.\. | \*\* | \+= | -= | \*= | /= | .)""", re.VERBOSE | re.DOTALL)
@@ -18,6 +28,7 @@ BLOCKS = {"FUNCTION_BLOCK", "FUNCTION", "ORGANIZATION_BLOCK", "DATA_BLOCK", "TYP
 SECTIONS = {"VAR", "VAR_INPUT", "VAR_OUTPUT", "VAR_IN_OUT", "VAR_TEMP"}
 STATEMENTS = {"IF": "THEN", "CASE": "OF", "FOR": "DO", "WHILE": "DO", "REPEAT": None, "STRUCT": None}
 REST_OF_LINE = {"REGION", "END_REGION", "TITLE", "AUTHOR", "FAMILY", "NAME"}
+ENDS = {"END_" + word for word in (*BLOCKS, *STATEMENTS, "VAR", "REGION")}  # another END_... is a name: a jump label, say
 SEPARATORS = {";", "THEN", "DO", "ELSE", "OF", "BEGIN", ":", "REPEAT", "UNTIL"}
 
 
@@ -88,13 +99,13 @@ def check(text, names=None, members=None):
         word = value.upper() if kind in ("word", "symbol") else ""
         following = stream[i + 1][1] if i + 1 < len(stream) else ""
         previous = stream[i - 1][1] if i else ""
-        if kind == "local":
+        if kind == "local" and previous != ".":  # TIA takes "DB".#member for "DB".member
             used.append((value[1:].strip('"'), line, column))
         if not body and kind in ("word", "quoted") and (following in (":", ",") or following.upper() == "AT"):
             declared.add(value.strip('"').lower())
             continue
         if previous == "." and kind == "word":
-            if word.startswith("END_") and line > stream[i - 1][2]:  # not a member: the name is still to be typed
+            if word in ENDS and line > stream[i - 1][2]:  # not a member: the name is still to be typed
                 report(stream[i - 1][2], stream[i - 1][3], 'a name is missing after "."')
             else:
                 word = ""  # a member, whatever it is called
@@ -129,7 +140,7 @@ def check(text, names=None, members=None):
             waiting = ("THEN", line, column)
         elif word == "REGION":
             opened.append((word, line, column))
-        elif word.startswith("END_"):
+        elif word in ENDS:
             wanted = SECTIONS if word == "END_VAR" else {word[4:]}
             if opened and opened[-1][0] in wanted:
                 opened.pop()
@@ -162,13 +173,15 @@ def check(text, names=None, members=None):
                 if since is not None and not (len(since) % 2 and all(v == "." for v in since[1::2])):
                     report(line, column, "';' is missing before this statement")
                 since = []
-            elif word in SEPARATORS or word.startswith("END_") or word == "REGION":
+            elif word in SEPARATORS or word in ENDS or word == "REGION":
                 since = None
             elif since is not None and word not in ("]", ")", "["):
                 since.append(value)
         if body and kind == "quoted" and names and previous != ".":
             name = value[1:-1]
-            if name.lower() not in names:
+            if previous in ("(", ",") and following in (":=", "=>"):
+                pass  # a parameter whose name is a keyword too: TIA writes it in quotes ("port" := 2000)
+            elif name.lower() not in names:
                 if following == "(":  # a call: no tag can be called, so with the whole project known it is no block
                     report(line, column, f'"{name}" is not a block of the project')
                 else:

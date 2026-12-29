@@ -5,7 +5,7 @@ from pathlib import Path
 from sclang import online
 from sclang.project import Workspace
 
-ROOT = Path(__file__).resolve().parents[2] / "softplc" / "examples" / "bridge-test"
+ROOT = Path(__file__).resolve().parents[2] / "examples" / "motor"
 
 
 class Online(unittest.TestCase):

@@ -1,4 +1,4 @@
-"""Builds a project from the sources in examples/source, compiles it and exports its blocks.
+"""Builds a project from the sources in samples/motor-source, compiles it and exports its blocks.
 
     python python/example.py C:\\Temp\\demo
 """
@@ -7,7 +7,7 @@ from pathlib import Path
 
 from tia import Tia
 
-SOURCES = Path(__file__).resolve().parent.parent / "examples" / "source"
+SOURCES = Path(__file__).resolve().parents[1] / "samples" / "motor-source"
 CPU = "OrderNumber:6ES7 511-1AK02-0AB0/V2.9"
 
 

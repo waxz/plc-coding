@@ -366,6 +366,36 @@ class FlowTests(unittest.TestCase):
                      "FOR #i := 0 TO 10 DO IF #i > 9 THEN EXIT; END_IF; #a[#i] := #n; END_FOR;"):
             self.assertEqual([], self.found(self.ARRAY, body, "i : Int;"), body)
 
+    def test_an_index_that_can_leave_the_array_is_said_before_it_runs(self):
+        for body, said in (
+                ("FOR #i := 0 TO 9 DO #n := #a[#i + 1]; END_FOR;", "the loop takes the index from 1 to 10"),
+                ("FOR #i := 0 TO 9 DO #n := #a[#i - 1]; END_FOR;", "the loop takes the index from -1 to 8"),
+                ("FOR #i := 0 TO #TEN DO #a[#i] := #n; END_FOR;", "the loop takes i from 0 to 10"),
+                ("IF #n >= 0 AND #n <= 10 THEN #a[#n] := 1; END_IF;", "the condition lets n be 10"),
+                ("IF #n <= 10 THEN #a[#n] := 1; END_IF;", "the condition lets n be 10"),
+                ("WHILE #n <= 10 DO #a[#n] := 1; #n := #n + 1; END_WHILE;", "the condition lets n be 10"),
+                ("#n := 10; #a[#n] := 1;", "n is 10 here"), ("#a[#TEN] := #n;", "TEN is 10 here")):
+            text = (f"FUNCTION_BLOCK \"B\"\nVAR\n{self.ARRAY}\nEND_VAR\nVAR_TEMP\ni : Int;\nEND_VAR\nVAR CONSTANT\nTEN : Int := 10;\n"
+                    f"END_VAR\nBEGIN\n{body}\n#i := #TEN;\n#n := #i;\nEND_FUNCTION_BLOCK\n")
+            import sclang
+            found = [d for d in sclang.analyse(text) if "outside" in d["message"]]
+            self.assertEqual([f"{said}, outside #a [0..9]"], [d["message"] for d in found], body)
+            self.assertEqual(["warning"], [d["severity"] for d in found])
+
+    def test_an_index_kept_inside_some_other_way_is_quiet(self):
+        for body in ("IF #n >= 0 AND #n < 10 THEN #a[#n] := 1; END_IF;", "IF #n <= 10 AND #n <> 10 THEN #a[#n] := 1; END_IF;",
+                     "IF #n = 10 THEN #n := 0; ELSIF #n <= 10 THEN #a[#n] := 1; END_IF;",
+                     "IF #n > 9 THEN RETURN; END_IF; IF #n <= 10 THEN #a[#n] := 1; END_IF;",
+                     "IF #n <= 10 OR #n = 12 THEN #a[#n] := 1; END_IF;", "IF #n <= 10 THEN #n := #n - 1; #a[#n] := 1; END_IF;",
+                     '#n := 10; "Fix"(x := #n); #a[#n] := 1;', "#n := 10; REPEAT #n := #n - 1; #a[#n] := 1; UNTIL #n = 0 END_REPEAT;",
+                     "#n := 10; WHILE #n > 0 DO #n := #n - 1; #a[#n] := 1; END_WHILE;",
+                     "#n := 10; IF #a[1] = 2 THEN #n := 3; END_IF; #a[#n] := 1;",
+                     "#n := 10; FOR #i := 0 TO 3 DO #n := #n - 1; #a[#n] := 1; END_FOR;",
+                     "#n := 10; GOTO next; back: #a[#n] := 1; RETURN; next: #n := 1; GOTO back;",
+                     "FOR #i := 0 TO 9 DO IF #i < 9 THEN #a[#i + 1] := #n; END_IF; END_FOR;"):
+            found = [m for m in self.found(self.ARRAY, body, "i : Int;") if "outside" in m]
+            self.assertEqual([], found, body)
+
     def test_unused_variables_and_temporaries_read_first(self):
         self.assertEqual(["#spare is never used"], self.found("n : Int;", "#n := 1;", "spare : Int;"))
         found = self.found("n : Int;", "#n := #t;\n#t := 1;", "t : Int;")
@@ -386,6 +416,43 @@ class FlowTests(unittest.TestCase):
             found = audit([root])["findings"]
         self.assertEqual(1, len(found), found)
         self.assertIn('"Flag" (%M11.0) shares memory with "Total" (%MW10)', found[0]["message"])
+
+
+class RealProgramTests(unittest.TestCase):
+    """What TIA accepts in programs pulled from real projects: no false errors, and the real ones beside them stay."""
+
+    def errors(self, text):
+        import sclang
+        return [d["message"] for d in sclang.analyse(text) if d["severity"] == "error"]
+
+    def block(self, body, declare="n : Int;", more=""):
+        return self.errors(f'FUNCTION_BLOCK "B"\nVAR\n{declare}\nEND_VAR\n{more}\nBEGIN\n{body}\nEND_FUNCTION_BLOCK\n')
+
+    def test_nested_comments_hide_everything_in_them(self):
+        self.assertEqual([], self.block("(* old (* inner ] END_IF; *) #gone[20] := ; *)\n#n := 1;"))
+        self.assertNotEqual([], self.block("(* old (* inner *) *)\n#gone := 1;"))
+
+    def test_a_label_may_start_with_end(self):
+        self.assertEqual([], self.block("IF #n = 1 THEN GOTO END_STEP; END_IF;\n#n := 2;\nEND_STEP: ;"))
+        self.assertNotEqual([], self.block("IF #n = 1 THEN #n := 2;"))
+
+    def test_a_hash_before_a_member(self):
+        self.assertEqual([], self.block("#s.#x := 1;", "s : Struct x : Int; END_STRUCT;"))
+
+    def test_the_data_block_of_an_instruction(self):
+        for kind in ("IEC_TIMER", "TSEND", "R_TRIG"):
+            self.assertEqual([], self.errors(f'DATA_BLOCK "T"\n{{ S7_Optimized_Access := \'TRUE\' }}\nVERSION : 1.0\n{kind}\nBEGIN\nEND_DATA_BLOCK\n'))
+
+    def test_an_in_out_may_be_left_out_only_when_it_is_elementary(self):
+        inner = lambda type_: f'FUNCTION_BLOCK "I"\nVAR_IN_OUT\nio : {type_};\nEND_VAR\nBEGIN\nEND_FUNCTION_BLOCK\n'
+        call = 'FUNCTION_BLOCK "B"\nVAR\ni : "I";\nEND_VAR\nBEGIN\n#i();\nEND_FUNCTION_BLOCK\n'
+        self.assertEqual([], self.errors(inner("Int") + call))
+        self.assertEqual(1, len(self.errors(inner("Array[0..3] of Int") + call)))
+
+    def test_an_array_sized_by_a_constant(self):
+        size = "VAR CONSTANT\nSIZE : Int := 4;\nEND_VAR"
+        self.assertEqual([], self.block("#a[4] := 1;", "a : Array[1..#SIZE] of Int;", size))
+        self.assertIn("index 5 is outside #a [1..4]", self.block("#a[5] := 1;", "a : Array[1..#SIZE] of Int;", size))
 
 
 class VersionAndConflictTests(unittest.TestCase):
@@ -729,6 +796,13 @@ class SyncTests(unittest.TestCase):
 
 def block(name, value):
     return f'FUNCTION "{name}" : Void\nBEGIN\n   #x := {value};\nEND_FUNCTION\n'
+
+
+class QuotedParameters(unittest.TestCase):
+    def test_a_parameter_named_like_a_keyword(self):
+        from sclang.check import check
+        text = 'FUNCTION "A" : Void\nBEGIN\n   "B"(ip := 1, "port" := 2000);\n   "B"("port" => "nowhere");\nEND_FUNCTION\n'
+        self.assertEqual(['"nowhere" is not in the project'], [f["message"] if isinstance(f, dict) else f[2] for f in check(text, {"a", "b"})])
 
 
 if __name__ == "__main__":

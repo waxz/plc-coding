@@ -8,13 +8,12 @@ Run as "vscode_bridge.py watch --source URL [--root FOLDER]". JSON lines in: {"w
 {"source": {...}}, {"values": {...}, "errors": {...}, "t": seconds}, {"browse": [{name, type}]},
 {"error": why there is no connection}, {"message": what else went wrong}.
 
-"vscode_bridge.py watch-scan HOST..." looks for OPC UA servers on those hosts: {"result": {"found": [...]}}.
-
 Only softplc can be written here. A PLC is read only: a write to one waits for a person to confirm it, which the
 project viewer's watch table does, and this monitor doesn't.
 """
 import json
 import queue
+import re
 import sys
 import threading
 import time
@@ -45,35 +44,6 @@ def names_of(folder):
         return []
 
 
-PORTS = (4840, 4841, 4842)  # a PLC's and PLCSIM's, softplc's
-
-
-def scan(hosts, ports=PORTS, wait=0.6):
-    """[{url, label}] of the OPC UA servers that answer on the hosts given: no sweep of a network."""
-    import socket
-    from concurrent.futures import ThreadPoolExecutor
-
-    def probe(at):
-        host, port = at
-        try:
-            socket.create_connection((host, port), wait).close()
-        except OSError:
-            return None
-        url = f"opc.tcp://{host}:{port}"
-        try:
-            source = Direct(url)
-        except Exception:
-            return None
-        try:
-            return {"url": url, "label": f"{source.server or 'OPC UA server'} at {host}:{port}"}
-        finally:
-            source.close()
-
-    wanted = [(h, p) for h in dict.fromkeys(hosts) if h for p in ports]
-    with ThreadPoolExecutor(8) as pool:
-        return [found for found in pool.map(probe, wanted) if found]
-
-
 class Direct:
     """An OPC UA server reached from this machine."""
     period = 0.3
@@ -99,7 +69,7 @@ class Direct:
             servers = set()
         self.server = next(iter(servers), "")
         self.writable = servers == {SOFTPLC}
-        self.what = "softplc" if self.writable else "OPC UA server (read only here)"
+        self.what = "softplc" if self.writable else "OPC UA server (read only)"
 
     def read(self, names):
         return self.link.read(names)
@@ -161,19 +131,19 @@ class Bridged:
     def __init__(self, address):
         import tia
         if not tia.bridge_url():
-            raise ValueError("no bridge is set (TIA SCL: Set Bridge URL…)")
+            raise ValueError("no bridge is set (PLC Proof: Set Bridge URL…)")
         self.session = tia.bridge_session()
         self.plc = self.session.connect_plc("opcua", address)
-        self.what = f"PLC {address} through the bridge (read only here)"
+        self.what = f"PLC {address} through the bridge (read only)"
 
     def read(self, names):
         return self.plc.read(*names)
 
     def ping(self):
-        pass  # nothing to ask without a name
+        self.plc.read("ns=0;i=2258")  # the server's clock
 
     def browse(self):
-        raise ValueError("the bridge reads by name only: the list shows the folder's variables")
+        return None  # the bridge reads by name only
 
     def write(self, name, value):
         raise ValueError("a PLC is read only here: write it from the project viewer's watch table")
@@ -194,33 +164,70 @@ def open_source(url):
     raise ValueError(f"not a data source: {url!r}: opc.tcp://host:port, or bridge:PLC-address")
 
 
-def explain(error):
+def explain(error, url=""):
     """The error as the page shows it; a missing library with the command for the Python that runs this."""
     if isinstance(error, ModuleNotFoundError) and error.name == "asyncua":
         return (f'the Python library asyncua is missing. In a terminal:  & "{sys.executable}" -m pip install asyncua'
                 "  then press Connect" if sys.platform == "win32" else
                 f'the Python library asyncua is missing. In a terminal:  "{sys.executable}" -m pip install asyncua'
                 "  then press Connect")
+    if url.startswith("opc.tcp://") and (isinstance(error, ConnectionRefusedError) or "Connect call failed" in str(error)):
+        here = url.startswith(("opc.tcp://127.0.0.1", "opc.tcp://localhost"))
+        return f"nothing answers at {url}: " + ("start the simulation in the side bar" if here else
+                                                "is the PLC's OPC UA server on, and does this machine reach it? If only the "
+                                                "TIA PC reaches it, choose Bridge")
+    if "BadTooManySessions" in str(error):
+        return ("the PLC has no free OPC UA session: close other clients (Monitor pages, editors, UaExpert, an HMI), or allow more "
+                "in TIA Portal (the CPU's properties, OPC UA > Server > Options)")
+    if url.startswith("bridge:") and re.search(r"TimeoutError|ConnectionRefusedError|WinError (1225|10060|10061)|Connect call failed", str(error)):
+        return (f"{url[7:]} doesn't answer the bridge's PC over OPC UA: is the PLC on, a program with the OPC UA server "
+                "enabled loaded, and the address right?")
     return str(error) or type(error).__name__
 
 
+AGAIN = 15  # seconds until a name the PLC refused is asked for again (a download may bring it)
+SPEND = 1.0  # seconds of one round for finding which names are refused; the rest waits for the next round
+
+
 def read_each(source, names):
-    """(values, errors): all at once, or one by one when a name spoils the read."""
+    """(values, errors). One name the PLC does not know spoils a read of many: which one it is, is found by halves,
+    and remembered, so that the good names go on being read together. Over a bridge each read takes a while."""
     if not names:
         source.ping()  # a lost connection shows with an empty table too
         return {}, {}
-    try:
-        return dict(source.read(names)), {}
-    except Exception:
-        values, errors = {}, {}
-        for name in names:
-            try:
-                values[name] = source.read([name])[name]
-            except Exception as error:
-                errors[name] = str(error)[:200] or type(error).__name__
-        if not values:  # nothing answers: the connection, not a name
-            source.read(names[:1])
-        return values, errors
+    if not hasattr(source, "good"):
+        source.good, source.refused, source.unsure = set(), {}, []
+    begin, wanted = time.monotonic(), dict.fromkeys(names)
+    good = [n for n in wanted if n in source.good]
+    unsure = [g for g in ([n for n in group if n in wanted] for group in source.unsure) if g]
+    new = [n for n in wanted if n not in source.good and n not in source.refused and not any(n in g for g in unsure)]
+    again = [n for n in wanted if n in source.refused and source.refused[n][1] <= begin][:1]
+    values, checked, first = {}, False, True
+    # the good names with the new ones: one read when nothing is wrong
+    groups = [good + new] + unsure + [[n] for n in again] if not unsure else [good] + unsure + [new] + [[n] for n in again]
+    groups = [g for g in groups if g]
+    while groups and (first or time.monotonic() - begin < SPEND):
+        group, first = groups.pop(0), False
+        try:
+            values.update(source.read(group))
+            checked = True  # it answers: what fails after this is a name
+            source.good.update(group)
+            for name in group:
+                source.refused.pop(name, None)
+        except Exception as error:
+            if not checked:
+                source.ping()  # raises when it is the connection, not a name
+                checked = True
+            source.good.difference_update(group)
+            if len(group) == 1:
+                source.refused[group[0]] = (str(error)[:200] or type(error).__name__, time.monotonic() + AGAIN)
+            elif good and new and group == good + new:
+                source.good.update(good)
+                groups[:0] = [good, new]
+            else:
+                groups += [group[:len(group) // 2], group[len(group) // 2:]]
+    source.unsure = [g for g in groups if not (len(g) == 1 and g[0] in source.refused)]
+    return values, {n: source.refused[n][0] for n in wanted if n in source.refused}
 
 
 def run(url, root, commands=None, out=None, opener=open_source):
@@ -237,8 +244,9 @@ def run(url, root, commands=None, out=None, opener=open_source):
         inbox.put(None)
 
     threading.Thread(target=listen, daemon=True).start()
+    offered = names_of(root) if root else []
     if root:
-        emit(names=names_of(root))
+        emit(names=offered)
     watched, source, started, said = [], None, time.monotonic(), None
     while True:
         try:
@@ -267,7 +275,11 @@ def run(url, root, commands=None, out=None, opener=open_source):
                     emit(written={"name": name, "error": str(error)[:200] or type(error).__name__})
             if "browse" in command:
                 try:
-                    emit(browse=source.browse())
+                    there = source.browse()
+                    if there is not None:
+                        emit(browse=there)  # else the page keeps the folder's names
+                    elif not offered:
+                        emit(message="the bridge reads by name only: open the PLC's sources to choose from a list, or type a name")
                 except Exception as error:
                     emit(message=str(error) or type(error).__name__)
             if not inbox.empty():
@@ -278,8 +290,8 @@ def run(url, root, commands=None, out=None, opener=open_source):
             if source is not None:
                 source.close()
                 source = None
-            if explain(error) != said:  # once, not at every retry
-                said = explain(error)
+            if explain(error, url) != said:  # once, not at every retry
+                said = explain(error, url)
                 emit(error=said)
     if source is not None:
         source.close()

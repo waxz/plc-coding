@@ -11,12 +11,13 @@ from pathlib import Path
 
 from sclang.audit import audit
 
-SRC = Path(__file__).resolve().parents[1] / "examples"
+SRC = Path(__file__).resolve().parents[2] / "examples"
+SAMPLES = Path(__file__).resolve().parents[1] / "samples" / "motor-source"
 base = {
- "Motor.scl": (SRC / "source/Motor.scl").read_text(encoding="utf-8"),
- "Types.udt": (SRC / "source/Types.udt").read_text(encoding="utf-8"),
- "Motor_DB.db": (SRC / "source/Motor_DB.db").read_text(encoding="utf-8"),
- "IO.xml": (SRC / "monitor/IO.xml").read_text(encoding="utf-8"),
+ "Motor.scl": (SAMPLES / "Motor.scl").read_text(encoding="utf-8"),
+ "Types.udt": (SAMPLES / "Types.udt").read_text(encoding="utf-8"),
+ "Motor_DB.db": (SAMPLES / "Motor_DB.db").read_text(encoding="utf-8"),
+ "IO.xml": (SRC / "monitor/tags/IO.xml").read_text(encoding="utf-8"),
  "Scale.scl": '''FUNCTION "Scale" : Real
 { S7_Optimized_Access := 'TRUE' }
 VERSION : 0.1

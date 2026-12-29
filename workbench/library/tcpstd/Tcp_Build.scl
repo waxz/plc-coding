@@ -1,0 +1,77 @@
+FUNCTION "Tcp_Build" : DInt
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// A payload into a frame of the format. Returns the frame's length for sendLen, or 0 when it does not fit
+// (the buffer's 2048 bytes, the format's maxPayload or fixedLen).
+   VAR_INPUT
+      frameType : Byte;    // written where the format has a type
+      node : Byte;         // written where the format has a node
+      payloadLen : DInt;
+   END_VAR
+
+   VAR_IN_OUT
+      format : "Tcp_typeFormat";
+      payload : "Tcp_typeBuffer";
+      frame : "Tcp_typeBuffer";
+   END_VAR
+
+   VAR_TEMP
+      i : DInt;
+      pos : DInt;
+      total : DInt;
+      crc : Word;
+   END_VAR
+
+BEGIN
+   #Tcp_Build := 0;
+   #total := #format.headerLen + #payloadLen + #format.tailLen;
+   IF #format.crcFrom >= 0 THEN
+      #total := #total + 2;
+   END_IF;
+   IF #payloadLen < 0 OR #payloadLen > #format.maxPayload OR #total > 2048 THEN
+      RETURN;
+   END_IF;
+   IF #format.fixedLen > 0 AND #payloadLen <> #format.fixedLen THEN
+      RETURN;
+   END_IF;
+   FOR #i := 0 TO #format.headerLen - 1 DO
+      #frame.data[#i] := 16#00;
+   END_FOR;
+   FOR #i := 0 TO #format.headLen - 1 DO
+      #frame.data[#i] := #format.head[#i];
+   END_FOR;
+   IF #format.nodeAt >= 0 THEN
+      #frame.data[#format.nodeAt] := #node;
+   END_IF;
+   IF #format.typeAt >= 0 THEN
+      #frame.data[#format.typeAt] := #frameType;
+   END_IF;
+   IF #format.lengthAt >= 0 THEN
+      CASE #format.lengthSize OF
+         1:
+            #frame.data[#format.lengthAt] := DINT_TO_BYTE(#payloadLen - #format.lengthAdd);
+         2:
+            "Tcp_PutWord"(pos := #format.lengthAt, value := DINT_TO_WORD(#payloadLen - #format.lengthAdd),
+                          little := #format.little, buffer := #frame);
+         4:
+            "Tcp_PutDWord"(pos := #format.lengthAt, value := DINT_TO_DWORD(#payloadLen - #format.lengthAdd),
+                           little := #format.little, buffer := #frame);
+      END_CASE;
+   END_IF;
+   FOR #i := 0 TO #payloadLen - 1 DO
+      #frame.data[#format.headerLen + #i] := #payload.data[#i];
+   END_FOR;
+   #pos := #format.headerLen + #payloadLen;
+   IF #format.crcFrom >= 0 THEN
+      #crc := 16#FFFF;
+      FOR #i := #format.crcFrom TO #pos - 1 DO
+         #crc := "Tcp_CrcStep"(crc := #crc, value := #frame.data[#i]);
+      END_FOR;
+      "Tcp_PutWord"(pos := #pos, value := #crc, little := FALSE, buffer := #frame);
+      #pos := #pos + 2;
+   END_IF;
+   FOR #i := 0 TO #format.tailLen - 1 DO
+      #frame.data[#pos + #i] := #format.tail[#i];
+   END_FOR;
+   #Tcp_Build := #total;
+END_FUNCTION

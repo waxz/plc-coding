@@ -58,7 +58,12 @@ OUC = {
     "TRCV_C": (("EN_R", "CONT", "LEN", "ADHOC", "CONNECT", "DATA", "ADDR", "COM_RST"), (),
                {"DONE": "Bool", "BUSY": "Bool", "ERROR": "Bool", "STATUS": "Word", "RCVD_LEN": "UDInt"}),
 }
+for _name in ("TSEND_C", "TRCV_C"):  # a static a program may read (TIA V21 compiles it): the connection it opened
+    OUC[_name][2]["S_CONID"] = "Word"
 INSTANCES.update(OUC)
+# the data types of the timers' and counters' instance DBs: the call names the instruction, "Timer_DB".TON(...)
+INSTANCES["IEC_TIMER"] = (("IN", "PT"), (), {"Q": "Bool", "ET": "Time"})
+INSTANCES["IEC_COUNTER"] = (("CU", "CD", "R", "LD", "PV"), (), {"QU": "Bool", "QD": "Bool", "Q": "Bool", "CV": "Int"})
 # function blocks of TIA that need an instance, besides the ones above whose parameters are known
 INSTANCE_ONLY = set(INSTANCES) | set("""PUT GET MB_CLIENT MB_SERVER MB_MASTER MB_SLAVE TUSEND TURCV RDREC WRREC RALRM
     TMAIL_C PID_COMPACT PID_3STEP PID_TEMP TCONSETTINGS IP_CONF""".split())
@@ -123,13 +128,49 @@ def assigned(nodes):
     return found
 
 
+def names_in(node):
+    """Upper-case names of the block's own variables anywhere in an expression."""
+    if isinstance(node, tuple) and node and node[0] == "ref":
+        return {node[1][1].upper()} | set().union(*(names_in(step) for step in node[2]))
+    if isinstance(node, (tuple, list)):
+        return set().union(*(names_in(part) for part in node))
+    return set()
+
+
+def given(node):
+    """Names that a call somewhere in this gets: an in-out or output may change them."""
+    if not isinstance(node, (tuple, list)):
+        return set()
+    if isinstance(node, tuple) and node and node[0] == "call":
+        return names_in(node[1:])
+    return set().union(*(given(part) for part in node))
+
+
+def limited(condition):
+    """What an AND of comparisons says of plain variables: ({NAME: [(operator, expression)]}, names it says more of)."""
+    if condition[0] == "bin" and condition[1] in ("AND", "&"):
+        (a, more_a), (b, more_b) = limited(condition[2]), limited(condition[3])
+        return {name: a.get(name, []) + b.get(name, []) for name in {**a, **b}}, more_a | more_b
+    if condition[0] == "bin" and condition[1] in TURNED:
+        operator, left, right = condition[1:4]
+        for name, sign, other in ((left, operator, right), (right, TURNED[operator], left)):
+            if name[0] == "ref" and not name[2] and literal(name) is None and name[1][1].upper() not in names_in(other):
+                if not names_in(other) or other[0] == "ref":
+                    return {name[1][1].upper(): [(sign, other)]}, names_in(other)
+    return {}, names_in(condition)
+
+
+TURNED = {"<": ">", "<=": ">=", ">": "<", ">=": "<=", "=": "="}
+
+
 class Checker:
     def __init__(self, symbols):
         self.symbols = symbols
         self.found = []
         self.current = None
         self.loops = 0
-        self.ranges = {}  # FOR counters whose every value is known here: name -> (low, high)
+        self.ranges = {}  # variables whose values are known here: name -> (low, high, why); None: not known
+        self.doubt = set()  # names an earlier IF looked at before it left: a later condition does not say it all
         self.folder = False  # whether blocks of other files are known (a project folder, not one file alone)
 
     def report(self, pos, message, severity="error"):
@@ -176,7 +217,7 @@ class Checker:
 
     # ---- blocks and statements ----
     def block_of(self, block):
-        self.current, self.loops = block, 0
+        self.current, self.loops, self.ranges, self.doubt = block, 0, {}, set()
         for name, pos in block.duplicates:
             self.report(pos, f"{name} is declared twice", "warning")
         self.declared_types(block)
@@ -194,22 +235,36 @@ class Checker:
         for node in nodes:
             kind = node[0]
             if kind in ("if", "case", "while"):  # what they hold runs only sometimes
-                outer, self.ranges = self.ranges, {}
+                outer = self.ranges
                 self.compound(node)
-                self.ranges = {} if any(f"'{word}'" in repr(node) for word in LEAVES) else outer
+                self.ranges = outer
+                if any(f"'{word}'" in repr(node) for word in LEAVES):
+                    self.ranges = {}
+                    self.doubt |= names_in(node[1])
+                self.forget(assigned([node]) | given(node))
                 continue
             if kind == "assign":
                 self.assignment(*node[1:4])
+                self.forget(assigned([node]) | given(node))
+                value = self.known(node[3]) if node[2] == ":=" and not self.current.jumps else None
+                if value and value[0] is not None and value[0] == value[1]:
+                    for target in node[1]:
+                        if target[0] == "ref" and not target[2] and target[1][0] != "quoted":
+                            self.ranges[target[1][1].upper()] = (value[0], value[0], "value")
             elif kind == "expr":
                 self.expression(node[1])
+                self.forget(given(node))
+            elif kind == "label":
+                self.ranges = {}
             elif kind == "for":
                 counter = self.expression(node[1])
                 if counter and counter[0] == "elem" and counter[1] not in INTEGERS:
                     self.report(node[1][3], f"a FOR counter is an integer, not {counter[1]}")
                 for limit in node[2]:
                     self.expression(limit)
-                outer = dict(self.ranges)
-                self.count(node)
+                changed = assigned([node]) | given(node[3]) | names_in(node[1])
+                outer = {name: found for name, found in self.ranges.items() if name not in changed}
+                self.count(node, outer)
                 self.loop(node[3])
                 self.ranges = outer
             elif kind in ("exit", "continue") and not self.loops:
@@ -217,29 +272,87 @@ class Checker:
 
     def compound(self, node):
         if node[0] == "if":
+            before, tested = self.ranges, set()
             for condition, body in node[1]:
+                self.ranges = before
                 self.condition(condition)
+                self.ranges = self.guarded(condition, before, tested)
+                tested |= names_in(condition)  # an ELSIF knows more of these than its own condition says
                 self.statements(body)
+            self.ranges = {}
             self.statements(node[2])
         elif node[0] == "case":
             self.expression(node[1])
+            self.ranges = {}
             self.statements(node[2])
         else:
+            repeat = getattr(node[3], "repeat", False)
+            before = {} if repeat else {n: r for n, r in self.ranges.items() if n not in assigned([node]) | given(node)}
+            self.ranges = {}
             self.condition(node[1])
+            self.ranges = {} if repeat else self.guarded(node[1], before, set())
             self.loop(node[2])
 
-    def count(self, node):
+    def forget(self, names):
+        if self.ranges and names:
+            self.ranges = {name: found for name, found in self.ranges.items() if name not in names}
+
+    def guarded(self, condition, before, tested):
+        """What is known where this condition holds: of the variables it compares with known values. Of the others
+        nothing, though before knew it: a condition may be how the program keeps clear of the last value."""
+        said, more = limited(condition)
+        found = {}
+        for name, limits in said.items():
+            if name in more or name in tested or name in self.doubt:
+                continue
+            low, high, _ = before.get(name, (None, None, ""))
+            for operator, other in limits:
+                value = self.known(other)
+                if not value or value[0] is None or value[0] != value[1]:
+                    low = high = None
+                    break
+                value = value[0]
+                if operator in (">", ">=", "="):
+                    value_low = value + (operator == ">")
+                    low = value_low if low is None else max(low, value_low)
+                if operator in ("<", "<=", "="):
+                    value_high = value - (operator == "<")
+                    high = value_high if high is None else min(high, value_high)
+            if (low is not None or high is not None) and (None in (low, high) or low <= high):
+                found[name] = (low, high, "condition")
+        return found
+
+    def known(self, node):
+        """The values an integer expression can have, as (low, high) with None for a side not known, or None."""
+        value = literal(node)
+        if value is not None:
+            return (value, value)
+        if node[0] == "ref" and not node[2] and node[1][0] != "quoted":
+            name = node[1][1].upper()
+            if name in self.ranges:
+                return self.ranges[name][:2]
+            constant = self.current.vars.get(name) if self.current else None
+            if constant is not None and constant.section == "CONSTANT" and constant.init and literal(constant.init) is not None:
+                return (literal(constant.init),) * 2
+        if node[0] == "bin" and node[1] in ("+", "-"):
+            a, b = self.known(node[2]), self.known(node[3])
+            if a and b:
+                b = b if node[1] == "+" else tuple(None if side is None else -side for side in b[::-1])
+                return tuple(None if None in pair else sum(pair) for pair in zip(a, b))
+        return None
+
+    def count(self, node, outer):
         """Notes the range of a FOR counter when its limits are numbers and the body leaves it alone."""
         _, counter, limits, body = node[:4]
-        values = [literal(limit) for limit in limits]
+        values = [found[0] if found and found[0] == found[1] else None for found in map(self.known, limits)]
         name = counter[1][1].upper()
-        self.ranges.pop(name, None)
+        self.ranges = dict(outer)
         if counter[2] or None in values or name in assigned(body):
             return
         first, last, step = values[0], values[1], values[2] if len(values) > 2 else 1
         if step and (last - first) * step >= 0:  # it runs at least once
             end = first + (last - first) // step * step
-            self.ranges[name] = (min(first, end), max(first, end))
+            self.ranges[name] = (min(first, end), max(first, end), "loop")
 
     def bounds(self, shown, ranges, indices):
         for index, limits in zip(indices, ranges):
@@ -249,11 +362,17 @@ class Checker:
             value, found, severity = literal(index), None, "error"  # TIA refuses it too
             if value is not None and not low <= value <= high:
                 found = f"index {value} is outside {shown} [{low}..{high}]"
-            elif value is None and index[0] == "ref" and not index[2] and index[1][1].upper() in self.ranges:
-                first, last = self.ranges[index[1][1].upper()]
-                if first < low or last > high:
+            elif value is None and self.known(index):
+                first, last = self.known(index)
+                if first is not None and first < low or last is not None and last > high:
                     severity = "warning"  # TIA compiles it: it fails when it runs
-                    found = f"the loop takes {index[1][1]} from {first} to {last}, outside {shown} [{low}..{high}]"
+                    why = self.ranges.get(index[1][1].upper(), ("", "", ""))[2] if index[0] == "ref" else "loop"
+                    name = index[1][1] if index[0] == "ref" else "the index"
+                    worst = last if last is not None and last > high else first
+                    found = (f"{name} is {worst} here" if first == last else
+                             f"the condition lets {name} be {worst}" if why == "condition" else
+                             f"the loop takes {name} from {first} to {last}" if None not in (first, last) else
+                             f"{name} can be {worst}") + f", outside {shown} [{low}..{high}]"
             if found:
                 self.report(position(index), found, severity)
 
@@ -435,6 +554,7 @@ class Checker:
         for n, step in enumerate(rest):
             if found and found[0] == "instance" and step[0] == "member" and step[1].upper() in INSTANCES \
                     and n + 1 < len(rest) and rest[n + 1][0] == "call":
+                found = ("instance", step[1].upper())
                 continue  # "#timer.TON(...)" is the same call as "#timer(...)"
             found, shown = self.step(found, step, shown)
         return found
@@ -523,7 +643,9 @@ class Checker:
                 self.report(pos, f"{name} is not an output: use :=")
             elif operator == ":=" and variable.section == "VAR_INPUT":
                 self.assignable(declared, actual, position(expression))
-        missing = [v.name for v in parameters if v.section in required and v.name.upper() not in given]
+        # an FB keeps an elementary in-out in its instance: TIA V21 compiles a call without it
+        missing = [v.name for v in parameters if v.section in required and v.name.upper() not in given
+                   and not (block.kind == "FB" and v.section == "VAR_IN_OUT" and isinstance(v.type, str))]
         if missing:
             self.report(step[2], f"the call of {shown} needs {', '.join(missing)}")
 

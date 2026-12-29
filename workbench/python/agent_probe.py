@@ -10,7 +10,7 @@ from sclang import lsp
 from sclang.project import Workspace
 
 WB = Path(__file__).resolve().parents[1]
-SOURCES = [WB / "library/tcpframe", WB / "examples/tcpframe/src", WB / "examples/bridge-test/src", WB / "examples/bridge-test/blocks"]
+SOURCES = [WB / "library/tcpframe", WB.parent / "examples/tcpframe/src", WB.parent / "examples/motor/src", WB.parent / "examples/motor/blocks"]
 TAGS = """<?xml version="1.0" encoding="utf-8"?><Document><SW.Tags.PlcTagTable ID="0"><AttributeList><Name>Default tag table</Name>
 </AttributeList><ObjectList><SW.Tags.PlcTag ID="1" CompositionName="Tags"><AttributeList><DataTypeName>Bool</DataTypeName>
 <LogicalAddress>%I0.0</LogicalAddress><Name>Start</Name></AttributeList></SW.Tags.PlcTag></ObjectList></SW.Tags.PlcTagTable></Document>"""

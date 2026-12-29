@@ -3,7 +3,7 @@ wrote them, and constant indices outside an array. Only what is certain enough i
 """
 from .check import tokens
 
-LEAVES = ("exit", "continue", "return")
+LEAVES = ("exit", "continue", "return", "goto")
 
 
 def literal(node):
@@ -127,7 +127,8 @@ class Temps:
 
 def temporaries(checker, block, stream, end):
     # a skipped statement may have written one, and an AT view writes under another name
-    if block.partial or any(value.upper() == "AT" and block.pos[0] <= line < end for kind, value, line, _ in stream
+    # and with a GOTO the order written is not the order run
+    if block.partial or block.jumps or any(value.upper() == "AT" and block.pos[0] <= line < end for kind, value, line, _ in stream
                             if kind == "word"):
         return
     Temps(checker, block).walk(block.body, set())

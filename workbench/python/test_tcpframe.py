@@ -15,7 +15,7 @@ import vscode_bridge
 
 HERE = Path(__file__).resolve().parent
 LIBRARY = HERE.parent / "library" / "tcpframe"
-DEMO = HERE.parent / "examples" / "tcpframe"
+DEMO = HERE.parents[1] / "examples" / "tcpframe"
 
 try:
     vscode_bridge.softplc_package()

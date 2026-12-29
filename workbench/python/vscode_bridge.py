@@ -126,6 +126,18 @@ def sources_under(root):
     return found
 
 
+def sources_of(root, device):
+    """The .scl files a compile's messages may be about: the PLC's own first (two PLCs may both have a "Main")."""
+    import project_sync
+    try:
+        folder = project_sync.Folder(root)
+        own = folder.of(device) if device else folder.prefix
+        first = sources_under(folder.root / own) + [f for r, f in folder.linked.items() if r.startswith(own) and f.suffix.lower() == ".scl"]
+    except (OSError, ValueError):
+        first = []
+    return first + sources_under(root)
+
+
 def run(arguments, say):
     """The result of one command."""
     import project_sync
@@ -136,6 +148,15 @@ def run(arguments, say):
         from sclang import plcs
         if arguments.source:
             return project_sync.move_source(arguments.root, arguments.source)
+        if arguments.propose:
+            return plcs.propose(arguments.root)
+        change = (plcs.create(arguments.root, arguments.name) if arguments.create else
+                  plcs.add_plc(arguments.root, arguments.add_plc) if arguments.add_plc else
+                  plcs.add_library(arguments.root, arguments.add_library, arguments.plc) if arguments.add_library else
+                  plcs.remove_library(arguments.root, arguments.remove_library, arguments.plc) if arguments.remove_library else
+                  plcs.set_address(arguments.root, arguments.plc, arguments.address) if arguments.address else None)
+        if change:
+            return {**change, "written": True}
         if arguments.write:
             found, written = plcs.write(arguments.root)
         else:
@@ -248,7 +269,7 @@ def run(arguments, say):
             if hasattr(tia, "download"):  # through the bridge: the project is on the TIA PC, so the backup is too
                 backup = lambda project, say: backups.on_the_pc(tia, project, say)  # noqa: E731
             return project_sync.push(tia, arguments.root, arguments.files, arguments.project, say, backup,
-                                     arguments.overwrite)
+                                     arguments.overwrite, arguments.device)
     files = [Path(arguments.file)] if arguments.command == "check" else []
     say("Starting TIA Portal and opening the project; nothing will be saved…")
     with tempfile.TemporaryDirectory() as work, session(arguments.project) as tia:
@@ -262,7 +283,7 @@ def run(arguments, say):
                 return {"errors": 1, "warnings": 0, "findings": found}
         say("Compiling…")
         result = plc.compile()
-    others = sources_under(arguments.root) if arguments.root else []
+    others = sources_of(arguments.root, arguments.device) if arguments.root else []
     found = findings(result["messages"], begin_lines(files + others))
     return {"errors": result["errors"], "warnings": result["warnings"], "findings": found,
             "messages": result["messages"]}
@@ -333,6 +354,10 @@ def softplc_package():
     raise ValueError("softplc not found: set SOFTPLC_PATH to the folder that holds the softplc package")
 
 
+NOTHING_RUNS = ("no program cycle or cyclic OB in this folder: the blocks load, but nothing runs each cycle (was Main "
+                "skipped by the pull? TIA exports no block that is not compiled)")
+
+
 def softplc(arguments, say):
     """The project folder run on this machine: check (what loads, one cycle) or test scripts in simulated time."""
     softplc_package()
@@ -345,18 +370,18 @@ def softplc(arguments, say):
             return instance.deploy(arguments.root, arguments.plc)
         return instance.load(arguments.root, arguments.plc)
     from softplc import compile as compiler, program, script
-    from softplc.__main__ import _settings
+    from softplc.__main__ import _settings, profile
     from softplc.cpu import Cpu
 
     class Options:
         extension, cycle = None, None
 
-    def fresh():
+    def fresh(**watch):
         loaded = program.load(arguments.root)
         extensions, cycle, obs = _settings(arguments.root, Options)
         if str(Path(arguments.root).resolve()) not in sys.path:
             sys.path.append(str(Path(arguments.root).resolve()))
-        return loaded, Cpu(loaded, extensions=extensions, cycle_ms=cycle, obs=obs)
+        return loaded, Cpu(loaded, extensions=extensions, cycle_ms=cycle, obs=obs, **watch)
 
     say("Compiling (offline)…")
     findings = compiler.check(arguments.root)
@@ -368,7 +393,7 @@ def softplc(arguments, say):
                 "obs": {"startup": [], "cycle": [], "cyclic": []}, "state": "not compiled",
                 "reason": compiler.line(errors[0], arguments.root)}
     say("Loading the project folder…")
-    loaded, cpu = fresh()
+    loaded, cpu = fresh(sanitize=arguments.action != "profile", profile=arguments.action == "profile")
     schedule = cpu.obs()
     summary = {"blocks": sorted(b.name for b in loaded.blocks.values()), "types": len(loaded.types),
                "tags": len(loaded.tags), "problems": loaded.problems, "cycle_ms": cpu.cycle_ms, "findings": findings,
@@ -377,17 +402,27 @@ def softplc(arguments, say):
     if arguments.action == "check":
         cpu.start()
         cpu.cycle()
-        return {**summary, "state": cpu.state, "reason": cpu.reason}
+        if cpu.state == "RUN" and not schedule["cycle"] and not schedule["cyclic"]:
+            loaded.problems.append(NOTHING_RUNS)
+        return {**summary, "findings": findings + cpu.sanitizer.findings(), "state": cpu.state, "reason": cpu.reason}
+    if arguments.action == "profile":  # softplc/profiler.py: over a test script, or a number of cycles
+        if not arguments.scripts:
+            say("Measuring…")
+        script_text = Path(arguments.scripts[0]).read_text(encoding="utf-8") if arguments.scripts else None
+        found = profile(cpu, arguments.cycles, script_text)
+        return {"root": str(arguments.root), **found, "state": cpu.state, "reason": cpu.reason,
+                "problems": [] if schedule["cycle"] or schedule["cyclic"] else [NOTHING_RUNS]}
     results = []
     for path in arguments.scripts:
         say(f"Running {Path(path).name}…")
-        loaded, cpu = fresh()  # every script starts from a cold start
+        loaded, cpu = fresh(sanitize=True)  # every script starts from a cold start
         cpu.start()
         try:
             found = script.run(cpu, Path(path).read_text(encoding="utf-8"))
         except ValueError as error:  # the script itself is wrong
             found = {"passed": False, "results": [], "error": str(error)}
-        results.append({"script": str(Path(path).resolve()), **found, "state": cpu.state, "reason": cpu.reason})
+        results.append({"script": str(Path(path).resolve()), **found, "state": cpu.state, "reason": cpu.reason,
+                        "reports": cpu.sanitizer.findings()})
     return {**summary, "scripts": results}
 
 
@@ -613,7 +648,9 @@ def parser():
     command.add_argument("--sheet")
     command.add_argument("--to", help="the .csv to write (export)")
     command = commands.add_parser("softplc")
-    command.add_argument("action", choices=("check", "test", "serve", "instances", "deploy", "load"))
+    command.add_argument("action", choices=("check", "test", "serve", "instances", "deploy", "load", "profile"))
+    command.add_argument("--cycles", type=int, default=200)
+    command.add_argument("--sanitize", action="store_true")
     command.add_argument("--root", required=True)
     command.add_argument("--port", type=int, default=4841)
     command.add_argument("--plc")
@@ -648,7 +685,6 @@ def parser():
     command = commands.add_parser("watch")  # the monitor's values (plc_watch.py)
     command.add_argument("--source", required=True)
     command.add_argument("--root")
-    commands.add_parser("watch-scan").add_argument("hosts", nargs="+")  # OPC UA servers on these hosts
     for name in ("check", "compile"):
         command = commands.add_parser(name)
         command.add_argument("--project", required=True)
@@ -661,6 +697,14 @@ def parser():
     command.add_argument("--root", required=True)
     command.add_argument("--write", action="store_true")
     command.add_argument("--source", help="change the source folder, moving what is there")
+    command.add_argument("--propose", action="store_true", help="what the project file of this folder could say")
+    command.add_argument("--create", action="store_true", help="write it; with --name, for these new PLCs")
+    command.add_argument("--name", action="append")
+    command.add_argument("--add-plc", metavar="NAME")
+    command.add_argument("--add-library", metavar="FOLDER", help="for every PLC, or with --plc for one")
+    command.add_argument("--remove-library", metavar="REFERENCE", help="its files are not touched")
+    command.add_argument("--address", help="the network address of --plc")
+    command.add_argument("--plc")
     commands.add_parser("audit").add_argument("--root", required=True)
     command = commands.add_parser("resolve")
     command.add_argument("--root", required=True)
@@ -704,7 +748,8 @@ def main(argv):
     if arguments.command == "softplc" and arguments.action == "serve":
         softplc_package()
         from softplc.__main__ import main as softplc_main
-        return softplc_main(["serve", arguments.root, "--port", str(arguments.port), *(["--control"] if arguments.control else [])])
+        return softplc_main(["serve", arguments.root, "--port", str(arguments.port), *(["--control"] if arguments.control else []),
+                             *(["--sanitize"] if arguments.sanitize else [])])
 
     def emit(**message):
         print(json.dumps(message), flush=True)  # ASCII only, so no console code page can spoil it
@@ -712,15 +757,6 @@ def main(argv):
     if arguments.command == "bridge-status":
         from bridge.__main__ import status
         emit(result=status(os.environ.get("PLC_BRIDGE_URL", "")))
-        return 0
-
-    if arguments.command == "watch-scan":
-        import plc_watch
-        try:
-            emit(result={"found": plc_watch.scan(arguments.hosts)})
-        except Exception as error:
-            emit(error=plc_watch.explain(error))
-            return 1
         return 0
 
     try:

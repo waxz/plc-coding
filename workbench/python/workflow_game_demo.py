@@ -8,4 +8,4 @@ the PLC, and the project switches PUT/GET on.
 from workflow_monitor_demo import SOURCES, main
 
 if __name__ == "__main__":
-    main("Games", sources=("Input.scl", "Rally.scl", "NightShift.scl", "Reversi.scl", "Main.scl"), tags=(), folder=SOURCES.parent / "game", doc=__doc__)
+    main("Games", sources=("Input.scl", "Rally.scl", "NightShift.scl", "Reversi.scl", "Main.scl"), tags=(), folder=SOURCES / "game" / "src", doc=__doc__)

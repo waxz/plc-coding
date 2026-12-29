@@ -12,7 +12,7 @@ from pathlib import Path
 import vscode_bridge
 from bridge.plc import parse_script
 
-EXAMPLE = Path(__file__).resolve().parents[2] / "softplc" / "examples" / "bridge-test"
+EXAMPLE = Path(__file__).resolve().parents[2] / "examples" / "motor"
 
 
 def helper(*words):
@@ -32,7 +32,7 @@ class SoftPlcThroughTheHelper(unittest.TestCase):
         self.assertIn("Lamp", said["result"]["blocks"])
 
     def test_scripts_in_simulated_time(self):
-        good = EXAMPLE / "motor_test.txt"
+        good = EXAMPLE / "tests" / "motor.txt"
         code, said = helper("softplc", "test", "--root", str(EXAMPLE), str(good))
         found = said["result"]["scripts"][0]
         self.assertEqual((True, 13), (found["passed"], len(found["results"])))
@@ -40,7 +40,7 @@ class SoftPlcThroughTheHelper(unittest.TestCase):
     def test_the_script_format_is_the_bridges(self):
         vscode_bridge.softplc_package()
         from softplc.scripts import parse_script as softplc_parse
-        text = (EXAMPLE / "motor_test.txt").read_text(encoding="utf-8")
+        text = (EXAMPLE / "tests" / "motor.txt").read_text(encoding="utf-8")
         self.assertEqual(parse_script(text), softplc_parse(text))
 
 

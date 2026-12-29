@@ -1,0 +1,78 @@
+FUNCTION "Tcp_Format" : Bool
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// The format of a known protocol. FALSE: no such kind (the format is then empty and gives no frames).
+//    1  fieldbus   12 34 56 78 | node | type | length (4) | payload | 12 34 56 78        (robot_studio's gateway)
+//    2  line       text up to CR LF
+//    3  TcpFrame   A5 5A | length (2) | payload | CRC-16                                   (library/tcpframe)
+//    4  Modbus TCP transaction (2) | protocol (2) | length (2) | payload: unit, function, data
+   VAR_INPUT
+      kind : Int;
+      little : Bool;       // the length field's byte order (fieldbus: the config's endian LE)
+   END_VAR
+
+   VAR_IN_OUT
+      format : "Tcp_typeFormat";
+   END_VAR
+
+   VAR_TEMP
+      i : DInt;
+   END_VAR
+
+BEGIN
+   FOR #i := 0 TO 7 DO
+      #format.head[#i] := 16#00;
+      #format.tail[#i] := 16#00;
+   END_FOR;
+   #format.headLen := 0;
+   #format.headerLen := 0;
+   #format.lengthAt := -1;
+   #format.lengthSize := 0;
+   #format.lengthAdd := 0;
+   #format.little := #little;
+   #format.typeAt := -1;
+   #format.nodeAt := -1;
+   #format.fixedLen := 0;
+   #format.maxPayload := 2048;
+   #format.crcFrom := -1;
+   #format.tailLen := 0;
+   #Tcp_Format := TRUE;
+   CASE #kind OF
+      1:
+         #format.head[0] := 16#12;
+         #format.head[1] := 16#34;
+         #format.head[2] := 16#56;
+         #format.head[3] := 16#78;
+         #format.headLen := 4;
+         #format.nodeAt := 4;
+         #format.typeAt := 5;
+         #format.lengthAt := 6;
+         #format.lengthSize := 4;
+         #format.headerLen := 10;
+         #format.maxPayload := 65536;
+         #format.tail := #format.head;
+         #format.tailLen := 4;
+      2:
+         #format.tail[0] := 16#0D;
+         #format.tail[1] := 16#0A;
+         #format.tailLen := 2;
+      3:
+         #format.head[0] := 16#A5;
+         #format.head[1] := 16#5A;
+         #format.headLen := 2;
+         #format.lengthAt := 2;
+         #format.lengthSize := 2;
+         #format.little := FALSE;
+         #format.headerLen := 4;
+         #format.maxPayload := 1018;
+         #format.crcFrom := 2;
+      4:
+         #format.lengthAt := 4;
+         #format.lengthSize := 2;
+         #format.little := FALSE;
+         #format.headerLen := 6;
+         #format.maxPayload := 254;
+      ELSE
+         #Tcp_Format := FALSE;
+   END_CASE;
+END_FUNCTION

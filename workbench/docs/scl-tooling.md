@@ -348,7 +348,7 @@ Across the project, through `python -m sclang.audit`:
 
 ### Tests
 
-- `test_checker.py` (28 tests): addresses, tag tables, one change at a time to the example LAD block (`examples/ladder/Conveyor.xml`), the checks across files, and the server on XML.
+- `test_checker.py` (28 tests): addresses, tag tables, one change at a time to the example LAD block (`examples/conveyor/blocks/Conveyor.xml`), the checks across files, and the server on XML.
 - `test_faults.py`: the 30 single mistakes, of which 25 are caught. It records why each of the other five is not caught:
   - three are deliberate: `Int := Real` is allowed with the IEC check off; a reset in the same block; a DB number that is not in the source;
   - two need TIA's answer first: `PT := 5`, and a missing `;` before `END_FOR`.

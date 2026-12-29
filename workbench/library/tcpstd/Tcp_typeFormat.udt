@@ -1,0 +1,26 @@
+TYPE "Tcp_typeFormat"
+VERSION : 0.1
+// How a protocol's frames look, for Tcp_Parser and Tcp_Build. "Tcp_Format" fills it for the known ones.
+//
+//    head | the rest of the header | payload | check | tail
+//
+// The payload's length comes from a field of the header (lengthAt >= 0), or is always the same (fixedLen > 0),
+// or is not sent at all: then the payload ends at the tail (text lines).
+   STRUCT
+      head : Array[0..7] of Byte;   // the bytes every frame starts with
+      headLen : DInt;               // how many of them, 0: none
+      headerLen : DInt;             // bytes before the payload, head included
+      lengthAt : DInt := -1;        // where the length field is, from the frame's start
+      lengthSize : DInt;            // 1, 2 or 4 bytes
+      lengthAdd : DInt;             // payload length = the field + this
+      little : Bool;                // the length field's byte order: FALSE high byte first, as S7
+      typeAt : DInt := -1;          // one byte: the frame's type, -1: none
+      nodeAt : DInt := -1;          // one byte: the sender's node, -1: none
+      fixedLen : DInt;
+      maxPayload : DInt := 2048;    // a longer length is no valid header
+      crcFrom : DInt := -1;         // CRC-16/CCITT-FALSE, high byte first, over the bytes from here to the payload's end; -1: none
+      tail : Array[0..7] of Byte;   // the bytes every frame ends with
+      tailLen : DInt;
+   END_STRUCT;
+
+END_TYPE

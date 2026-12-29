@@ -30,6 +30,7 @@ import sys
 import threading
 import time
 import uuid
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -75,9 +76,11 @@ class Bridge:
         self.jobs = {}
         self._queue = queue.Queue()
         self._done = threading.Condition()
-        self._plc_queue = queue.Queue()  # tag access must not wait behind TIA Portal
+        # Tag access waits neither behind TIA Portal nor behind another PLC: a PLC that is off holds every
+        # connect for seconds. So each PLC address has a lane of its own, in order; None is for the rest.
+        self._lanes = {}  # address -> its waiting jobs; a lane and its thread exist only while it has work
+        self._lanes_lock = threading.Lock()
         threading.Thread(target=self._work, daemon=True).start()
-        threading.Thread(target=self._work_plc, daemon=True).start()
         threading.Thread(target=self._watch, daemon=True).start()
 
     # -- who may ask --
@@ -112,7 +115,12 @@ class Bridge:
         self.lease = None
         self.submit(["project", "close"], internal=True)  # the next client starts on no project
         if self.plc is not None:
-            self.call(self.plc.close_all)  # and with no PLC connection, and no write permission, left over
+            # and with no PLC connection, and no write permission, left over. In each PLC's own lane, so that
+            # what the old client still had waiting there (a connect, too) is over before it is closed
+            with self._lanes_lock:
+                busy = {address for address in self._lanes if address is not None}
+            for address in busy | self.plc.addresses():
+                self.call(self.plc.close_all, address, on=address)
 
     def _watch(self):
         while True:
@@ -120,6 +128,8 @@ class Bridge:
             with self._lock:
                 if self.lease and time.monotonic() - self._used >= self.idle:
                     self._end_lease()
+            for address in self.plc.addresses(unused=self.idle) if self.plc is not None else ():
+                self.call(self.plc.close_unused, self.idle, address, on=address)
 
     # -- jobs --
     @staticmethod
@@ -161,12 +171,19 @@ class Bridge:
             return {"state": "done", "reply": found["reply"]}
         return found and {"state": found["state"]}
 
-    def call(self, function, *args, tia=False, **kwargs):
+    def call(self, function, *args, tia=False, on=None, **kwargs):
         """A job that runs a function: on the TIA worker (tia=True, it gets the request function first)
-        or on the PLC worker. Its reply has the shape of a tia reply."""
+        or in the lane of the PLC address it is about (on). Its reply has the shape of a tia reply."""
         job = uuid.uuid4().hex
         self.jobs[job] = {"state": "queued", "words": [getattr(function, "__name__", "call")], "created": time.time()}
-        (self._queue if tia else self._plc_queue).put((job, (function, args, kwargs)))
+        if tia:
+            self._queue.put((job, (function, args, kwargs)))
+            return job
+        with self._lanes_lock:
+            idle = on not in self._lanes
+            self._lanes.setdefault(on, deque()).append((job, function, args, kwargs))
+        if idle:
+            threading.Thread(target=self._work_plc, args=(on,), daemon=True).start()
         return job
 
     def _finish(self, job, reply):
@@ -176,10 +193,14 @@ class Bridge:
             self._done.notify_all()
         self._forget_old()
 
-    def _work_plc(self):
+    def _work_plc(self, lane):
         from .plc import Denied
         while True:
-            job, (function, args, kwargs) = self._plc_queue.get()
+            with self._lanes_lock:
+                if not self._lanes[lane]:
+                    del self._lanes[lane]
+                    return
+                job, function, args, kwargs = self._lanes[lane].popleft()
             if job in self.jobs:
                 self.jobs[job]["state"] = "running"
             try:
@@ -225,7 +246,7 @@ class Bridge:
 
     def _forget_old(self):
         old = time.time() - 3600
-        for job in [j for j, v in self.jobs.items() if v.get("finished", time.time()) < old]:
+        for job in [j for j, v in list(self.jobs.items()) if v.get("finished", time.time()) < old]:
             self.jobs.pop(job, None)
 
     def health(self):
@@ -510,7 +531,8 @@ class Handler(BaseHTTPRequestHandler):
             function, args, kwargs = calls[action]()
         except KeyError as error:
             return self.reply(400, {"error": f"missing {error.args[0]}"})
-        return self.reply(202, {"id": bridge.call(function, *args, **kwargs)})
+        on = service.address_of(body["id"]) if "id" in body else body["address"] if action == "connect" else None
+        return self.reply(202, {"id": bridge.call(function, *args, on=on and str(on).lower(), **kwargs)})
 
     def handle_one(self):
         try:

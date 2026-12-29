@@ -1,0 +1,39 @@
+FUNCTION "Tcp_GetLWord" : LWord
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// 8 bytes from pos as a LWord. little: low byte first; otherwise high byte first, as S7. S7-1500 only (64 bits).
+   VAR_INPUT
+      pos : DInt;
+      little : Bool;
+   END_VAR
+
+   VAR_IN_OUT
+      buffer : "Tcp_typeBuffer";
+   END_VAR
+
+   VAR_TEMP
+      bits : LWord;
+   END_VAR
+
+BEGIN
+   IF #little THEN
+      #bits := BYTE_TO_LWORD(#buffer.data[#pos]);
+      #bits := #bits OR SHL(IN := BYTE_TO_LWORD(#buffer.data[#pos + 1]), N := 8);
+      #bits := #bits OR SHL(IN := BYTE_TO_LWORD(#buffer.data[#pos + 2]), N := 16);
+      #bits := #bits OR SHL(IN := BYTE_TO_LWORD(#buffer.data[#pos + 3]), N := 24);
+      #bits := #bits OR SHL(IN := BYTE_TO_LWORD(#buffer.data[#pos + 4]), N := 32);
+      #bits := #bits OR SHL(IN := BYTE_TO_LWORD(#buffer.data[#pos + 5]), N := 40);
+      #bits := #bits OR SHL(IN := BYTE_TO_LWORD(#buffer.data[#pos + 6]), N := 48);
+      #bits := #bits OR SHL(IN := BYTE_TO_LWORD(#buffer.data[#pos + 7]), N := 56);
+   ELSE
+      #bits := SHL(IN := BYTE_TO_LWORD(#buffer.data[#pos]), N := 56);
+      #bits := #bits OR SHL(IN := BYTE_TO_LWORD(#buffer.data[#pos + 1]), N := 48);
+      #bits := #bits OR SHL(IN := BYTE_TO_LWORD(#buffer.data[#pos + 2]), N := 40);
+      #bits := #bits OR SHL(IN := BYTE_TO_LWORD(#buffer.data[#pos + 3]), N := 32);
+      #bits := #bits OR SHL(IN := BYTE_TO_LWORD(#buffer.data[#pos + 4]), N := 24);
+      #bits := #bits OR SHL(IN := BYTE_TO_LWORD(#buffer.data[#pos + 5]), N := 16);
+      #bits := #bits OR SHL(IN := BYTE_TO_LWORD(#buffer.data[#pos + 6]), N := 8);
+      #bits := #bits OR SHL(IN := BYTE_TO_LWORD(#buffer.data[#pos + 7]), N := 0);
+   END_IF;
+   #Tcp_GetLWord := #bits;
+END_FUNCTION

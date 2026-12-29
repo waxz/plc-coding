@@ -19,9 +19,18 @@ class Workspace:
         self._cache = {}  # path -> (mtime, blocks, tags or None)
 
     def _files(self):
-        count = 0
+        count, walked = 0, []
+        waiting = [(root, True) for root in self.roots]
         for root in self.roots:
+            waiting += [(path, False) for path in plcs.libraries_under(root)]
+        for root, asked in waiting:  # grows: a project further down has its libraries too
+            real = Path(root).resolve()
+            if not asked and any(real == w or w in real.parents for w in walked):
+                continue
+            walked.append(real)
             for folder, folders, files in os.walk(root):
+                if plcs.PROJECT in files:
+                    waiting += [(path, False) for path in plcs.libraries_under(folder)]
                 folders[:] = [f for f in folders if not f.startswith(".") and f not in ("node_modules", "backups", "__pycache__")]
                 for name in files:
                     if name.lower().endswith(SOURCES + (".xml",)):

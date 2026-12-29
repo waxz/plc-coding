@@ -10,11 +10,11 @@ from pathlib import Path
 
 from tia import Tia
 
-SOURCES = Path(__file__).resolve().parent.parent / "examples" / "monitor"
+SOURCES = Path(__file__).resolve().parents[2] / "examples"
 CPU = "OrderNumber:6ES7 511-1AK02-0AB0/V2.8"
 
 
-def main(name="MonitorDemo", sources=("Demo.scl",), tags=("IO.xml",), folder=SOURCES, doc=__doc__):
+def main(name="MonitorDemo", sources=("src/Demo.scl",), tags=("tags/IO.xml",), folder=SOURCES / "monitor", doc=__doc__):
     parser = argparse.ArgumentParser(description=doc.splitlines()[0])
     parser.add_argument("directory", type=Path, help="new project folder")
     parser.add_argument("--download", action="store_true")

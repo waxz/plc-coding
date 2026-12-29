@@ -1,0 +1,135 @@
+FUNCTION_BLOCK "Tcp_Connection"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// One TCP connection, bytes in and bytes out: as a client (server := FALSE: to ip and port) or as a server
+// (server := TRUE: one partner on the CPU's own port). It connects again 2 s after an error. Call it every cycle.
+//
+// interfaceId: the PROFINET interface's hardware identifier (64: X1 of an S7-1500 by default).
+// connectionId: unique among the CPU's connections.
+   VAR_INPUT
+      enable : Bool;
+      server : Bool;
+      ip1 : Byte;
+      ip2 : Byte;
+      ip3 : Byte;
+      ip4 : Byte;
+      port : UInt;
+      interfaceId : HW_ANY := 64;
+      connectionId : CONN_OUC := 1;
+      receive : Bool := TRUE;   // room for a chunk: the parser's ready
+      send : Bool;              // TRUE until sendTaken: txFrame waits to be sent
+      sendLen : DInt;
+   END_VAR
+
+   VAR_OUTPUT
+      connected : Bool;
+      opened : Bool;            // for one call: a new connection, so reset the parser
+      newData : Bool;           // for one call: rxChunk holds rcvdLen new bytes
+      rcvdLen : DInt;
+      sendTaken : Bool;         // for one call: txFrame was copied and is being sent
+      sent : UDInt;
+      attempts : UDInt;
+      lastError : Word;         // the STATUS of the last instruction that failed
+   END_VAR
+
+   VAR_IN_OUT
+      rxChunk : "Tcp_typeBuffer";
+      txFrame : "Tcp_typeBuffer";
+   END_VAR
+
+   VAR
+      statConnected : Bool;
+      statSent : UDInt;
+      statAttempts : UDInt;
+      statLastError : Word;
+      parameters : TCON_IP_v4;
+      connect : TCON;
+      disconnect : TDISCON;
+      sender : TSEND;
+      receiver : TRCV;
+      retry : TON_TIME;
+      retryPulse : Bool;
+      sendReq : Bool;
+      drop : Bool;
+      txLen : UDInt;
+      tx : "Tcp_typeBuffer";
+   END_VAR
+
+BEGIN
+   #opened := FALSE;
+   #newData := FALSE;
+   #sendTaken := FALSE;
+   #rcvdLen := 0;
+   IF NOT #statConnected THEN
+      #parameters.InterfaceId := #interfaceId;
+      #parameters.ID := #connectionId;
+      #parameters.ConnectionType := 16#0B;       // TCP
+      #parameters.ActiveEstablished := NOT #server;
+      #parameters.RemoteAddress.ADDR[1] := #ip1;
+      #parameters.RemoteAddress.ADDR[2] := #ip2;
+      #parameters.RemoteAddress.ADDR[3] := #ip3;
+      #parameters.RemoteAddress.ADDR[4] := #ip4;
+      IF #server THEN
+         #parameters.RemotePort := 0;
+         #parameters.LocalPort := #port;
+      ELSE
+         #parameters.RemotePort := #port;
+         #parameters.LocalPort := 0;
+      END_IF;
+   END_IF;
+
+   // connect: a pulse every 2 s while not connected (kept in a variable: reading a timer's Q updates it)
+   #retry(IN := #enable AND NOT #statConnected AND NOT #drop AND NOT #retryPulse AND NOT #connect.BUSY, PT := T#2S);
+   #retryPulse := #retry.Q;
+   #connect(REQ := #retryPulse, ID := #connectionId, CONNECT := #parameters);
+   IF #retryPulse THEN
+      #statAttempts += 1;
+   END_IF;
+   IF #connect.DONE THEN
+      #statConnected := TRUE;
+      #opened := TRUE;
+   ELSIF #connect.ERROR THEN
+      #statLastError := #connect.STATUS;
+      #drop := TRUE;
+   END_IF;
+
+   // receive whatever has arrived
+   #receiver(EN_R := #statConnected AND #receive, ID := #connectionId, LEN := 0, ADHOC := TRUE, DATA := #rxChunk.data);
+   IF #receiver.ERROR THEN
+      #statLastError := #receiver.STATUS;
+      #drop := TRUE;
+   ELSIF #receiver.NDR THEN
+      #newData := TRUE;
+      #rcvdLen := UDINT_TO_DINT(#receiver.RCVD_LEN);
+   END_IF;
+
+   // send: the frame is copied, so the caller may write the next one at once. REQ needs a rising edge
+   IF #sendReq OR #sender.BUSY OR NOT #statConnected THEN
+      #sendReq := FALSE;
+   ELSIF #send AND #sendLen > 0 AND #sendLen <= 2048 THEN
+      #tx := #txFrame;
+      #txLen := DINT_TO_UDINT(#sendLen);
+      #sendReq := TRUE;
+      #sendTaken := TRUE;
+   END_IF;
+   #sender(REQ := #sendReq, ID := #connectionId, LEN := #txLen, DATA := #tx.data);
+   IF #sender.DONE THEN
+      #statSent += 1;
+   ELSIF #sender.ERROR THEN
+      #statLastError := #sender.STATUS;
+      #drop := TRUE;
+   END_IF;
+
+   // a broken connection is closed, so the next pulse can open it again
+   #disconnect(REQ := #drop OR (#statConnected AND NOT #enable), ID := #connectionId);
+   IF #drop OR NOT #enable THEN
+      #statConnected := FALSE;
+   END_IF;
+   IF #disconnect.DONE OR #disconnect.ERROR THEN
+      #drop := FALSE;
+   END_IF;
+   #connected := #statConnected;
+   #sent := #statSent;
+   #attempts := #statAttempts;
+   #lastError := #statLastError;
+END_FUNCTION_BLOCK

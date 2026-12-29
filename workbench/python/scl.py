@@ -12,6 +12,8 @@ expressions or statements and does not check types: TIA Portal's compile does th
 import re
 from dataclasses import dataclass
 
+from sclang.check import COMMENT
+
 __all__ = ["SclSource", "Block", "Section", "Variable", "SclError", "tokenize"]
 
 BLOCKS = {
@@ -23,9 +25,9 @@ BLOCKS = {
 }
 SECTIONS = {"VAR", "VAR_INPUT", "VAR_OUTPUT", "VAR_IN_OUT", "VAR_TEMP", "VAR CONSTANT"}
 
-_TOKEN = re.compile(r"""
-      (?P<comment>//[^\n]*|\(\*.*?\*\)|/\*.*?\*/)
-    | (?P<attribute>\{(?:'(?:\$.|[^'$])*'|[^'}])*\})
+_TOKEN = re.compile(rf"""
+      (?P<comment>//[^\n]*|{COMMENT}|/\*.*?\*/)
+    | (?P<attribute>\{{(?:'(?:\$.|[^'$])*'|[^'}}])*\}})
     | (?P<string>'(?:\$.|[^'$\n])*')
     | (?P<name>"[^"\n]*")
     | (?P<word>[^\W\d]\w*)

@@ -29,6 +29,10 @@ PREFIXES = {"T": "Time", "TIME": "Time", "LT": "LTime", "LTIME": "LTime", "D": "
             "LW": "LWord"}
 
 
+HEADER_WORDS = {"RETAIN", "NON_RETAIN", "AUTHOR", "FAMILY", "NAME", "TITLE", "VERSION", "KNOW_HOW_PROTECT", "READ_ONLY",
+                "UNLINKED"}
+
+
 @dataclass
 class Var:
     name: str
@@ -60,6 +64,7 @@ class Block:
     partial: bool = False  # a statement of the body could not be read
     result: object = None  # of a function
     type: object = None  # of a data block or data type
+    jumps: bool = False  # the body has a GOTO: its statements need not run in the order written
     start: list = field(default_factory=list)  # a data block's start values: assignments after BEGIN
     mistakes: list = field(default_factory=list)  # (pos, message) the parser recognised: "#a = 1;" for ":="
 
@@ -95,6 +100,7 @@ class Parser:
         self.stream = list(tokens(text.replace("\r\n", "\n").lstrip("\ufeff"), lambda *a, **k: None))
         self.i = 0
         self.partial = False  # set when a statement was skipped
+        self.jumps = False
 
     # ---- tokens ----
     def peek(self, ahead=0):
@@ -150,12 +156,13 @@ class Parser:
                 if kind == "FC" and self.accept(":"):
                     block.result = self.type(block)
                 self.header(block, end)
+                constant_bounds(block)
                 if self.accept("BEGIN"):
                     if kind != "DB":
-                        self.partial = False
+                        self.partial = self.jumps = False
                         self.mistakes = []
                         block.body = self.statements({end})
-                        block.partial = self.partial
+                        block.partial, block.jumps = self.partial, self.jumps
                         block.mistakes = self.mistakes
                     else:  # a data block's body only sets start values
                         block.start = self.statements({end})
@@ -179,6 +186,9 @@ class Parser:
             elif block.kind in ("DB", "UDT") and (word == "STRUCT" or word == "ARRAY" or self.peek()[0] == "quoted"):
                 block.type = self.type(block)
                 self.accept(";")
+            elif block.kind == "DB" and self.peek()[0] == "word" and word not in HEADER_WORDS \
+                    and self.word(1) in ("BEGIN", ";", end):
+                block.type = self.type(block)  # an instance of an instruction: IEC_TIMER, TSEND, R_TRIG
             else:
                 self.i += 1
 
@@ -259,7 +269,7 @@ class Parser:
         """[(low, high)] of "[0..9, -1..1]", with None for a range that is not written in numbers."""
         if not self.accept("["):
             return []
-        found, part = [], []
+        found, part = Bounds(), []
         while not self.done():
             value = self.take()[1]
             if value in (",", "]"):
@@ -268,6 +278,7 @@ class Parser:
                     found.append((int(text[0]), int(text[1])) if len(text) == 2 else None)
                 except ValueError:
                     found.append(None)
+                    found.written[len(found) - 1] = text
                 part = []
                 if value == "]":
                     break
@@ -366,7 +377,14 @@ class Parser:
             self.expect(";")
             return (word.lower(), pos)
         if word == "GOTO":
-            raise Skip
+            self.take()
+            name = self.take()[1]
+            self.expect(";")
+            self.jumps = True
+            return ("goto", name.upper(), pos)
+        if self.peek()[0] == "word" and self.peek(1)[1] == ":" and "#" not in word:  # a jump label
+            self.i += 2
+            return ("label", word, pos)
         target = self.reference()
         operator = self.word()
         if operator == "=":  # "#a = 1;": a comparison that does nothing, where ":=" was meant
@@ -500,7 +518,7 @@ class Parser:
                     steps.append(("slice", {"X": "Bool", "B": "Byte", "W": "Word", "D": "DWord"}.get(part[:1]), pos))
                     continue
                 pos = self.pos()
-                steps.append(("member", self.take()[1].strip('"'), pos))
+                steps.append(("member", self.take()[1].lstrip("#").strip('"'), pos))
             elif self.accept("["):
                 indices = [self.expression()]
                 while self.accept(","):
@@ -521,6 +539,46 @@ class Parser:
                 steps.append(("call", arguments, pos))
             else:
                 return ("ref", base, steps, (line, column))
+
+
+class Bounds(list):
+    """[(low, high) | None]; .written keeps what a None was written as, for constant_bounds."""
+
+    def __init__(self):
+        super().__init__()
+        self.written = {}  # index -> [low, high]
+
+
+def constant_bounds(block):
+    """Array[1..#SIZE]: the block's constants stand after its variables, so their values are put in at the end."""
+    def value(text, seen=()):
+        text = text.strip()
+        if re.fullmatch(r"[+-]?\d+", text):
+            return int(text)
+        name = text.lstrip("#").strip('"').upper()
+        constant = block.vars.get(name)
+        init = constant.init if constant is not None and constant.section == "CONSTANT" and name not in seen else None
+        if init and init[0] == "lit" and isinstance(init[2], int):
+            return int(init[2])
+        if init and init[0] == "ref" and not init[2]:
+            return value(init[1][1], seen + (name,))
+        return None
+
+    def visit(type_):
+        if not isinstance(type_, tuple):
+            return
+        if type_[0] == "array":
+            for at, written in list(getattr(type_[2], "written", {}).items()):
+                limits = [value(part) for part in written] if len(written) == 2 else [None]
+                if None not in limits:
+                    type_[2][at] = tuple(limits)
+            visit(type_[1])
+        elif type_[0] == "struct":
+            for member in type_[1].values():
+                visit(member.type)
+
+    for variable in block.vars.values():
+        visit(variable.type)
 
 
 def number(text):

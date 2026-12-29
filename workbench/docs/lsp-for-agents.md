@@ -27,7 +27,7 @@ From the Claude Code docs (plugins reference, code intelligence):
 
 ## What the checker catches: a probe of 35 agent mistakes
 
-Each mistake was made once in real code: the TcpFrame library, its demo, and the bridge-test example with TIA's own `Lamp.xml`. The script is `python/agent_probe.py` (33 of the 35; the two LAD structure checks were run by hand). It should become a regression test.
+Each mistake was made once in real code: the TcpFrame library, its demo, and the motor example with TIA's own `Lamp.xml`. The script is `python/agent_probe.py` (33 of the 35; the two LAD structure checks were run by hand). It should become a regression test.
 
 **Caught: 24.**
 - Structure:

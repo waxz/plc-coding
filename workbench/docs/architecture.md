@@ -163,7 +163,8 @@ The workflow, folder, manifest, logs, bridge pattern and safety rules stay the s
 | Layer | Where | What it stops |
 |---|---|---|
 | Target classification and confirmation at the PC | `python/bridge/plc.py` | a download or write to a real PLC that no person confirmed on the PC's screen; PLCSIM goes ahead |
-| `human_only.py` | `tia.Plc.download`, every S7 write of the web monitor | a download or write from a process an AI agent started (`CLAUDECODE` set) |
+| `human_only.py` | `tia.Plc.download`, every S7 write of the web monitor | a download or write from a process an AI agent started (`CLAUDECODE` or `KILO_CLIENT` set) |
+| The assistant's tools | `vscode/mcptools.js`, `mcp.js` | a push or a load by the AI: there is no such tool. Files change only after a question (`chat.js`, `filetools.js`; for Kilo Code the rules of `kilo.js`) |
 | `tia download` guard | `src/TargetCommands.cs` | the same, in tia-cli |
 | Remote mode | `src/Remote.cs` | download unless started with `--allow-download` (only by the bridge with `--downloads`); paths outside the roots; `..`; attaching to a person's TIA Portal |
 | Bridge | `python/bridge/server.py` | raw download commands; downloads unless started with `--downloads`; requests without the token; two clients in one project; file access outside `plc-coding/` |
@@ -212,7 +213,9 @@ Most of these layers guard against mistakes, not against an attacker on the PC. 
 
 | Issue | Effect | Until it is fixed |
 |---|---|---|
-| **The offline check and softplc do not know enough of real programs:** `DTL`, `TO_PositioningAxis`, members of timer and communication instances, and more | 20 of the 21 PLCs of the machine projects are refused before anything runs, most of them programs TIA compiles without errors | TIA's compile, then PLCSIM |
+| **Some pulls have no `Main`:** TIA exports no block that is inconsistent (not compiled) | the rest of the program is there, but nothing calls it in softplc, and a build from files has no main program | compile the project in TIA Portal, then pull again |
+| softplc has no axes, no `TSEND_C`/`TRCV_C`, and no SCL networks inside LAD blocks | programs using them stop there, by name | TIA's compile, then PLCSIM |
+| The profiler's times are this PC's | they show shares, not a CPU's cycle time | measure on the CPU |
 | Drives and remote IO are not in the files | a build from files has none | `build --copy-of` |
 | `network devices` names many GSD devices after their interface | the list is hard to read; copies are not affected | tell them by device number |
 | Some data blocks lose their folder in a build from files | order only, not function | move them in TIA Portal |
@@ -233,8 +236,10 @@ TIA Portal, and a person checks it.**
 ## Plan
 
 1. **Software first:**
-   - **the offline check and softplc accept the machine projects:** no error where TIA reports none. The 21 pulled PLCs are the test; a program
-     that TIA accepts and the check refuses is a bug here;
+   - **softplc runs the machine projects:** the offline check accepts what TIA accepts of the 21 pulled PLCs. Next: a pull with every
+     `Main` in it, SCL networks in LAD, `TSEND_C`/`TRCV_C`;
+   - **a baseline from a real CPU for the profiler:** a generated block measures chosen calls with `RUNTIME`, and its figures scale softplc's.
+     PLCSIM won't do: it runs at the PC's speed. A person confirms the download;
    - `--copy-of` as the first choice of the extension's build button;
    - verification as one step: offline check, softplc tests, TIA compile, PLCSIM tests, and a report;
    - `sclang`: rename, box pins (Move, Add, comparators), blocks with the IEC check on;

@@ -11,7 +11,7 @@ Severity follows TIA V21 where it was measured (`tia_rules.json`): an **error** 
 | `write the local variable as #x` | locals carry `#`; globals (DBs, tags) are in quotes: `"DB".member` |
 | `#t has no member m` | check the UDT or FB; find the right name with the `LSP` tool's hover or definition |
 | `x is an output: use =>` / `x is not an output: use :=` | outputs are read back with `=>`, inputs and in-outs are given with `:=` |
-| `the call of "F" needs p` | an FC needs every parameter; an FB only its in-outs |
+| `the call of "F" needs p` | an FC needs every parameter; an FB only its in-outs of a struct, array or PLC data type |
 | `"F" is an FB: call it through an instance` | declare `#m : "F";` in `VAR` and call `#m(...)`, or call its instance DB `"F_DB"(...)` |
 | `TON is a function block: declare an instance` | `#t : TON_TIME;` then `#t(IN := ..., PT := T#2s);` and read `#t.Q` |
 | `X_TO_Y: Y is not a data type` | conversions are `<from>_TO_<to>` with elementary type names: `INT_TO_REAL`, `UDINT_TO_DINT` |
