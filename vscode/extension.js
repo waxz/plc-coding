@@ -223,8 +223,9 @@ async function setBridge() {
 // A user name and its password, or the bridge's own token. The password goes to Python on its standard input, and
 // from there to the bridge: it is on no command line, in no log and in no file.
 async function bridgeLogin() {
+  if (!bridgeUrl()) await setBridge();
   const url = bridgeUrl();
-  if (!url) return vscode.window.showWarningMessage("Set the bridge URL first (PLC Proof: Set Bridge URL…).");
+  if (!url) return;
   const now = await bridge(["bridge-status"], () => {}).catch(() => ({}));
   const ways = [{ id: "user", label: "$(account) User name and password", detail: "a user added on the TIA PC: .\\scripts\\bridge-user.ps1 add <name>" },
     { id: "token", label: "$(key) Bridge token…", detail: "in a terminal; also for the Cloudflare Access secrets, needed once behind Cloudflare" },

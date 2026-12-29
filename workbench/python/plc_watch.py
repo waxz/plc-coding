@@ -132,7 +132,7 @@ class Bridged:
         import tia
         if not tia.bridge_url():
             raise ValueError("no bridge is set (PLC Proof: Set Bridge URL…)")
-        self.session = tia.bridge_session()
+        self.session = tia.bridge_session(lease=False)  # reading a PLC takes nobody's turn
         self.plc = self.session.connect_plc("opcua", address)
         self.what = f"PLC {address} through the bridge (read only)"
 
@@ -179,6 +179,9 @@ def explain(error, url=""):
     if "BadTooManySessions" in str(error):
         return ("the PLC has no free OPC UA session: close other clients (Monitor pages, editors, UaExpert, an HMI), or allow more "
                 "in TIA Portal (the CPU's properties, OPC UA > Server > Options)")
+    if url.startswith("bridge:") and "holds the lease" in str(error):  # since 0.46.3 a PLC's values need no lease
+        return ("the bridge on the TIA PC is older than this extension and gives a PLC's values only to who has the turn at TIA Portal: update it "
+                "(scripts/update.ps1) and restart it")
     if url.startswith("bridge:") and re.search(r"TimeoutError|ConnectionRefusedError|WinError (1225|10060|10061)|Connect call failed", str(error)):
         return (f"{url[7:]} doesn't answer the bridge's PC over OPC UA: is the PLC on, a program with the OPC UA server "
                 "enabled loaded, and the address right?")

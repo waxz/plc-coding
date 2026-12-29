@@ -398,8 +398,8 @@ class OverTheBridgeTests(unittest.TestCase):
         self.fails = False
         self.start()
         lease = self.bridge.take_lease()
-        self.service.connect("opcua", "192.168.0.20")
-        self.bridge.call(self.service.connect, "opcua", "192.168.0.21", on="192.168.0.21")
+        self.service.connect("opcua", "192.168.0.20", leased=True)
+        self.bridge.call(self.service.connect, "opcua", "192.168.0.21", leased=True, on="192.168.0.21")
         self.assertTrue(self.trying.wait(5))
         self.assertTrue(self.bridge.release(lease))
         self.off.set()  # it answers only now, after its client has gone

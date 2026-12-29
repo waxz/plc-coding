@@ -65,7 +65,7 @@ class HybridLink:
             if _remote():
                 if session is None:
                     from tia import bridge_session
-                    session = bridge_session()
+                    session = bridge_session(lease=False)  # a PLC's values take nobody's turn at TIA Portal
                 self.session = session
             if s7 is _MAKE:
                 s7 = None

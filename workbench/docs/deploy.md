@@ -224,7 +224,7 @@ The web monitor shows trends while tests run.
 | Commands hang the first time | TIA's approval dialog is waiting at the desktop | answer it at the PC; then `tia.exe` stays approved |
 | `the TIA session failed` | TIA Portal ended or could not start (licence, no desktop session) | run the bridge at the desktop; check licences in the Automation License Manager |
 | HTTP 401 | wrong or missing bridge token, or the login has ended | log in again; `PLC_BRIDGE_TOKEN`, if set, must match `bridge.token` |
-| HTTP 409 on lease | another client holds the lease; the message names its program, machine and user | close that program, or wait for the idle time (10 min) |
+| HTTP 409 on lease | another client holds the lease; the message names its program, machine and user | let it finish, choose **Release TIA Portal** in that editor, or close that program; a crashed one loses it after 10 min. A monitor from before 0.46.3 holds it as long as it runs |
 | `denied: ...` on a write or download | the target is real, and nobody confirmed at the PC (or the bridge has no desktop) | confirm in the window on the PC; check that `instances` lists the simulator's address |
 | `downloads are off on this bridge` | the bridge was not started with `-Downloads` | restart it with `.\remote\start-bridge.ps1 -Downloads` |
 | The network is slow, connections drop, or devices are missing | packet loss, a duplex mismatch, a broadcast storm or loop, a duplicate IP, a PLC answering slowly, PROFINET frames delayed | `python -m bridge capture <url> --adapter NAME --seconds 60` (passive), `python -m bridge netscan <url> SUBNET` (a person confirms on a real network); see `docs/netdiag.md` |

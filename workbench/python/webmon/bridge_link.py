@@ -35,7 +35,7 @@ class BridgeS7Link:
         self.own_session = session is None  # a session handed in belongs to whoever handed it in
         if session is None:
             from tia import bridge_session
-            session = bridge_session()
+            session = bridge_session(lease=False)  # a PLC's values take nobody's turn at TIA Portal
         self.tia = session
         self.plc = self.tia.connect_plc("s7", address, rack=rack, slot=slot)
 

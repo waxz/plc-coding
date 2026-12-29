@@ -101,6 +101,7 @@ class BridgeTests(unittest.TestCase):
     def test_an_idle_lease_ends_and_closes_the_project(self):
         self.bridge.idle = 0
         first = HttpTia(self.url, token=self.token)
+        first.run("project", "info")
         second = HttpTia(self.url, token=self.token)  # the first's lease had ended
         second.close()
         log = (self.there / "requests.log").read_text()

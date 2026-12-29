@@ -75,7 +75,8 @@ The bridge is a small server on the PC, using only Python's standard library. It
 
 ### State
 - **The TIA session** starts with the first job. It is dropped when it fails, and the next job starts it again.
-- **The lease** is one at a time, so two clients never interleave `project use` and imports in one project. A lease idle for `--idle` seconds (600 by default) ends; the bridge then queues `project close`, so the next client starts on no project.
+- **The lease** is one at a time, so two clients never interleave `project use` and imports in one project. A lease idle for `--idle` seconds (600 by default) ends; the bridge then queues `project close`, so the next client starts on no project. What changes something needs it; looking at projects, simulators and networks, and connecting to, reading and writing a PLC (OPC UA, S7), does not and does not renew it. Each PLC connection has its own queue, so a write waiting for a person holds up no other reader; writers of one PLC take turns (`PlcService._writer`).
+- **Programs of one user** on one machine share a lease (`keep_lease`) and take turns with a lock file (`tia.BridgeTurn`). A job ends the lease when it is done; `SharedSession` does so when it is released, unless another process has a job running or was the last to have one.
 - **Jobs** are kept for an hour after they finish.
 
 ### Requests
@@ -84,7 +85,8 @@ The bridge is a small server on the PC, using only Python's standard library. It
 |---|---|
 | `GET /v1/health` | `{"ok", "tia": "running"\|"stopped", "lease"}` |
 | `POST /v1/lease` | `{"lease", "idle"}`; 409 when another client holds it |
-| `DELETE /v1/lease` (`X-Lease`) | queues `project close`, frees the lease |
+| `DELETE /v1/lease` (`X-Lease`) | queues `project close`, frees the lease, closes the PLC connections made with it |
+| `POST /v1/lease/return` (`X-Lease`) | `{"ended"}`: frees it only if nothing was done in TIA Portal with it |
 | `POST /v1/commands` `{"words": [...]}` (`X-Lease`) | 202 `{"id"}`; 403 for `download`; 400 for anything that is not a list of strings |
 | `GET /v1/commands/<id>?wait=<s>` | `{"state": "queued"\|"running"\|"done", "reply"}`; it waits at most 25 s |
 

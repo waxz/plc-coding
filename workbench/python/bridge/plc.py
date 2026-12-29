@@ -17,6 +17,7 @@ Scripts (one step per line, # comment):
     expect "Rig".speed ~ 600 +- 5 within 3
     wait 0.5
 """
+import contextlib
 import json
 import sys
 from pathlib import Path
@@ -507,6 +508,7 @@ class Connection:
     granted_until: float = 0.0
     log: list = field(default_factory=list)
     used: float = field(default_factory=time.monotonic)
+    leased: bool = False  # made with the bridge's lease, and closed when that ends
 
 
 class PlcService:
@@ -523,6 +525,7 @@ class PlcService:
         self.poll = poll
         self.connections = {}
         self._lock = threading.Lock()
+        self._writing = {}  # address -> the lock of whoever writes there: writers of one PLC take turns
 
     def instances(self):
         return self.targets._instances() if hasattr(self.targets, "_instances") else []
@@ -690,7 +693,7 @@ class PlcService:
             found.append(entry)
         return found
 
-    def connect(self, protocol, address, **options):
+    def connect(self, protocol, address, leased=False, **options):
         if not re.fullmatch(r"[A-Za-z0-9.\-:]+", address or ""):
             raise ValueError("address: an IP address or host name")
         url = options.get("url")  # the address decides PLCSIM or real, so a url must lead to that same host
@@ -700,7 +703,7 @@ class PlcService:
         key = secrets.token_hex(8)
         kind = self.targets.kind(address)
         with self._lock:
-            self.connections[key] = Connection(protocol, address, kind, link)
+            self.connections[key] = Connection(protocol, address, kind, link, leased=leased)
         return {"id": key, "kind": kind, "protocol": protocol, "address": address}
 
     def kind_of(self, key):
@@ -713,9 +716,14 @@ class PlcService:
         found = self.connections.get(key)
         return found and found.address.lower()
 
-    def addresses(self, unused=0):
-        """The addresses with a connection, or only those with one unused for so many seconds."""
-        return {c.address.lower() for c in list(self.connections.values()) if time.monotonic() - c.used >= unused}
+    def addresses(self):
+        """The addresses with a connection."""
+        return {c.address.lower() for c in list(self.connections.values())}
+
+    def connections_to(self, address=None, leased=False, unused=0):
+        """The connections to an address (None: to any); leased: made with the bridge's lease; unused: for so many seconds."""
+        return [key for key, c in list(self.connections.items()) if address in (None, c.address.lower())
+                and (c.leased or not leased) and time.monotonic() - c.used >= unused]
 
     def _get(self, key):
         found = self.connections.get(key)
@@ -751,9 +759,21 @@ class PlcService:
     def write(self, key, values, by=""):
         """by: who asks, for the person who confirms."""
         connection = self._get(key)
-        self._may_write(connection, values, by)
-        connection.link.write(dict(values))
+        self._may_write(connection, values, by)  # may wait for a person: outside the lock
+        with self._writer(connection):
+            connection.link.write(dict(values))
         return {"written": list(values)}
+
+    @contextlib.contextmanager
+    def _writer(self, connection):
+        """One writer at a time for each PLC, so that nobody's value lands in the middle of another's test script."""
+        with self._lock:
+            lock = self._writing.setdefault(connection.address.lower(), threading.Lock())
+        with lock:
+            try:
+                yield
+            finally:
+                connection.used = time.monotonic()
 
     def run(self, key, script, by=""):
         connection = self._get(key)
@@ -768,6 +788,10 @@ class PlcService:
                                           "values": "a test script writing " + ", ".join(sets), "command": command})
             if decision.get("scope") == "session":  # "these values only" covers this script and nothing after it
                 connection.granted_until = time.monotonic() + 60 * decision.get("minutes", 10)
+        with self._writer(connection) if sets else contextlib.nullcontext():
+            return self._run_steps(connection, steps)
+
+    def _run_steps(self, connection, steps):
         results = []
         for step in steps:
             started = time.monotonic()
@@ -807,17 +831,15 @@ class PlcService:
             connection.link.close()
         return {}
 
-    def close_unused(self, seconds, address=None):
-        """A client that was killed says no goodbye, and a PLC has only a few sessions."""
-        for key, connection in list(self.connections.items()):
-            if address in (None, connection.address.lower()) and time.monotonic() - connection.used >= seconds:
-                self.disconnect(key)
+    def close_unused(self, seconds, key=None):
+        """A client that was killed says no goodbye, and a PLC has only a few sessions. key: only that connection."""
+        for found in self.connections_to(unused=seconds):
+            if key in (None, found):
+                self.disconnect(found)
 
-    def close_all(self, address=None):
-        """Every connection, or those to one address."""
-        for key, connection in list(self.connections.items()):
-            if address in (None, connection.address.lower()):
-                self.disconnect(key)
+    def close_all(self):
+        for key in list(self.connections):
+            self.disconnect(key)
 
     def confirm_download(self, details, may=lambda kind: None):
         """Raises Denied unless a person confirms, or the target is PLCSIM and confirm is "real". may(kind) raises

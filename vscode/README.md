@@ -51,7 +51,7 @@ Only when `tiaScl.bridge` is set ([which to use](#where-tia-portal-runs-on-this-
    .\scripts\bridge-user.ps1 add anna engineer
    ```
 
-3. **Log in:** click the **Login** row under **TIA PC** in the **TIA Portal** stage of the side bar, choose **User name and password**, and type both. The password is not stored: this machine keeps a login, which ends after 30 days without use, with a new password, or when you log out (the same row).
+3. **Log in:** without a project folder open, click **Log In to the Bridge** on the side bar's start page. With one, click the **Login** row under **TIA PC** in the **TIA Portal** stage of the side bar, choose **User name and password**, and type both. The password is not stored: this machine keeps a login, which ends after 30 days without use, with a new password, or when you log out (the same row).
 
 **Behind Cloudflare Access,** log in with the token once first: its two secrets are asked for there.
 
@@ -509,7 +509,14 @@ The **TIA PC** row of the **TIA Portal** stage shows which applies; open it and 
 | **Connection** | the bridge answers | it doesn't (not running, tunnel down) | still checking |
 | **TIA turn** | | | another program has it |
 
-**TIA turn** says who has the turn at TIA Portal, which serves one program at a time: *free*, *this window*, or the program, such as `PLC Proof 0.46.0 #3fa1c2 on TIA-PC (bridge-test), user anna` or `python plcc push #81b0aa on LAPTOP`. The number after `#` is one editor window, or one run of a Python program. While another has it, the **TIA PC** row says "in use by …"; compile, push and the like then fail with the same words. The projects, the simulators, the network scan and the PLC's state can still be read.
+**TIA turn** says who has the turn at TIA Portal, which serves one program at a time: *free*, *this window*, or the program, such as `PLC Proof 0.46.0 #3fa1c2 on TIA-PC (bridge-test), user anna` or `python plcc push #81b0aa on LAPTOP`. The number after `#` is one editor window, or one run of a Python program. While another has it, the **TIA PC** row says "in use by …"; compile, push and the like then fail with the same words. The projects, the simulators, the network scan and the PLC's state and values can still be read.
+
+**When the turn is free again:**
+- **A job in the editor** keeps the project open for the next one, and gives the turn back after 3 minutes without a job (`TIA_IDLE_SECONDS`), when the window closes, or at once with **Release TIA Portal** in the "…" menu.
+- **A script or a terminal command** gives it back when it ends.
+- **Reading values** has nothing to do with TIA Portal: the watch table, the trends and the values in the SCL and ladder editors read over OPC UA through the bridge. They block nobody, and go on while another program compiles or has the turn.
+- **Writing a value** (in the TIA project viewer's watch table) doesn't either: it goes over OPC UA or S7. The role, the confirmation by a person and the activity log apply as before. Two who write to the same PLC take turns, value by value or script by script.
+- **A program that crashed** loses it after 10 minutes without use (`--idle` of the bridge).
 
 Click **Login** to log in or out, **Connection** or **TIA turn** to check, and to see when an unused turn ends. Or run these from the command palette:
 - **PLC Proof: Set Bridge URL…:** empty means TIA Portal on this machine. A window reload applies the change.
@@ -547,7 +554,7 @@ All of these change the **project**:
 
 The PLC uses the new settings after a hardware download, which the extension offers next, with the usual confirmation.
 
-The editor's processes share one bridge lease, so they don't block each other. The lease is stored beside the credentials and taken again when it expires.
+The editor's processes, and all windows of one user on one machine, share one bridge lease: their jobs wait for each other instead of failing. The lease is stored beside the credentials, given back when no job needs it, and taken again for the next one.
 
 **First seen working,** on 2026-12-27: Antigravity IDE 2.0.3 over SSH on Linux. The language server (findings, definition, hover, outline) works there. The TIA commands still need TIA Portal on the same machine, until the extension can use the HTTP bridge.
 

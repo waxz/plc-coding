@@ -2,7 +2,7 @@
   "name": "tia-scl",
   "displayName": "PLC Proof",
   "description": "Write, check, test, simulate and profile PLC programs on your machine, with an AI assistant you control; then TIA Portal, the PLC and live monitoring",
-  "version": "0.46.0",
+  "version": "0.46.3",
   "publisher": "local",
   "private": true,
   "engines": {
@@ -1300,7 +1300,7 @@
     "viewsWelcome": [
       {
         "view": "tiaScl.main",
-        "contents": "Write, check and test S7 programs here, then bring them into TIA Portal and the PLC.\n\nStart with a folder that holds the sources of one project, or an empty one to import a TIA project into.\n[Choose a Project Folder](command:tiaScl.setFolder)\nIs TIA Portal on another PC?\n[Set the Bridge's Address](command:tiaScl.setBridge)"
+        "contents": "Write, check and test S7 programs here, then bring them into TIA Portal and the PLC.\n\nStart with a folder that holds the sources of one project, or an empty one to import a TIA project into.\n[Choose a Project Folder](command:tiaScl.setFolder)\nIs TIA Portal on another PC? Set the address of its bridge, then log in with your user name and password.\n[Log In to the Bridge](command:tiaScl.bridgeLogin)\n[Set the Bridge's Address](command:tiaScl.setBridge)"
       }
     ],
     "jsonValidation": [

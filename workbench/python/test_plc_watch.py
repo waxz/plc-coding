@@ -39,6 +39,7 @@ class Explain(unittest.TestCase):
         refused = OSError(111, "Connect call failed ('127.0.0.1', 4841)")
         self.assertIn("start the simulation", plc_watch.explain(refused, "opc.tcp://127.0.0.1:4841"))
         self.assertIn("choose Bridge", plc_watch.explain(ConnectionRefusedError(), "opc.tcp://192.168.0.1:4840"))
+        self.assertIn("scripts/update.ps1", plc_watch.explain(ValueError("bridge: HTTP 409 another client holds the lease: x"), "bridge:192.168.0.1"))
         self.assertIn("no free OPC UA session", plc_watch.explain(ValueError("The server has reached (BadTooManySessions)"), "bridge:192.168.0.1"))
         for text in ("TimeoutError: ", "ConnectionRefusedError: [WinError 1225] The remote computer refused the network connection"):
             self.assertIn("192.168.0.2 doesn't answer", plc_watch.explain(ValueError(text), "bridge:192.168.0.2"))

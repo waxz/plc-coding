@@ -313,7 +313,7 @@ def plc_action(arguments):
     from tia import BridgeTurn, TiaError
     from .client import HttpTia
     try:
-        with HttpTia(arguments.url, keep_lease=True) as tia:  # shares this user's lease (editor, scripts)
+        with HttpTia(arguments.url, keep_lease=True, lease=False) as tia:  # shares this user's lease, when it needs one
             if arguments.action == "instances":
                 print(json.dumps(tia.plc_instances(), indent=1))
                 return 0
@@ -328,8 +328,11 @@ def plc_action(arguments):
                 return 0
             if arguments.action == "reach":
                 with BridgeTurn(uuid.uuid4().hex, url=arguments.url):  # no other job switches the project meanwhile
-                    tia.run("project", "use", arguments.project)
-                    found = tia.reach(arguments.address, arguments.device)
+                    try:
+                        tia.run("project", "use", arguments.project)
+                        found = tia.reach(arguments.address, arguments.device)
+                    finally:
+                        tia.close(turn=True)
                 for item in found["interfaces"]:
                     mark = "reached" if item["reached"] else "no     "
                     print(f"{mark} {item['interface']}  {item['state']} {item.get('reason', '')}".rstrip())
@@ -377,11 +380,15 @@ def plc_action(arguments):
                 print(json.dumps(result, indent=1) if arguments.json else report(result))
                 return 1 if any(f["level"] == "error" for f in result["findings"]) else 0
             if arguments.action == "download":
-                tia.run("project", "use", arguments.project)
-                result = tia.download(arguments.device, arguments.interface, changes=arguments.changes,
-                                      hardware=arguments.hardware, allow_stop=arguments.allow_stop,
-                                      trust_plc=arguments.trust_plc,
-                                      answers=dict(a.split("=", 1) for a in arguments.answer))
+                with BridgeTurn(uuid.uuid4().hex, url=arguments.url):  # else another job could switch the project before it
+                    try:
+                        tia.run("project", "use", arguments.project)
+                        result = tia.download(arguments.device, arguments.interface, changes=arguments.changes,
+                                              hardware=arguments.hardware, allow_stop=arguments.allow_stop,
+                                              trust_plc=arguments.trust_plc,
+                                              answers=dict(a.split("=", 1) for a in arguments.answer))
+                    finally:
+                        tia.close(turn=True)
                 print(tia.notes.strip())
                 print(json.dumps(result, indent=1) if result is not None else "done")
                 return 0

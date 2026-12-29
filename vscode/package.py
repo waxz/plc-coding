@@ -11,7 +11,10 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 HERE = Path(__file__).resolve().parent
-FILES = ("package.json", "extension.js", "views.js", "viewer.js", "online.js", "status.js", "commissioning.js", "ladder.js", "monitor.js", "livemonitor.js", "tiatree.js", "workflow.js", "verify.js", "mcp.js", "mcptools.js", "chat.js", "kilo.js", "apichat.js", "filetools.js", "providers.js", "proxy.js", "media/chat-page.js", "media/chat.css", "project.js", "plc-project.schema.json", "media/monitor-page.js", "media/monitor-types.js", "media/monitor.css", "media/tagtable-page.js", "media/tagtable.css", "vendor/plotly-basic.min.js", "vendor/plotly-LICENSE.txt", "softplc.js", "tagtable.js", "compare.js", "scan.js", "report.js", "icon.svg", "language-configuration.json", "scl.tmLanguage.json", "README.md")
+# every script of the extension by itself: one left out of a list would keep the installed extension from starting
+FILES = [*sorted(f.name for f in HERE.glob("*.js")), *sorted(f"media/{f.name}" for f in (HERE / "media").iterdir() if f.is_file()),
+         "vendor/plotly-basic.min.js", "vendor/plotly-LICENSE.txt", "package.json", "plc-project.schema.json", "icon.svg",
+         "language-configuration.json", "scl.tmLanguage.json", "README.md"]
 
 TYPES = """<?xml version="1.0" encoding="utf-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">

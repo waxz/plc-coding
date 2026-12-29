@@ -26,7 +26,9 @@ from tia.remote import RemoteTia
 class HttpTia(RemoteTia):
     def __init__(self, url, *, token=None, timeout=1800, poll=20, keep_lease=False, lease=True):
         """keep_lease: share one lease with this user's other processes (the editor runs several), kept in a
-        file beside the credentials; it is not given back on close, and is taken again when it expired."""
+        file beside the credentials. It is taken when the bridge asks for it, and again when it expired. close()
+        gives it back when nothing was done in TIA Portal with it, close(turn=True) always: for who is sure that no
+        other process of ours is using it (tia.BridgeTurn)."""
         # no process here: the bridge on the other machine runs tia.exe
         self.url = url.rstrip("/")
         try:
@@ -46,8 +48,8 @@ class HttpTia(RemoteTia):
         self.dirty, self.output, self.notes = False, "", ""
         self.lease = None
         self.keep_lease = keep_lease
-        # lease=False: for what needs none (status, approvals, lists of projects, simulators and devices). TIA commands
-        # and PLC jobs then refuse; with keep_lease it is taken when the bridge asks for it (an older one does for lists)
+        # lease=False: for what needs none (status, approvals, lists of projects, simulators and devices, a PLC's
+        # values). The rest then refuses; with keep_lease it is taken when the bridge asks for it (an older one: for all)
         self.lease = self._take_lease() if lease else None
 
     # ---- the lease ----
@@ -209,7 +211,9 @@ class HttpTia(RemoteTia):
 
     def connect_plc(self, protocol, address, **options):
         """A tag connection: protocol "opcua" (symbols) or "s7" (absolute addresses)."""
-        found = self._job("/v1/plc/connect", {"protocol": protocol, "address": address, **options})
+        # a shared lease may end while this one goes on watching: its connection does not end with it
+        shared = {"shared": True} if self.keep_lease else {}
+        found = self._job("/v1/plc/connect", {"protocol": protocol, "address": address, **shared, **options})
         return PlcConnection(self, found)
 
     def download(self, device, interface, **options):
@@ -231,19 +235,31 @@ class HttpTia(RemoteTia):
         more = {k: v for k, v in (("status", status), ("connected", connected), ("attempts", attempts)) if v is not None}
         return self._job("/v1/plc/diagnose", {"plc": plc, "server": server, "port": port, **more})
 
-    def close(self):
+    def close(self, turn=False):
         if self.lease is None:
             return
-        try:
-            self.run("file", "delete", str(self.job))  # what this session sent there
-        except TiaError:
-            pass
-        if not self.keep_lease:
+        if self._count:
+            try:
+                self.run("file", "delete", str(self.job))  # what this session sent there
+            except TiaError:
+                pass
+        if turn or not self.keep_lease:
             try:
                 self._call("DELETE", "/v1/lease", retry=False)
             except TiaError:
                 pass
+        else:
+            self._give_back()
         self.lease = None
+
+    def _give_back(self):
+        """Ends a shared lease that was not used for TIA Portal; the bridge knows, whichever process did."""
+        lease = self.lease
+        try:
+            if lease and self._call("POST", "/v1/lease/return", retry=False).get("ended") and self.lease == lease:
+                self.lease = None
+        except TiaError:
+            pass  # an older bridge: it ends when unused
 
     def backup(self, project):
         """A fallback before a write, decided on the PC: {backup, made, removed?, kept?, note?}."""

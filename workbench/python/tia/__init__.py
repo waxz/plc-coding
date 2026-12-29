@@ -121,7 +121,7 @@ class SharedSession:
         self._make_lock = lock or ProjectLock
         self._remote, self._owner = remote, uuid.uuid4().hex
         self._mutex = threading.RLock()
-        self._tia = self._project = self._lock = self._timer = None
+        self._tia = self._project = self._lock = self._timer = self._turn = None
 
     @property
     def held(self):
@@ -134,7 +134,7 @@ class SharedSession:
         with self._mutex:
             if self._timer:
                 self._timer.cancel()
-            turn = BridgeTurn(self._owner) if self._remote else None  # for this job only, not while idle
+            turn = self._turn = BridgeTurn(self._owner) if self._remote else None  # for this job only, not while idle
             try:
                 if turn and turn.moved:
                     self._project = None  # another process may have opened its own: ours is opened again
@@ -159,6 +159,7 @@ class SharedSession:
                 self.release()  # its state is unknown: start afresh next time
                 raise
             finally:
+                self._turn = None
                 if turn:
                     turn.release()
             self._timer = threading.Timer(self.idle, self._expire)
@@ -181,18 +182,32 @@ class SharedSession:
                 self._mutex.release()
 
     def release(self):
-        """Closes TIA Portal and gives the project free."""
+        """Closes TIA Portal and gives the project free, and the bridge to others."""
         with self._mutex:
             if self._timer:
                 self._timer.cancel()
             tia, self._tia, self._project = self._tia, None, None
             try:
-                if tia is not None:
+                if tia is not None and self._remote:
+                    self._close_remote(tia)
+                elif tia is not None:
                     tia.close()
             finally:
                 if self._lock:
                     self._lock.release()
                     self._lock = None
+
+    def _close_remote(self, tia):
+        if self._turn:  # in a job that failed
+            return tia.close(turn=True)
+        try:
+            turn = BridgeTurn(self._owner, seconds=0, look=True)
+        except TiaError:
+            return tia.close()  # another process is in a job with the lease we share: it gives it back itself
+        try:
+            tia.close(turn=not turn.moved)  # moved: the one that was last has it, perhaps with its project open
+        finally:
+            turn.release()
 
 
 #: Set by a long-running program (the VS Code extension's server) to share one TIA Portal.
@@ -204,10 +219,11 @@ def bridge_url():
     return os.environ.get("PLC_BRIDGE_URL", "").strip()
 
 
-def bridge_session():
-    """A session through the bridge; the editor's processes share its lease."""
+def bridge_session(lease=True):
+    """A session through the bridge; the editor's processes share its lease. lease=False: only take it when something
+    needs it, for who reads and writes a PLC."""
     from bridge.client import HttpTia
-    return HttpTia(bridge_url(), keep_lease=True)
+    return HttpTia(bridge_url(), keep_lease=True, lease=lease)
 
 
 class BridgeTurn:
@@ -215,11 +231,12 @@ class BridgeTurn:
     processes share its lease: without taking turns, one job's "project use" switches the project under another
     job, which then compiles and saves the wrong one.
 
-    ``moved``: another process had a turn since this owner's last one, so the bridge may hold another project."""
+    ``moved``: another process had a turn since this owner's last one, so the bridge may hold another project.
+    ``look``: only find that out, without becoming the last one."""
 
     _here = threading.local()
 
-    def __init__(self, owner, seconds=600, url=None):
+    def __init__(self, owner, seconds=600, url=None, look=False):
         from bridge import credentials
         if getattr(self._here, "held", False):  # waiting for ourselves would never end
             raise TiaError("a bridge job started inside another one: it would switch the project under it")
@@ -235,7 +252,7 @@ class BridgeTurn:
                 _lock_file(self._file, True)
                 break
             except OSError:
-                if time.monotonic() > deadline:
+                if time.monotonic() >= deadline:
                     self._file.close()
                     raise TiaError(f"another job has been using TIA Portal on the bridge for {seconds} seconds: "
                                    "try again when it is done") from None
@@ -245,9 +262,10 @@ class BridgeTurn:
                 time.sleep(0.2)
         self._file.seek(1)  # the first byte is the lock
         self.moved = self._file.read() != owner.encode()
-        self._file.seek(0)
-        self._file.write(b" " + owner.encode())
-        self._file.truncate()
+        if not look:
+            self._file.seek(0)
+            self._file.write(b" " + owner.encode())
+            self._file.truncate()
         self._here.held = True
 
     def release(self):
@@ -298,7 +316,7 @@ def session(project):
                     tia.run("project", "close", check=False)
                 yield tia
             finally:
-                tia.close()
+                tia.close(turn=True)  # others need not wait until it ends by itself
     else:
         with Tia(project=project, no_save=True) as tia:
             yield tia

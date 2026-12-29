@@ -69,6 +69,11 @@ def file_allowed(words):
 SESSIONS = "plc-coding"
 
 
+#: What is asked of /v1/plc/ without the lease: it changes nothing, or goes to a PLC over OPC UA or S7 and has nothing
+#: to do with TIA Portal. A write still needs the role, and the person who confirms.
+NO_LEASE = ("instances", "adapters", "scan", "connect", "read", "write", "run", "disconnect")
+
+
 class Bridge:
     """The state behind the HTTP handler: one TIA session, one lease, a queue of jobs."""
 
@@ -95,13 +100,15 @@ class Bridge:
         self.lease = None
         self._holder = {}  # who used the lease last: the programs of one user on one machine share it
         self._used = 0.0
+        self._tia_used = False  # whether the lease was used for TIA Portal, where it may have a project open
         self.jobs = {}
         self.free = set()  # jobs whose result is read without the lease
         self._queue = queue.Queue()
         self._done = threading.Condition()
         # Tag access waits neither behind TIA Portal nor behind another PLC: a PLC that is off holds every
-        # connect for seconds. So each PLC address has a lane of its own, in order; None is for the rest.
-        self._lanes = {}  # address -> its waiting jobs; a lane and its thread exist only while it has work
+        # connect for seconds. So connects have a lane for each PLC address, and what is asked of a connection has one
+        # for each connection, in order; None is for the rest.
+        self._lanes = {}  # address or connection -> its waiting jobs; a lane and its thread exist only while it has work
         self._lanes_lock = threading.Lock()
         threading.Thread(target=self._work, daemon=True).start()
         threading.Thread(target=self._watch, daemon=True).start()
@@ -135,32 +142,46 @@ class Bridge:
             if self.lease:
                 self._end_lease()
             self.lease, self._used, self._holder = secrets.token_urlsafe(16), time.monotonic(), who or {}
+            self._tia_used = False
             return self.lease
 
-    def holds(self, lease, who=None):
+    def _is_lease(self, lease):
+        return bool(lease) and self.lease is not None and hmac.compare_digest(lease.encode(), self.lease.encode())
+
+    def holds(self, lease, who=None, tia=False):
+        """tia: it is about to be used for TIA Portal."""
         with self._lock:
-            ok = bool(lease) and self.lease is not None and hmac.compare_digest(lease.encode(), self.lease.encode())
+            ok = self._is_lease(lease)
             if ok:
                 self._used, self._holder = time.monotonic(), who or {}
+                self._tia_used = self._tia_used or tia
             return ok
 
-    def release(self, lease):
+    def release(self, lease, unused=False):
+        """unused: only when nothing was done in TIA Portal with it. The programs of one user share a lease: one that
+        only wrote a PLC value must not end it under a job that another has just begun."""
         with self._lock:
-            if not (lease and self.lease and hmac.compare_digest(lease.encode(), self.lease.encode())):
+            if not self._is_lease(lease) or unused and self._tia_used:
                 return False
             self._end_lease()
             return True
 
     def _end_lease(self):
         self.lease, self._holder = None, {}
-        self.submit(["project", "close"], internal=True)  # the next client starts on no project
+        if self._tia_used:
+            self.submit(["project", "close"], internal=True)  # the next client starts on no project
         if self.plc is not None:
-            # and with no PLC connection, and no write permission, left over. In each PLC's own lane, so that
-            # what the old client still had waiting there (a connect, too) is over before it is closed
+            # and with no PLC connection, and no write permission, left over that was made with the lease (who only
+            # watches a PLC has none, and goes on). In the PLC's lane and then the connection's, so that what the old
+            # client still had waiting there (a connect, too) is over before it is closed
             with self._lanes_lock:
                 busy = {address for address in self._lanes if address is not None}
             for address in busy | self.plc.addresses():
-                self.call(self.plc.close_all, address, on=address)
+                self.call(self._close_leased, address, on=address)
+
+    def _close_leased(self, address):
+        for key in self.plc.connections_to(address, leased=True):
+            self.call(self.plc.disconnect, key, on=key)
 
     def _watch(self):
         while True:
@@ -168,8 +189,8 @@ class Bridge:
             with self._lock:
                 if self.lease and time.monotonic() - self._used >= self.idle:
                     self._end_lease()
-            for address in self.plc.addresses(unused=self.idle) if self.plc is not None else ():
-                self.call(self.plc.close_unused, self.idle, address, on=address)
+            for key in self.plc.connections_to(unused=self.idle) if self.plc is not None else ():
+                self.call(self.plc.close_unused, self.idle, key, on=key)
 
     # -- jobs --
     @staticmethod
@@ -502,6 +523,8 @@ class Handler(BaseHTTPRequestHandler):
             holder = self.bridge.holder() or {"text": "it has just ended, try again", "idle": 0, "free_in": 0}
             return self.reply(409, {"holder": holder, "error": f"another client holds the lease: {holder['text']}; last used "
                                     f"{holder['idle']} s ago, free after {holder['free_in']} s without use"})
+        if parts == ["lease", "return"] and self.command == "POST":  # after a PLC was written, for example
+            return self.reply(200, {"ended": self.bridge.release(self.headers.get("X-Lease"), unused=True)})
         if parts == ["lease"] and self.command == "DELETE":
             return self.reply(200 if self.bridge.release(self.headers.get("X-Lease")) else 409, {})
         if parts[:1] == ["approvals"]:
@@ -513,10 +536,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(400, {"error": "address"})
             return self.reply(200, self.bridge.plc.state(address, int(query.get("rack", ["0"])[0]),
                                                          int(query.get("slot", ["1"])[0])))
-        # to see which simulators, adapters and devices there are takes nobody's turn either, nor does the answer
-        looks = parts in (["plc", "instances"], ["plc", "adapters"], ["plc", "scan"]) or \
-            self.command == "GET" and len(parts) == 2 and parts[0] == "commands" and parts[1] in self.bridge.free
-        if not looks and not self.bridge.holds(self.headers.get("X-Lease"), self.who):
+        # to see which simulators, adapters and devices there are, and to read and write a PLC, takes nobody's turn and
+        # renews none, nor does the answer
+        free = len(parts) == 2 and (parts[0] == "plc" and parts[1] in NO_LEASE or
+                                    self.command == "GET" and parts[0] == "commands" and parts[1] in self.bridge.free)
+        for_tia = self.command == "POST" and parts in (["commands"], ["backup"], ["checksum"], ["plc", "download"])
+        if not free and not self.bridge.holds(self.headers.get("X-Lease"), self.who, for_tia):
             return self.reply(409, {"error": "take the lease first (POST /v1/lease)"})
         if parts == ["commands"] and self.command == "POST":
             body = self.body()
@@ -666,7 +691,8 @@ class Handler(BaseHTTPRequestHandler):
             "plcsim": lambda: (service.plcsim, (body["action"],), {"name": body.get("name")}),
             "scan": lambda: (service.scan, (), {"adapter": body.get("adapter")} if body.get("adapter") else {}),
             "connect": lambda: (service.connect, (body["protocol"], body["address"]),
-                                {k: v for k, v in body.items() if k in ("rack", "slot", "port", "url", "user", "password")}),
+                                {**{k: v for k, v in body.items() if k in ("rack", "slot", "port", "url", "user", "password")},
+                                 "leased": not body.get("shared") and bridge._is_lease(self.headers.get("X-Lease"))}),
             "read": lambda: (service.read, (body["id"], list(body["tags"])), {}),
             "write": lambda: (service.write, (body["id"], dict(body["values"])), {"by": self.asker()}),
             "run": lambda: (service.run, (body["id"], str(body["script"])), {"by": self.asker()}),
@@ -696,13 +722,15 @@ class Handler(BaseHTTPRequestHandler):
             function, args, kwargs = calls[action]()
         except KeyError as error:
             return self.reply(400, {"error": f"missing {error.args[0]}"})
-        on = service.address_of(body["id"]) if "id" in body else body["address"] if action == "connect" else None
+        where = service.address_of(body["id"]) if "id" in body else None
+        # each connection has a lane: a write that waits for a person holds up nobody else's values
+        on = body["id"] if where else body["address"] if action == "connect" else None
         record = None
         if action in ("write", "run"):
             kind = service.kind_of(body["id"])
             if kind:  # else there is no such connection, and the job says so
                 may(kind)
-            what = {"address": on, "target": kind, **({"values": args[1]} if action == "write" else {"script": args[1]})}
+            what = {"address": where, "target": kind, **({"values": args[1]} if action == "write" else {"script": args[1]})}
             record = self.began("write" if action == "write" else "test script", what)
         elif action == "plcsim" and body["action"] != "list":
             self.need("engineer", "to start or stop a simulator")
@@ -713,7 +741,7 @@ class Handler(BaseHTTPRequestHandler):
         elif action == "connect":
             self.record("read", f"{body['protocol']} connection to {body['address']}")
         job = bridge.call(function, *args, on=on and str(on).lower(), record=record, **kwargs)
-        if action in ("instances", "adapters", "scan"):
+        if action in NO_LEASE:
             bridge.free.add(job)
         return self.reply(202, {"id": job})
 
