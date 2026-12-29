@@ -908,7 +908,8 @@ function views(context) {
     plcDeploy: chosen => deploy(context, chosen),
     plcDownloadChanges: chosen => vscode.commands.executeCommand("tiaScl.download", "changes", chosen),
     plcDownloadAll: chosen => vscode.commands.executeCommand("tiaScl.download", "all", chosen),
-    plcDownloadHardware: chosen => vscode.commands.executeCommand("tiaScl.download", "hardware", chosen)
+    plcDownloadHardware: chosen => vscode.commands.executeCommand("tiaScl.download", "hardware", chosen),
+    plcDownloadFirst: chosen => vscode.commands.executeCommand("tiaScl.download", "first", chosen)
   })) command(`tiaScl.${name}`, async node => run(node?.plc));  // download and deploy choose for themselves
   const OFFLINE = new Set(["plcCompare", "plcPull", "plcCompile", "plcPullSettings", "plcPushSettings", "plcPutGet", "plcOpcUa"]);  // the project only
   for (const [name, target] of Object.entries({ plcCompare: "compare", plcCompareOnline: "comparePlc", plcPull: "pull",

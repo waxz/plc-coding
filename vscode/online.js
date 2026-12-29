@@ -164,7 +164,7 @@ function register(context, deps) {
   control("tiaScl.plcStop", "stop", "Stop");
   control("tiaScl.plcRestart", "restart", "Restart");
 
-  // "what" ("changes", "all" or "hardware") instead of asking which; "plc": the PLC of a project with several
+  // "what" ("changes", "all", "hardware" or "first") instead of asking which; "plc": the PLC of a project with several
   command("tiaScl.download", (what, plc) => alone(async () => {
     const project = chosenProject() || await pickProject();
     if (!project) return;
@@ -176,21 +176,34 @@ function register(context, deps) {
     const kinds = [
       { id: "changes", label: "Software changes", words: ["--changes"], detail: "only the changed blocks" },
       { id: "all", label: "All software", words: [], detail: "every block" },
-      { id: "hardware", label: "Hardware and software", words: ["--hardware"], detail: "the device configuration too" }];
+      { id: "hardware", label: "Hardware and software", words: ["--hardware"], detail: "the device configuration too" },
+      { id: "first", label: "First load (erases the PLC)", words: ["--first-load"], detail: "for a new or empty PLC: clears it, then hardware and software" }];
     const how = kinds.find(k => k.id === what) || await vscode.window.showQuickPick(kinds, { title: "Download what?" });
     if (!how) return;
-    if (!await confirm(`Download ${name ? `${name} ` : ""}to the PLC at ${to.ip}?`,
-      `${how.label} of ${name ? `${name} in ` : ""}${project}\nthrough ${to.interface}.\n\nThis sends what the TIA project holds: push changed files first (Deploy does both).\n\nThe CPU may stop and is started again. What it runs now is replaced. ` +
-      `The address is the one configured in the project: check that it is ${to.ip}.`, "Download")) return;
-    const words = ["download", "--project", project, "--interface", to.interface, ...(name ? ["--device", name] : []), ...how.words];
+    const erases = how.id === "first";
+    if (!await confirm(erases ? `Erase the PLC at ${to.ip} and load ${name || "the project"}?` : `Download ${name ? `${name} ` : ""}to the PLC at ${to.ip}?`,
+      `${how.label} of ${name ? `${name} in ` : ""}${project}\nthrough ${to.interface}.\n\nThis sends what the TIA project holds: push changed files first (Deploy does both).\n\n` +
+      (erases ? "Everything on this PLC is DELETED first: its program, its data and its hardware configuration. This is for a new or empty PLC, not for one that runs a machine.\n\nThe CPU stops, and is started again afterwards."
+        : "The CPU may stop and is started again. What it runs now is replaced.") +
+      ` If the project has another address than ${to.ip} for this PLC, nothing is sent.`, erases ? "Erase and load" : "Download")) return;
+    const words = ["download", "--project", project, "--interface", to.interface, "--address", to.ip, ...(name ? ["--device", name] : []), ...how.words];
     return reports.run(context, `Download to the PLC at ${to.ip}`, async page => {
-    let result = await bridge(words, page.step);
-    // an unknown certificate does not raise: TIA reports it in what it says about the download
-    const said = [...result.messages.map(m => m.text), ...result.notes].join("\n");
-    if (result.errors && /not trusted|--trust-plc/i.test(said) && !testing) {
+    // TIA reports an unknown certificate in what it says about the download, or fails with it
+    const untrusted = text => /not trusted|--trust-plc/i.test(text);
+    let result, said;
+    try {
+      result = await bridge(words, page.step);
+      said = [...result.messages.map(m => m.text), ...result.notes].join("\n");
+    } catch (error) {
+      if (!untrusted(error.message)) throw error;
+      said = error.message;
+    }
+    if ((!result || result.errors) && untrusted(said)) {
       if (!await confirm("Trust this PLC's certificate?", said.slice(0, 1500), "Trust and download")) return;
       result = await bridge([...words, "--trust-plc"], page.step);
     }
+    if (result.errors && !erases && /left at TIA's default: (ResetModule|OverwriteSystemData)/.test(result.notes.join("\n")))
+      result.notes.push("TIA wants to clear this PLC first. If it is a new or empty one, use Download to device > First load (erases the PLC).");
     result.messages.forEach(m => output.appendLine(`${m.state}: ${m.text}`));
     result.notes.forEach(n => output.appendLine(n));
     plcChanged();  // what was compared is history

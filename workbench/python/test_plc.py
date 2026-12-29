@@ -452,7 +452,7 @@ class OverTheBridgeTests(unittest.TestCase):
             self.assertEqual(0, main(["deploy", str(folder), "--device", "PLC_1", "--interface", "PLCSIM", "--changes"]))
             log = (self.here / "windows" / "requests.log").read_text()
             self.assertIn('["source", "import"', log)
-            self.assertLess(log.index('["project", "save"'), log.index('["download", "--device", "PLC_1"]'))
+            self.assertLess(log.index('["project", "save"'), log.index('["download", "--device", "PLC_1"'))
             self.person.allow = False  # a real PLC, and the person says no: the push is saved, nothing downloaded
             self.route = "Intel(R) Ethernet Connection"
             source.write_text(source.read_text().replace("stop : Bool;", "stop : Bool;\n      reset : Bool;"))

@@ -155,12 +155,33 @@ class EditorBridgeTests(unittest.TestCase):
         stopped = vscode_bridge.run(argparse.Namespace(command="plc", action="stop", name="sim1"), print)
         self.assertEqual("Stop", stopped["instances"][0]["state"])
 
+    def send(self, **options):
+        given = dict(project=r"C:\Projects\Line1\Line1.ap21", device=None, interface="PLCSIM", target=None, address=None,
+                     hardware=False, changes=False, first_load=False, trust_plc=False)
+        return vscode_bridge.download(argparse.Namespace(**{**given, **options}), lambda text: None)
+
+    def sent(self):
+        return [r for r in self.requests() if r[0] == "download"]
+
     def test_download_goes_through_the_bridge(self):
-        result = vscode_bridge.download(argparse.Namespace(project=r"C:\Projects\Line1\Line1.ap21", device=None,
-                                                           interface="PLCSIM", target=None, hardware=False,
-                                                           changes=True, trust_plc=False), print)
-        self.assertIn(["download", "--device", "PLC_1"], [r[:3] for r in self.requests()])
+        result = self.send(changes=True)
+        self.assertEqual([["download", "--device", "PLC_1"]], [r[:3] for r in self.sent()])
+        self.assertNotIn("--answer", self.sent()[0])
         self.assertIn("192.168.0.1 (plcsim)", "\n".join(result["notes"]))
+
+    def test_a_first_load_brings_the_hardware_and_clears_the_plc(self):
+        self.send(first_load=True, address="192.168.0.1")
+        words = self.sent()[0]
+        self.assertIn("--hardware", words)
+        self.assertEqual({"ResetModule=DeleteAll", "OverwriteSystemData=Overwrite"},
+                         {words[n + 1] for n, w in enumerate(words) if w == "--answer"})
+        self.assertNotIn("--trust-plc", words)  # the certificate stays a question of its own
+
+    def test_nothing_goes_to_another_plc_than_the_one_chosen(self):
+        with self.assertRaises(ValueError) as raised:
+            self.send(address="192.168.0.2", device="PLC_1", hardware=True)
+        self.assertIn("you chose the PLC at 192.168.0.2, but PLC_1 is at 192.168.0.1", str(raised.exception))
+        self.assertEqual([], self.sent())
 
     def test_upload_makes_the_project_on_the_pc(self):
         result = vscode_bridge.upload(argparse.Namespace(address="192.168.0.1", interface="PLCSIM",

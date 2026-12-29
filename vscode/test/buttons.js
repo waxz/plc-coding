@@ -159,7 +159,8 @@ async function check() {
     wrong.push(...late.map(t => `✗ later: ${t}`));
     for (const terminal of w.terminals) terminal.dispose();
     // what was sent to a PLC names the one PLC whose button it was
-    assert.ok(downloads.length && downloads.every(args => args.includes("--device")), JSON.stringify(downloads));
+    assert.ok(downloads.length && downloads.every(args => args.includes("--device") && args.includes("--address")), JSON.stringify(downloads));
+    assert.ok(downloads.some(args => args.includes("--first-load")), "First load was not pressed");
     // the menu entries no row of this project shows
     const missed = [...menus["view/item/context"]].filter(e => e.command && ![...pressed].some(p => p.startsWith(`${e.command} `))).map(e => e.command);
     log.push(`${pressed.size} buttons pressed, ${wrong.length} wrong; not shown here: ${[...new Set(missed)].join(", ") || "none"}`);

@@ -124,7 +124,7 @@ One tree, in the order the work goes. Each stage says on its header where it sta
 
 **Working folder:** the first row. It is the folder open in the editor, unless you choose another; everything works on it. Right-click it for the **source folder** (`tia-source` unless changed): changing it **moves** an existing folder with its pull record.
 
-**A PLC's node** (Project) is where you say which sources go to which PLC. Its first row is **Monitor**: this PLC's watch tables and trends, with its ladder blocks below. A right-click has Deploy, **Download to device** (software changes, all software, or hardware and software), Pull, Compile, settings, PUT/GET, OPC UA and **Set as Online Target**. Every download asks first.
+**A PLC's node** (Project) is where you say which sources go to which PLC. Its first row is **Monitor**: this PLC's watch tables and trends, with its ladder blocks below. A right-click has Deploy, **Download to device** (software changes, all software, hardware and software, or a **First load** that erases a new or empty PLC before it loads everything), Pull, Compile, settings, PUT/GET, OPC UA and **Set as Online Target**. Every download asks first.
 
 **Less used:** import or make a TIA project, release TIA Portal, the bridge's address and login are in the "…" menu at the top.
 
@@ -341,8 +341,10 @@ Tag tables are the files under each PLC's **PLC tags** node. A PLC's own watch t
 |---|---|
 | **PLC** (side bar) | scan for devices, pick the target PLC, deploy, compare, upload, start / stop / restart |
 
-- **Download** compiles the saved project and replaces what the PLC runs; it asks first. The address
-  used is the one configured in the project.
+- **Download** compiles the saved project and replaces what the PLC runs; it asks first. TIA
+  sends it to the address in the project, so nothing is sent when that is not the PLC you chose.
+- **First load** is for a new or empty PLC, which TIA wants to clear first: it deletes everything on the PLC,
+  then loads hardware and software. An unknown certificate is asked about separately.
 - **Upload** reads the station into a *new* project in a folder you choose. The PLC is only read.
 - **Start / stop / restart** work on **PLCSIM Advanced instances only**, not on a real PLC.
 - **Watch and modify** need PUT/GET enabled on the CPU and reach tags and data blocks with standard

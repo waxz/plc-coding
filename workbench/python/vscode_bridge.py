@@ -14,7 +14,7 @@ project is a path there, files go back and forth through the bridge, and a downl
 for a person to confirm at that PC.
     python -I vscode_bridge.py scan --interface ID              (PROFINET devices on one adapter)
     python -I vscode_bridge.py plc list|start|stop|restart [--name INSTANCE]   (PLCSIM Advanced only)
-    python -I vscode_bridge.py download --project P --interface I [--changes] [--hardware] [--trust-plc]
+    python -I vscode_bridge.py download --project P --interface I [--address IP] [--changes|--hardware|--first-load] [--trust-plc]
     python -I vscode_bridge.py upload --address IP --interface I --into DIR [--trust-plc]
     python -I vscode_bridge.py web [--project P]   (the web UI on a free port, until stdin closes; it also
                                                     runs the extension's TIA jobs, on one shared session)
@@ -439,6 +439,9 @@ def plcsim(action, name):
     return found if isinstance(found, list) else [found]
 
 
+FIRST_LOAD = {"ResetModule": "DeleteAll", "OverwriteSystemData": "Overwrite"}
+
+
 def download(arguments, say):
     """Compiles and downloads the saved project. Whoever calls this has asked the person."""
     from tia import session
@@ -449,6 +452,17 @@ def download(arguments, say):
             if len(names) > 1:
                 raise ValueError(f"Not downloaded: the project has several PLCs ({', '.join(names)}); choose one")
         plc = tia.plc(arguments.device)
+        if arguments.address:  # TIA goes to the address in the project, whatever was chosen in the editor
+            name = arguments.device or tia.project_info()["plcs"][0]["name"]
+            there = [a["address"] for d in tia.devices() for item in d.get("items", []) if item.get("name") == name
+                     for a in item.get("addresses", []) if a.get("address")]
+            if arguments.address not in there:
+                raise ValueError(f"Not downloaded: you chose the PLC at {arguments.address}, but {name} is at "
+                                 f"{' and '.join(there) or 'no address'} in the TIA project, and that is where TIA would "
+                                 f"send it. Choose the right PLC, or change its address in the project")
+        # a PLC that never had a program, or another one's: TIA asks these before it clears it
+        first = {"answers": FIRST_LOAD} if arguments.first_load else {}
+        whole = arguments.hardware or arguments.first_load
         compiled, said = [], []
         for hardware in (True, False):
             say(f"Compiling the {'hardware' if hardware else 'software'}…")
@@ -462,12 +476,12 @@ def download(arguments, say):
         say("Downloading…")
         if hasattr(tia, "download"):  # through the bridge: PLCSIM goes ahead, a real PLC waits for a person at the PC
             device = arguments.device or tia.project_info()["plcs"][0]["name"]
-            result = tia.download(device, arguments.interface, allow_stop=True, hardware=arguments.hardware,
-                                  changes=arguments.changes, trust_plc=arguments.trust_plc,
+            result = tia.download(device, arguments.interface, allow_stop=True, hardware=whole,
+                                  changes=arguments.changes, trust_plc=arguments.trust_plc, **first,
                                   **({"target": arguments.target} if arguments.target else {}))
         else:
             result = plc.download("PN/IE", arguments.interface, confirm=True, target=arguments.target, allow_stop=True,
-                                  hardware=arguments.hardware, changes=arguments.changes, trust_plc=arguments.trust_plc)
+                                  hardware=whole, changes=arguments.changes, trust_plc=arguments.trust_plc, **first)
         return {"state": result["state"], "errors": result["errors"], "warnings": result["warnings"],
                 "messages": result["messages"], "compiled": compiled, "said": said, "notes": str(getattr(tia, "notes", "") or "").splitlines()}
 
@@ -625,7 +639,8 @@ def parser():
     command.add_argument("--device")
     command.add_argument("--interface", required=True)
     command.add_argument("--target", default="1 X1")
-    for name in ("changes", "hardware", "trust-plc"):
+    command.add_argument("--address", help="the PLC meant: refused when the project has it at another address")
+    for name in ("changes", "hardware", "first-load", "trust-plc"):  # first-load: hardware too, and the PLC is cleared
         command.add_argument("--" + name, action="store_true")
     command = commands.add_parser("plcdiff")
     command.add_argument("--project", required=True)

@@ -180,7 +180,7 @@ def handle(words):
 
 for line in sys.stdin:
     words = json.loads(line)
-    log.write(json.dumps(words[:3]) + "\n")
+    log.write(json.dumps(words if words[0] == "download" else words[:3]) + "\n")  # which options went to a PLC matters
     log.flush()
     code, data, err = 0, None, ""
     try:
