@@ -59,7 +59,7 @@ function tools() {
 // What this window tells the bridge about itself, through the Python it starts: others then see who has the turn.
 const WINDOW = require("crypto").randomBytes(3).toString("hex");
 const client = () => JSON.stringify({ id: WINDOW, program: `PLC Proof ${require("./package.json").version}`,
-  folder: path.basename(projectFiles.folder() || "") });
+  folder: path.basename(projectFiles.folder() || ""), account: license?.active() && license.user || undefined });
 
 // The workspace is never the working directory: Python must not pick up code from it.
 function start(args, env) {
@@ -1591,8 +1591,11 @@ function views(context) {
   userChanged = link.userChanged = () => { plcStatus.start(context); monitor.again(); };  // what runs with the old login begins anew with the new one
   const asked = setInterval(() => license.active() && link.refresh(), 10000);  // the login and the bridge's start happen elsewhere
   // without a login nothing runs and nothing else is shown: no confirmation, no monitor, no assistant
-  let active;
+  let active, account;
   const unlock = () => {
+    const other = active && license.active() && account !== license.user;  // what runs would go on under the account before
+    account = license.user;
+    if (other) { plcStatus.start(context); monitor.again(); }
     if (active === license.active()) return;
     active = license.active();
     vscode.commands.executeCommand("setContext", "tiaScl.active", active);
@@ -1605,7 +1608,7 @@ function views(context) {
     failures.command("tiaScl.bridgeActivity", () => activity.open(() => bridge(["bridge-activity"], () => {}))
       .catch(error => { vscode.window.showErrorMessage(`Bridge activity: ${failures.short(error.message)}`); return { failed: error.message }; })),
     failures.command("tiaScl.refreshBridge", () => link.refresh()),
-    failures.command("tiaScl.opcuaAuto", async () => {  // the bridge asks a person before it is on
+    failures.command("tiaScl.opcuaAuto", async () => {  // nobody is asked: it is the user's own choice, for the own login
       if (!bridgeUrl()) throw new Error("No bridge is set: OPC UA writes to a PLC go through the bridge only.");
       const on = !link.state?.opcua_auto, result = await bridge(["opcua-auto", on ? "on" : "off"], () => {});
       await link.refresh();

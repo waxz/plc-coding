@@ -41,4 +41,9 @@ const { same } = require("../media/monitor-types");
 for (const [a, b] of [['"Level".value', '"Level"."value"'], ['"A.b".c[1].d', '"A.b"."c[1]"."d"'], ['"Tag"', "Tag"]]) assert.ok(same(a, b), a);
 for (const [a, b] of [['"A.b".c', '"A"."b"."c"'], ['"Level".value', '"Level".values']]) assert.ok(!same(a, b), a);
 
+const { visible, room } = require("../media/monitor-types");
+assert.deepStrictEqual(visible([[1, 9], [5, 2], [8, 3]], 4, 10), [[4, 9], [5, 2], [8, 3]], "the value before still holds at the left edge");
+assert.deepStrictEqual([visible([[1, 9]], 4, 10), visible([], 4, 10)], [[[4, 9]], []]);
+assert.deepStrictEqual([room([0, 100]), room([7, 7]), room([0]), room([])], [[-8, 108], [6.65, 7.35], [-1, 1], [0, 1]]);
+
 console.log("types: PASSED");

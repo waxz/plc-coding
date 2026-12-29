@@ -2,7 +2,7 @@
 .SYNOPSIS
   Updates this checkout on the TIA PC: git pull, build tia.exe, start the bridge.
 .DESCRIPTION
-  Stops at the first step that fails. Stop a running bridge (Ctrl+C) first.
+  Stops at the first step that fails, except the extension: the bridge does not need it. Stop a running bridge (Ctrl+C) first.
   The bridge starts with scripts\start-bridge.ps1's defaults.
 .EXAMPLE
   .\scripts\update.ps1
@@ -34,7 +34,11 @@ $build = @()
 if (-not $Tests) { $build += '-SkipTests' }
 Run 'build tia.exe' (Join-Path $root 'workbench\build-windows.ps1') $build
 
-if ($Extension) { Run 'install the VS Code extension' (Join-Path $PSScriptRoot 'install-extension.ps1') @() }
+if ($Extension) {
+    Write-Host "`n== install the VS Code extension" -ForegroundColor Cyan
+    & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'install-extension.ps1')
+    if ($LASTEXITCODE -ne 0) { Write-Host 'The extension was not installed. The bridge does not need it and starts anyway.' -ForegroundColor Red }
+}
 
 if (-not $NoBridge) {
     Write-Host "`n== start the bridge" -ForegroundColor Cyan

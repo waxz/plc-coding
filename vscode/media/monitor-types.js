@@ -170,5 +170,20 @@
     return { text: port && +port !== 4840 ? `${host}:${port}` : host, url: `opc.tcp://${host}:${port || 4840}` };
   }
 
-  Object.assign(exports, { endpoint, same, typeOf, formats, show, parse, address });
+  // what of a history shows from one time to another: the points inside, and the last one before, whose value still
+  // holds at the left edge. points: [[time, value]], in order
+  function visible(points, from, to) {
+    let first = points.findIndex(p => p[0] > from);
+    if (first < 0) first = points.length;
+    return points.slice(Math.max(0, first - 1)).filter(p => p[0] <= to).map(([t, v]) => [Math.max(t, from), v]);
+  }
+  // the y axis for these values, with some room; a constant one lies in the middle
+  function room(values) {
+    const real = values.filter(Number.isFinite);
+    if (!real.length) return [0, 1];
+    const low = Math.min(...real), high = Math.max(...real), pad = (high - low) * 0.08 || Math.abs(high) * 0.05 || 1;
+    return [low - pad, high + pad];
+  }
+
+  Object.assign(exports, { visible, room, endpoint, same, typeOf, formats, show, parse, address });
 })(typeof module === "object" ? module.exports : (window.types = {}));

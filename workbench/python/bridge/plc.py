@@ -571,7 +571,7 @@ class PlcService:
             raise ValueError("confirm: all or real")
         self.confirm = confirm
         self.opcua_all = False  # started with --opcua-writes auto: nobody's OPC UA writes are confirmed
-        self._opcua = {}  # user -> whether at real PLCs too, for who switched the confirmation of OPC UA writes off
+        self._opcua = {}  # user -> whether at real PLCs too: whose OPC UA writes are free of confirmation
         self._shown = {}  # address: (when, kind) for state()
         self.targets = targets or Targets()
         self.approver = approver or NoPerson()
@@ -820,21 +820,13 @@ class PlcService:
         return self.opcua_all or (user or "") in self._opcua
 
     def set_opcua_auto(self, on, user="", by=""):
-        """Switched on by a person's confirmation, for this user, until it is switched off or the bridge ends. It covers
-        OPC UA only: S7 writes and downloads are confirmed as before. The user's role still decides which PLC."""
-        user = user or ""
-        if not on:
-            self._opcua.pop(user, None)
-        elif not self.opcua_auto(user):
-            real = getattr(by, "real", False)
-            text = [f"From now on every OPC UA write of {user or 'the bridge token'} is done without asking anybody,",
-                    "at " + ("every PLC, real ones included." if real else "every PLCSIM simulator."), "",
-                    "It counts for every program with this login: the editor, scripts, and AI agents that can use it.",
-                    "It ends when it is switched off in the editor, or when the bridge ends.",
-                    "Downloads and S7 writes are confirmed as before. Each write is in the activity log."]
-            self.approver.ask({**_from(by), "action": "opcua-auto", "address": "every PLC" if real else "every simulator",
-                               "target": "PLC" if real else "PLCSIM simulator", "protocol": "opcua", "command": "\n".join(text + _asked(by))})
-            self._opcua[user] = real
+        """Whether this user's OPC UA writes are free of confirmation: at real PLCs too when the role covers them now. The
+        user decides it for the own login, and nobody is asked; it lasts until it is switched off or the bridge ends. S7
+        writes and downloads are confirmed as before."""
+        if on:
+            self._opcua[user or ""] = getattr(by, "real", False)
+        else:
+            self._opcua.pop(user or "", None)
         return {"opcua_auto": self.opcua_auto(user), "for_all": self.opcua_all}
 
     def _unasked(self, key, connection, by):

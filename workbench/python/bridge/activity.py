@@ -73,7 +73,7 @@ class Activity:
             now = self._clock()
             entry = {"n": number + 1, "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "event": event,
                      "user": who.get("user") or ("the bridge token" if who else "the bridge"),
-                     **{k: who[k] for k in ("role", "program", "id", "host", "folder") if who.get(k)},
+                     **{k: who[k] for k in ("account", "role", "program", "id", "host", "folder") if who.get(k)},
                      **{k: v for k, v in more.items() if v not in (None, "")}, "prev": before}
             line = json.dumps(entry)
             if len(line) > LONGEST:

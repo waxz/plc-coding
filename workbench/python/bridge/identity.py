@@ -1,8 +1,8 @@
 """Which program talks to the bridge: sent with every request (X-Client), so that the bridge can say who holds the turn.
 
-{"id", "program", "host", "pid", "folder"?}. The editor gives its own to the Python it starts, in PLC_CLIENT, so all of
+{"id", "program", "host", "pid", "folder"?, "account"?}. The editor gives its own to the Python it starts, in PLC_CLIENT, so all of
 one window count as one. It is what a program says about itself, for people to read: it decides nothing. The user
-beside it comes from the login.
+beside it comes from the login to the bridge; the account is who is logged in to PLC Proof in that editor.
 """
 import json
 import os
@@ -12,7 +12,7 @@ import secrets
 import sys
 from pathlib import Path
 
-FIELDS = ("id", "program", "host", "pid", "folder")
+FIELDS = ("id", "program", "host", "pid", "folder", "account")
 _own = secrets.token_hex(3)
 
 
@@ -66,4 +66,13 @@ def describe(who):
     text += f" #{who['id']}" if who.get("id") else ""
     text += f" on {who['host']}" if who.get("host") else ""
     text += f" ({who['folder']})" if who.get("folder") else ""
-    return text + (f", user {who['user']}" if who.get("user") else "")
+    return text + (f", user {who.get('account') or who['user']}" if who.get("user") else "")
+
+
+def person(who, role=""):
+    """'anna (bridge login line1, commissioner)': the account the editor names, with the login that proves it; the login
+    alone when they are the same or there is no account."""
+    user, account = who.get("user") or "the bridge token", who.get("account")
+    login = f"bridge login {user}" if account and account != user else ""
+    inside = ", ".join(x for x in (login, role) if x)
+    return (account or user) + (f" ({inside})" if inside else "")

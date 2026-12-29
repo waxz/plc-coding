@@ -6,7 +6,7 @@
 Run as "vscode_bridge.py watch --source URL [--root FOLDER] [--write]". JSON lines in: {"watch": [names]},
 {"write": {"name": ..., "value": ...}} or a list of those, {"browse": true},
 {"names": true} (read the folder again). JSON lines out: {"names": [{name, address}]},
-{"source": {...}}, {"values": {...}, "errors": {...}, "t": seconds}, {"browse": [{name, type}]},
+{"source": {...}}, {"values": {...}, "errors": {...}, "at": when, in ms since 1970, "ms": how long the PLC took to answer}, {"browse": [{name, type}]},
 {"error": why there is no connection}, {"message": what else went wrong}.
 
 softplc is written directly. A PLC is read only, except through the bridge with --write, which the editor gives for the
@@ -331,7 +331,7 @@ def run(url, root, commands=None, out=None, opener=None, write=False):
     offered = names_of(root) if root else []
     if root:
         emit(names=offered)
-    watched, source, started, said = [], None, time.monotonic(), None
+    watched, source, said = [], None, None
     while True:
         try:
             line = inbox.get(timeout=(0.01 if getattr(source, "unsure", None) else source.period) if source else 2 if said else 0.01)
@@ -379,8 +379,9 @@ def run(url, root, commands=None, out=None, opener=None, write=False):
                     emit(message=str(error) or type(error).__name__)
             if not inbox.empty():
                 continue
+            asked_at = time.monotonic()
             values, errors = read_each(source, watched)
-            emit(values=values, errors=errors, t=round(time.monotonic() - started, 3))
+            emit(values=values, errors=errors, at=round(time.time() * 1000), ms=round(1000 * (time.monotonic() - asked_at), 1))
         except Exception as error:
             if source is not None:
                 source.close()

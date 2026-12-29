@@ -2,7 +2,7 @@
   "name": "tia-scl",
   "displayName": "PLC Proof",
   "description": "Write, check, test, simulate and profile PLC programs on your machine, with an AI assistant you control; then TIA Portal, the PLC and live monitoring",
-  "version": "0.59.0",
+  "version": "0.60.0",
   "publisher": "local",
   "private": true,
   "engines": {
@@ -693,7 +693,7 @@
       },
       {
         "command": "tiaScl.opcuaAuto",
-        "title": "Confirm OPC UA Writes Automatically, or Not (Bridge)…",
+        "title": "Free OPC UA Writes of Confirmation, or Not (Bridge)…",
         "category": "PLC Proof",
         "icon": "$(unlock)"
       },

@@ -10,6 +10,8 @@ header { display: flex; gap: 6px; align-items: center; padding: 6px 10px; border
 #kind { display: flex; } #kind button:first-child { border-radius: 2px 0 0 2px; border-right: 0; } #kind button:last-child { border-radius: 0 2px 2px 0; } .gap { width: 12px; } #where { display: flex; flex: 1; min-width: 120px; } #where input { flex: 1; min-width: 0; } #found { padding: 0 8px; border-left: 0; }
 .dot { width: 11px; height: 11px; border-radius: 50%; background: #888; flex: none; }
 .dot.good { background: var(--vscode-testing-iconPassed, #2a2); } .dot.bad { background: var(--vscode-testing-iconFailed, #c22); }
+#latency { font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 76px; } #latency::before { content: "\21c4 "; }
+#latency.good { color: var(--vscode-testing-iconPassed, #2a2); } #latency.slow { color: var(--vscode-problemsWarningIcon-foreground, #c90); } #latency.bad { color: var(--vscode-testing-iconFailed, #c22); }
 .dot.busy { background: var(--vscode-problemsWarningIcon-foreground, #c90); }
 #status { min-width: 130px; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #message { padding: 4px 10px; color: var(--vscode-errorForeground, #c22); }

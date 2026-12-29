@@ -18,7 +18,7 @@ function rows(entries) {
   const known = new Set(entries.map(e => e.n));
   return entries.filter(e => e.event !== "result" || !known.has(e.of)).reverse().map(e => {
     const result = e.event === "result" ? e.result : results.get(e.n)?.result ?? e.result ?? (e.by ? `by ${e.by}` : "");
-    return { n: e.n, time: new Date(e.time).toLocaleString(), who: e.user, role: e.role || "", program: [e.program, e.id && `#${e.id}`, e.host && `on ${e.host}`].filter(Boolean).join(" "),
+    return { n: e.n, time: new Date(e.time).toLocaleString(), who: e.account && e.account !== e.user ? `${e.account} (bridge login ${e.user})` : e.user, role: e.role || "", program: [e.program, e.id && `#${e.id}`, e.host && `on ${e.host}`].filter(Boolean).join(" "),
       event: e.event === "result" ? `result of ${e.of}` : NAMES[e.event] || e.event, what: plain(e.what), result: result || "",
       bad: /refused|not confirmed/.test(e.event) || /^(failed|refused)/.test(result || "") };
   });

@@ -8,7 +8,10 @@ The file is refused when others can read it (on Linux and macOS), so a slip with
 Fill it with ``python -m bridge login <url>``, which asks without echoing. After a login with a user name and a
 password, "bridge_token" is that login's session and "user" says whose it is; the password is not kept.
 """
+import functools
 import json
+import urllib.request
+import re
 import os
 import stat
 from pathlib import Path
@@ -36,6 +39,22 @@ def key(url):
     """One entry per bridge: scheme and host, without path or trailing slash."""
     parsed = urlparse(url.strip())
     return f"{parsed.scheme}://{parsed.netloc}".lower()
+
+
+def direct(url):
+    """The URL to connect to. The bridge listens on 127.0.0.1 only: for "localhost" Windows tries ::1 first, and takes
+    about two seconds, at every connection, to see that nothing is there."""
+    return re.sub(r"^(https?://)localhost(?=[:/]|$)", r"\g<1>127.0.0.1", url.strip(), flags=re.IGNORECASE)
+
+
+@functools.lru_cache(maxsize=8)  # making one takes longer than a request on this machine
+def _opener(here, handlers):
+    return urllib.request.build_opener(*([urllib.request.ProxyHandler({})] if here else []), *handlers)
+
+
+def opened(request, timeout, *handlers):
+    """urlopen for a request to the bridge; one on this machine is never reached through a proxy."""
+    return _opener(urlparse(request.full_url).hostname in ("127.0.0.1", "::1"), handlers).open(request, timeout=timeout)
 
 
 def not_running_hint(url):

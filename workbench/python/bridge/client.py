@@ -57,6 +57,16 @@ class HttpTia(RemoteTia):
         import hashlib
         return credentials.path().parent / f"lease-{hashlib.sha1(credentials.key(self.url).encode()).hexdigest()[:12]}.json"
 
+    @staticmethod
+    def _forget_old(mine, age=86400):
+        """The leases of bridges that were not used for a day: they ended long ago."""
+        for file in mine.parent.glob("lease-*.json"):
+            try:
+                if file != mine and time.time() - file.stat().st_mtime > age:
+                    file.unlink()
+            except OSError:
+                pass
+
     def _stored_lease(self):
         try:
             return json.loads(self._lease_file().read_text(encoding="utf-8")).get("lease")
@@ -92,6 +102,7 @@ class HttpTia(RemoteTia):
             descriptor = _os.open(file, _os.O_WRONLY | _os.O_CREAT | _os.O_TRUNC, 0o600)
             with _os.fdopen(descriptor, "w") as out:
                 out.write(json.dumps({"lease": lease}))
+            self._forget_old(file)
         return lease
 
     def _headers(self):
@@ -124,9 +135,9 @@ class HttpTia(RemoteTia):
 
     def _exchange(self, method, path, body=None):
         data = None if body is None else json.dumps(body).encode()
-        request = urllib.request.Request(self.url + path, data=data, method=method, headers=self._headers())
+        request = urllib.request.Request(credentials.direct(self.url) + path, data=data, method=method, headers=self._headers())
         try:
-            with urllib.request.urlopen(request, timeout=LONG_ENOUGH) as response:
+            with credentials.opened(request, LONG_ENOUGH) as response:
                 return json.loads(response.read() or b"{}")
         except urllib.error.HTTPError as error:
             try:
@@ -178,10 +189,13 @@ class HttpTia(RemoteTia):
 
     # ---- PLC access (bridge/plc.py): tags, scripts, download ----
     def _job(self, path, body=None, method="POST"):
-        job = self._call(method, path, body)["id"]
+        # "wait": a quick answer comes with the first request; an older bridge gives only the job's number
+        first = self._call(method, path, body if body is None else {**body, "wait": self.poll})
+        job, found = first["id"], first
         deadline = time.monotonic() + self.timeout
         while time.monotonic() < deadline:
-            found = self._call("GET", f"/v1/commands/{job}?wait={self.poll}")
+            if found.get("state") != "done":
+                found = self._call("GET", f"/v1/commands/{job}?wait={self.poll}")
             if found.get("state") == "done":
                 reply = found["reply"]
                 if reply.get("code"):

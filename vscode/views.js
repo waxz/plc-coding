@@ -145,9 +145,9 @@ class Bridge {
         "The bridge's log of logins, changes, confirmations and refusals, checked for later changes.")] : []),
       ...(inside ? this.confirmations() : []),
       ...(inside && s.connected && ["engineer", "commissioner"].includes(s.role) ? [row("OPC UA writes", ...(s.opcua_auto ? ["unlock", "problemsWarningIcon.foreground"] : ["lock", undefined]),
-        s.opcua_auto ? "confirmed automatically" : "a person confirms each", "tiaScl.opcuaAuto", s.opcua_auto
-          ? "Every OPC UA write with this login is done without asking, by scripts and AI agents that use it too. Click to have each one confirmed again."
-          : "Click to have every OPC UA write with this login done without asking. That is confirmed once. Reading never asks.")] : [])];
+        s.opcua_auto ? "free: no confirmation" : "a person confirms each", "tiaScl.opcuaAuto", s.opcua_auto
+          ? "Every OPC UA write with this bridge login is done at once, by scripts and AI agents that use it too. Click to have each one confirmed again."
+          : "Click to free OPC UA writes: nobody confirms them any more, for this bridge login, until you click again or the bridge ends. Reading never asks.")] : [])];
     const [blocked, turn] = turnOf(s?.holder, this.mine);
     const [linkIcon, linkSays] = !s ? [unknown, "checking…"] : s.connected ? [good, "connected"] : [bad, `not connected${s.detail ? `: ${failures.short(s.detail)}` : ""}`];
     return [

@@ -4,7 +4,8 @@
 
 --login-server: the package needs activation: a user logs in at that server (login-server/), which gives a license.
 PLC_LOGIN_SERVER does the same, and the address is remembered beside the key (login-server/.keys/) for the next time.
-Without one, the package works for everybody who has it.
+Without either it is the server in login-server.json, which holds its address and its public key: no secret, every
+package has them. --no-login-server: a package without activation, for everybody who has it.
 
 The package remembers where the tools are (this repository), so the installed extension needs no
 setting. Install it with:  <editor>/bin/<editor>.cmd --install-extension tia-scl-<version>.vsix
@@ -46,16 +47,20 @@ MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
 
 
 KEYS = HERE.parent / "login-server" / ".keys"
+SHIPPED = HERE / "login-server.json"  # {server, key}
 
 
-def activation(login_server, keys=KEYS):
+def activation(login_server, keys=KEYS, shipped=SHIPPED):
     """What license.js has to know: the server, and the public half of the key that it signs licenses with."""
     if not re.fullmatch(r"https://[^\s/]+/?", login_server):
         raise SystemExit("--login-server: an https address, without a path")
+    known = json.loads(shipped.read_text(encoding="utf-8")) if shipped.exists() else {}
+    if login_server.rstrip("/") == known.get("server"):
+        return {"server": known["server"], "key": known["key"]}
     try:
         key = (keys / "license-public.txt").read_text(encoding="ascii").strip()
     except OSError:
-        raise SystemExit("--login-server: there is no license key yet: make it first, see login-server/README.md") from None
+        raise SystemExit("--login-server: the public key of that server is not on this machine: see login-server/README.md") from None
     if not re.fullmatch(r"[\w-]{43}", key):
         raise SystemExit(f"{keys / 'license-public.txt'} holds no public key")
     return {"server": login_server.rstrip("/"), "key": key}
@@ -83,16 +88,20 @@ def build(folder=HERE, tools=HERE.parent / "workbench", needs=None):
     return target
 
 
-def needed(server="", none=False, keys=KEYS):
-    """activation() for the server given, for PLC_LOGIN_SERVER, or for the one of the last time; None without any."""
+def needed(server="", none=False, keys=KEYS, shipped=SHIPPED):
+    """activation() for the server given, for PLC_LOGIN_SERVER, for the one of the last time, or for the
+    one in login-server.json; None without any."""
     kept = keys / "server.txt"
     if none:
         kept.unlink(missing_ok=True)
         return None
     server = server or os.environ.get("PLC_LOGIN_SERVER", "") or (kept.read_text(encoding="utf-8").strip() if kept.exists() else "")
     if not server:
-        return None
-    needs = activation(server, keys)
+        if not shipped.exists():
+            return None
+        server = json.loads(shipped.read_text(encoding="utf-8"))["server"]
+    needs = activation(server, keys, shipped)
+    keys.mkdir(parents=True, exist_ok=True)
     kept.write_text(needs["server"], encoding="utf-8")
     return needs
 
@@ -100,6 +109,6 @@ def needed(server="", none=False, keys=KEYS):
 if __name__ == "__main__":
     options = argparse.ArgumentParser()
     options.add_argument("--login-server", default="")
-    options.add_argument("--no-login-server", action="store_true", help="no activation, and forget the address")
+    options.add_argument("--no-login-server", action="store_true", help="no activation")
     given = options.parse_args()
     print(build(needs=needed(given.login_server, given.no_login_server)))

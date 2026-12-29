@@ -6,8 +6,8 @@ const { shell, escape, nonce } = require("./compare");
 
 const open = new Map();  // request id -> its panel
 
-const titleOf = request => request.action === "opcua-auto" ? `Do all OPC UA writes to ${request.address} without asking?` : `${verbOf(request)} the ${request.target || "real PLC"} at ${request.address || ""}?`;
-const verbOf = request => request.action === "opcua-auto" ? "OPC UA writes without asking:" : request.action === "download" ? "Download to" : request.action === "scan" ? "Scan" : "Write to";
+const titleOf = request => `${verbOf(request)} the ${request.target || "real PLC"} at ${request.address || ""}?`;
+const verbOf = request => request.action === "download" ? "Download to" : request.action === "scan" ? "Scan" : "Write to";
 
 function page(approval, key) {
   const request = approval.request || {};

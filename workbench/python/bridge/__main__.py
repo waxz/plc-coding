@@ -51,7 +51,7 @@ def _end(url, headers):
     """Ends a login that another one took the place of: programs that still run with it then take up the new one."""
     if headers:
         try:
-            urllib.request.urlopen(urllib.request.Request(credentials.key(url) + "/v1/logout", method="POST", data=b"{}",
+            credentials.opened(urllib.request.Request(credentials.direct(credentials.key(url)) + "/v1/logout", method="POST", data=b"{}",
                                                           headers=headers), timeout=20).close()
         except (urllib.error.URLError, OSError):
             pass  # unused, it ends by itself
@@ -59,10 +59,10 @@ def _end(url, headers):
 
 def _ask(url, path, headers, body=None):
     """One request that a login is made of. A redirect is not followed: it is Cloudflare Access's own login page."""
-    request = urllib.request.Request(credentials.key(url) + path, data=None if body is None else json.dumps(body).encode(),
+    request = urllib.request.Request(credentials.direct(credentials.key(url)) + path, data=None if body is None else json.dumps(body).encode(),
                                      headers={**headers, "Content-Type": "application/json"})
     try:
-        with urllib.request.build_opener(_Stay).open(request, timeout=20) as response:
+        with credentials.opened(request, 20, _Stay) as response:
             return json.loads(response.read())
     except urllib.error.HTTPError as error:
         try:
@@ -147,7 +147,7 @@ def activity(url, last=200, anew=False):
 
     def get(query):
         try:
-            with urllib.request.urlopen(urllib.request.Request(f"{credentials.key(url)}/v1/activity?{query}",
+            with credentials.opened(urllib.request.Request(f"{credentials.direct(credentials.key(url))}/v1/activity?{query}",
                                                                headers=headers_for(url)), timeout=30) as response:
                 return json.loads(response.read())
         except urllib.error.HTTPError as error:
@@ -205,7 +205,7 @@ def status(url, timeout=5):
     token = "Authorization" in headers
     unproven = "untested" if token else "missing"
     try:
-        with urllib.request.urlopen(urllib.request.Request(credentials.key(url) + "/v1/health", headers=headers),
+        with credentials.opened(urllib.request.Request(credentials.direct(credentials.key(url)) + "/v1/health", headers=headers),
                                     timeout=timeout) as response:
             said = json.loads(response.read())
         found = {"token": "ok" if token else "missing", "connected": True, "detail": "", "user": user, "access": access,
@@ -229,9 +229,9 @@ def check(url):
     if not found["bridge_token"]:
         print(f"no bridge token for {credentials.key(url)}: python -m bridge login {credentials.key(url)}")
         return 2
-    request = urllib.request.Request(credentials.key(url) + "/v1/health", headers=headers_for(url))
+    request = urllib.request.Request(credentials.direct(credentials.key(url)) + "/v1/health", headers=headers_for(url))
     try:
-        with urllib.request.urlopen(request, timeout=20) as response:
+        with credentials.opened(request, timeout=20) as response:
             said = json.loads(response.read())
             holder = said.pop("holder", None)
             print(f"ok: {said}")

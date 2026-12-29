@@ -153,7 +153,6 @@ async function check() {
     const pressed = new Set(), wrong = [];
     // what a button rightly refuses in this project
     const EXPECTED = [/Push to TIA: .*shared library|Send to TIA Source: .*shared library/,
-      /needs a person to confirm at the PC, and the bridge has no desktop to ask on/,  // OPC UA writes without asking: this bridge has nobody
       /"AddOne" is not a block of the project/];  // its library was taken away by a button: TIA would refuse it too
     const sources = () => fs.readdirSync(path.join(root, "tia-source"), { recursive: true }).map(f => path.join(root, "tia-source", f)).filter(f => fs.statSync(f).isFile());
     const press = async (name, args, where) => {

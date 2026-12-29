@@ -68,7 +68,7 @@ From the repository root, on the machine that has `.keys/`:
 PLC_LOGIN_SERVER=https://plc-proof-login.example.workers.dev ./scripts/install-extension.sh
 ```
 
-The `.vsix` in `vscode/` then needs activation, and is the one to give to users. The address is remembered for the next build; `python3 vscode/package.py --no-login-server` builds one without activation again.
+The `.vsix` in `vscode/` then needs activation, and is the one to give to users. The address is remembered for the next build. To have every machine build with your server without setting anything, put its address and the text of `.keys/license-public.txt` (no secret) into `vscode/login-server.json`; `python3 vscode/package.py --no-login-server` builds one without activation again.
 
 ## Users
 

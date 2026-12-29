@@ -19,6 +19,7 @@ const PAGE = (nonce, uri, csp) => `<!doctype html><html><head><meta charset="utf
   <span id="where"><input id="address" spellcheck="false" autocomplete="off"><button id="found" title="what the last scan found" aria-label="Results of the scan">\u25be</button></span>
   <button id="scan" title="Look for PLCs and simulators">Scan</button>
   <button id="connect" class="primary">Connect</button>
+  <span id="latency" hidden></span>
   <span class="gap"></span>
   <button id="load">Load…</button><button id="save">Save…</button>
 </header>
@@ -48,6 +49,8 @@ const PAGE = (nonce, uri, csp) => `<!doctype html><html><head><meta charset="utf
       <div class="tabs" id="trend-tabs"></div>
       <div class="toolbar">
         <button id="pause">Pause</button>
+        <button id="clear" title="forget what was recorded for this trend, and begin anew">Clear</button>
+        <button id="live" class="primary" hidden title="follow the newest values again (or double-click the trend)">Back to live</button>
         <label>Time span <select id="span"><option value="30">30 s</option><option value="60">1 min</option>
           <option value="300">5 min</option><option value="900">15 min</option></select></label>
       </div>

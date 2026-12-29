@@ -42,24 +42,30 @@ class PackageTests(unittest.TestCase):
             sys.path.remove(str(VSCODE))
         self.assertIs(package.needed, install.needed)
         with tempfile.TemporaryDirectory() as folder, unittest.mock.patch.dict(os.environ, {"PLC_LOGIN_SERVER": ""}):
-            keys = Path(folder)
-            self.assertIsNone(package.needed(keys=keys))
+            keys, none, shipped = Path(folder), Path(folder) / "none.json", Path(folder) / "shipped.json"
+            shipped.write_text(json.dumps({"server": "https://ours.example", "key": "B" * 43}), encoding="utf-8")
+            new = keys / "new"  # a machine that has nothing but the repository
+            self.assertEqual({"server": "https://ours.example", "key": "B" * 43}, package.needed(keys=new, shipped=shipped))
+            with self.assertRaises(SystemExit):  # another server has another key
+                package.needed("https://login.example", keys=new, shipped=shipped)
+            self.assertEqual(43, len(json.loads(package.SHIPPED.read_text(encoding="utf-8"))["key"]))
+            self.assertIsNone(package.needed(keys=keys, shipped=none))
             with self.assertRaises(SystemExit):  # no key yet
-                package.needed("https://login.example", keys=keys)
+                package.needed("https://login.example", keys=keys, shipped=none)
             (keys / "license-public.txt").write_text("A" * 43, encoding="ascii")
             os.environ["PLC_LOGIN_SERVER"] = "https://login.example/"
             wanted = {"server": "https://login.example", "key": "A" * 43}
-            self.assertEqual(wanted, package.needed(keys=keys))
+            self.assertEqual(wanted, package.needed(keys=keys, shipped=none))
             os.environ["PLC_LOGIN_SERVER"] = ""
-            self.assertEqual(wanted, package.needed(keys=keys))  # remembered
+            self.assertEqual(wanted, package.needed(keys=keys, shipped=none))  # remembered
             made = []
-            with unittest.mock.patch.multiple(install, needed=lambda: package.needed(keys=keys), editors=lambda: [("one", "x")], install=lambda *_: (True, ""),
+            with unittest.mock.patch.multiple(install, needed=lambda: package.needed(keys=keys, shipped=none), editors=lambda: [("one", "x")], install=lambda *_: (True, ""),
                                               build=lambda needs: made.append(package.build(folder, needs=needs)) or made[-1]), unittest.mock.patch.object(sys, "argv", ["install.py", "--all"]):
                 install.main()
             with zipfile.ZipFile(made[0]) as package_file:
                 self.assertIn(f"const BUILD = {json.dumps(wanted)};", package_file.read("extension/license.js").decode("utf-8"))
-            self.assertIsNone(package.needed(none=True, keys=keys))
-            self.assertIsNone(package.needed(keys=keys))
+            self.assertIsNone(package.needed(none=True, keys=keys, shipped=none))
+            self.assertIsNone(package.needed(keys=keys, shipped=none))
 
 
 if __name__ == "__main__":

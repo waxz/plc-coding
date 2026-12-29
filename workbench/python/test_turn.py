@@ -11,10 +11,13 @@ import sys
 import tempfile
 import threading
 import time
+import socket
 import unittest
+import unittest.mock as mock
 from pathlib import Path
 
 import tia
+from bridge import credentials
 from bridge.client import HttpTia
 from bridge.plc import ApprovalBoard, PlcService, Targets
 from bridge.server import Bridge, make_server, tia_starter
@@ -220,7 +223,7 @@ class TurnTests(unittest.TestCase):
             lease = self.bridge.lease
             during = self.watch("b")  # one opened now
             for run in (before, during):
-                times = [said["t"] for said in self.values(run, 4)]
+                times = [said["at"] / 1000 for said in self.values(run, 4)]
                 self.assertLess(max(b - a for a, b in zip(times, times[1:])), 2.5)  # a sample each second, as always
             self.assertTrue(job.is_alive())
             self.assertEqual(lease, self.bridge.lease)
@@ -230,6 +233,28 @@ class TurnTests(unittest.TestCase):
         for run in (before, during):
             self.values(run, 3)
         self.assertEqual(2, len(self.links))  # neither had to connect again
+
+    def test_a_read_is_one_request_and_localhost_is_not_looked_for_at_ipv6(self):
+        """Windows takes two seconds for each connection to "localhost", when only 127.0.0.1 listens."""
+        asked, real = [], socket.create_connection
+
+        def connect(address, *more, **options):
+            asked.append(address[0])
+            return real(address, *more, **options)
+        with mock.patch("socket.create_connection", connect), mock.patch.dict(os.environ, {"http_proxy": "http://192.0.2.1:9"}):
+            client = HttpTia(self.url.replace("127.0.0.1", "LocalHost"), token=self.token, lease=False)
+            with client.connect_plc("opcua", "192.168.0.1") as plc:
+                asked.clear()
+                self.assertEqual({"x": 1}, plc.read("x"))
+                self.assertEqual(["127.0.0.1"], asked)
+        self.assertEqual("https://localhost.example/x", credentials.direct("https://localhost.example/x"))
+
+    def test_an_older_bridge_gives_only_the_number(self):
+        client = HttpTia(self.url, token=self.token, lease=False)
+        call = client._call
+        client._call = lambda method, path, body=None, **more: {k: v for k, v in call(method, path, body, **more).items() if method == "GET" or k == "id"}
+        with client.connect_plc("opcua", "192.168.0.1") as plc:
+            self.assertEqual({"x": 1}, plc.read("x"))
 
     def test_reading_does_not_renew_the_turn(self):
         with tia.session(PROJECT) as job:

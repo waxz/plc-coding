@@ -470,6 +470,7 @@ class Handler(BaseHTTPRequestHandler):
     bridge = None  # set by make_server
     who = None  # the program and the user behind the request, once the user is known
     server_version = "plc-coding-bridge/1"
+    disable_nagle_algorithm = True
 
     def log_message(self, format, *args):  # to stderr, without query strings
         who = f"  {identity.describe(self.who)}" if self.who else ""
@@ -481,8 +482,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(data)
+        # in one piece: a second small packet would wait until the client's system has confirmed the first one
+        self._headers_buffer.append(b"\r\n" + data)
+        self.flush_headers()
 
     def body(self):
         length = int(self.headers.get("Content-Length") or 0)
@@ -644,10 +646,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def asker(self):
         """For the person who confirms: the login first, which is proven, then what the program says about itself."""
-        user = self.who.get("user") or "the bridge token"
-        program = {k: v for k, v in self.who.items() if k not in ("user", "role")}
+        program = {k: v for k, v in self.who.items() if k not in ("user", "role", "account")}
         window = self.who.get("id") if identity.is_editor(self.who) else ""
-        return identity.Asker(f"{user} ({self.role})" + (f", with {identity.describe(program)}" if program else ""), self.who.get("user"), window,
+        return identity.Asker(identity.person(self.who, self.role) + (f", with {identity.describe(program)}" if program else ""), self.who.get("user"), window,
                               roles.allows(self.role, roles.for_target("real")))
 
     def is_mine(self, request):
@@ -766,7 +767,8 @@ class Handler(BaseHTTPRequestHandler):
         job = bridge.call(function, *args, on=on and str(on).lower(), record=record, **kwargs)
         if action in NO_LEASE:
             bridge.free.add(job)
-        return self.reply(202, {"id": job})
+        # a client that says "wait" gets a quick answer here, without a second request
+        return self.reply(202, {"id": job, **(bridge.wait(job, float(body.get("wait") or 0)) or {})})
 
     def handle_one(self):
         try:

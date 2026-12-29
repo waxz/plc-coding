@@ -8,7 +8,7 @@
     e.append(...children);
     return e;
   };
-  const LONGEST = 900;  // the history kept, seconds
+  const LONGEST = 900000;  // the history kept, ms
 
   let config = { tables: [], trends: [], span: 60 };
   let table = 0, chart = 0, monitoring = true, paused = false, connected = false, wanted = false, writable = false, simulation = false, locked = "";
@@ -16,7 +16,7 @@
   const values = {}, errors = {}, history = {}, chosen = new Set(), closed = new Set();
   const waiting = new Set();  // watch rows whose write waits for a person's confirmation
   const problems = new WeakMap();  // watch row -> why its modify value was not written
-  let now = 0, dirty = false;
+  let now = 0, dirty = false, recorded = "";  // recorded: whose values the history holds
 
   // ---- the config ----
   const newTable = () => ({ name: `Watch table_${config.tables.length + 1}`, rows: [] });
@@ -28,6 +28,17 @@
     table = chart = 0;
     $("span").value = String(config.span);
     drawTables(); drawTrends(); watch();
+  }
+  const trips = [];  // the last round trips, ms
+  function latency(ms) {
+    const box = $("latency");
+    if (ms === undefined) { trips.length = 0; box.hidden = true; return; }
+    trips.push(ms); if (trips.length > 20) trips.shift();
+    const middle = [...trips].sort((a, b) => a - b)[trips.length >> 1], text = v => v < 10 ? v.toFixed(1) : String(Math.round(v));
+    box.hidden = false;
+    box.textContent = `${text(ms)} ms`;
+    box.className = middle < 200 ? "good" : middle < 1000 ? "slow" : "bad";
+    box.title = `Round trip: from asking for the values to having them${source.kind === "bridge" ? ", through the bridge to the PLC and back" : ""}.\nOf the last ${trips.length}: ${text(Math.min(...trips))} to ${text(Math.max(...trips))} ms, middle ${text(middle)} ms.`;
   }
   const keep = () => host.postMessage({ config });
   const names = () => [...new Set([...config.tables.flatMap(t => t.rows.map(r => r.name)), ...config.trends.flatMap(t => t.variables)].filter(Boolean))];
@@ -223,7 +234,7 @@
 
   // ---- trends ----
   function drawTrends() {
-    unsuggest();
+    unsuggest(); hold(false);
     for (const plot of $("charts").querySelectorAll(".plot")) Plotly.purge(plot);
     chart = Math.min(chart, config.trends.length - 1);
     $("trend-tabs").replaceChildren(...config.trends.map((t, n) => el("button", { textContent: t.name, className: n === chart ? "on" : "",
@@ -244,20 +255,36 @@
     for (const name of list) if (name && !trend.variables.some(v => types.same(v, name))) trend.variables.push(name);
     changed(); drawTrends();
   }
+  // the plot library shows times in UTC: moved, they read as this machine's
+  const local = at => at - new Date(at).getTimezoneOffset() * 60000;
+  let held = false;  // a person zoomed or moved the trend: it stays there until "Back to live"
+  function hold(on) { held = on; $("live").hidden = !on; }
   function paintTrends() {
     const color = getComputedStyle(document.body).color, grid = "rgba(128,128,128,0.25)";
     const plot = $("charts").querySelector(".plot"), trend = config.trends[chart];
     if (!plot) return;
-    const data = trend.variables.map(name => {
-      const points = history[name] || [];
-      return { name: name.replaceAll('"', ""), x: points.map(p => p[0] - now), y: points.map(p => p[1]),
-        type: "scatter", mode: "lines", line: { shape: "hv", width: 1.6 } };
-    });
-    Plotly.react(plot, data, { margin: { l: 48, r: 10, t: 8, b: 32 }, paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)",
-      font: { color }, showlegend: true, legend: { orientation: "h", y: 1.15 }, uirevision: `${trend.name}:${config.span}`,
-      xaxis: { range: [-config.span, 0], title: { text: "seconds before now" }, gridcolor: grid },
-      yaxis: { gridcolor: grid, autorange: true } }, { displaylogo: false, responsive: true });
+    const to = now || Date.now(), from = to - config.span * 1000;
+    const shown = trend.variables.map(name => held ? history[name] || [] : types.visible(history[name] || [], from, to));
+    const data = trend.variables.map((name, n) => ({ name: name.replaceAll('"', ""), x: shown[n].map(p => local(p[0])), y: shown[n].map(p => p[1]),
+      type: "scatter", mode: "lines", line: { shape: "hv", width: 1.6 }, hovertemplate: "%{x|%H:%M:%S.%L}  %{y}" }));
+    const axes = held ? { x: plot.layout?.xaxis?.range?.slice(), y: plot.layout?.yaxis?.range?.slice() }
+      : { x: [local(from), local(to)], y: types.room(shown.flat().map(p => p[1])) };
+    Plotly.react(plot, data, { margin: { l: 48, r: 14, t: 8, b: 32 }, paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)",
+      font: { color }, showlegend: true, legend: { orientation: "h", y: 1.15 },
+      xaxis: { type: "date", range: axes.x, autorange: false, tickformat: "%H:%M:%S", nticks: 8, gridcolor: grid },
+      yaxis: { range: axes.y, autorange: false, automargin: true, gridcolor: grid, zeroline: false } },
+      { displaylogo: false, responsive: true, doubleClick: false, modeBarButtonsToRemove: ["autoScale2d", "resetScale2d"] });
+    if (plot.on && !plot.heard) {
+      plot.heard = true;
+      plot.on("plotly_relayout", what => { if (Object.keys(what).some(k => /^[xy]axis\.range/.test(k))) hold(true); });
+      plot.on("plotly_doubleclick", () => { hold(false); paintTrends(); });
+    }
   }
+  $("live").onclick = () => { hold(false); paintTrends(); };
+  $("clear").onclick = () => {
+    for (const name of config.trends[chart].variables) delete history[name];
+    hold(false); paintTrends();
+  };
   setInterval(() => { if (dirty && !paused) { dirty = false; paintTrends(); } }, 500);
 
   // ---- the top bar ----
@@ -372,7 +399,7 @@
     table = 0; changed(); drawTables();
   };
   $("pause").onclick = () => { paused = !paused; $("pause").className = paused ? "on" : ""; $("pause").textContent = paused ? "Resume" : "Pause"; };
-  $("span").onchange = () => { config.span = +$("span").value; keep(); paintTrends(); };
+  $("span").onchange = () => { config.span = +$("span").value; keep(); hold(false); paintTrends(); };
 
   addEventListener("message", ({ data: m }) => {
     if (m.setup) { adopt(m.setup.config); drawVariables(); }
@@ -390,6 +417,8 @@
     if (m.load) { adopt(m.load); keep(); message("loaded into this PLC's monitor", true); }
     if (m.names) { folder = m.names; drawVariables(); drawTables(); }
     if (m.source && wanted) {
+      if (recorded !== m.source.url) { for (const name in history) delete history[name]; dirty = true; }  // another PLC's values do not go on in this one's line
+      recorded = m.source.url;
       connected = true; writable = m.source.writable; simulation = !!m.source.simulation; locked = m.source.why || "";
       status("good", `connected: ${simulation ? "PLC Proof simulation" : m.source.what}`); message(""); drawTables();
       host.postMessage({ browse: true });
@@ -398,7 +427,7 @@
     if (m.written) for (const row of config.tables.flatMap(t => t.rows)) {
       if (row.name === m.written.name) complain(row, m.written.error && `not written: ${m.written.error}`);
     }
-    if (m.error || m.disconnected || m.connecting) waiting.clear();
+    if (m.error || m.disconnected || m.connecting) { waiting.clear(); latency(); }
     if (m.error && wanted) { connected = false; status("bad", "no connection, trying again…"); $("missing").hidden = true; message(m.error); paintValues(); }
     if (m.message) message(m.message, m.good);
     if (m.found) { scans[m.of] = m.found; showScan(); }
@@ -407,12 +436,13 @@
       for (const name in values) delete values[name];
       for (const name in errors) delete errors[name];
       Object.assign(values, m.values); Object.assign(errors, m.errors);
-      now = m.t;
+      now = m.at;
+      latency(m.ms);
       for (const [name, value] of Object.entries(m.values)) {
         if (typeof value !== "number" && typeof value !== "boolean") continue;
         const points = history[name] ||= [];
-        points.push([m.t, Number(value)]);
-        while (points.length && points[0][0] < m.t - LONGEST) points.shift();
+        points.push([m.at, Number(value)]);
+        while (points.length && points[0][0] < m.at - LONGEST) points.shift();
       }
       dirty = true;
       paintValues();

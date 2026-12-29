@@ -257,11 +257,11 @@ class OverTheBridge(unittest.TestCase):
         self.assertEqual(("10.0.0.9", {"x": 5}), (confirmed["what"]["address"], confirmed["what"]["values"]))
         self.assertEqual({"address": "10.0.0.9", "target": "not checked", "values": {"x": 5}}, self.entries("write")[0]["what"])
 
-    def window(self, name, window, program="PLC Proof 9.9.9"):
+    def window(self, name, window, program="PLC Proof 9.9.9", account=None):
         """Another window of the editor, with its own id."""
         made = self.as_(name, lease=False)
         call = made._call
-        header = json.dumps({"id": window, "program": program, "host": "pc", "pid": 1})
+        header = json.dumps({"id": window, "program": program, "host": "pc", "pid": 1, "account": account})
 
         def as_window(*args, **kwargs):
             with self.one_header, mock.patch("bridge.client.identity.header", lambda: header):
@@ -323,19 +323,11 @@ class OverTheBridge(unittest.TestCase):
         person(False)
         self.assertEqual(3, self.ended(job))
 
-    def switch(self, client, person, yes):
-        """Switches the confirmation of OPC UA writes off, which is confirmed itself -> what the person read."""
-        job = client._call("POST", "/v1/plc/opcua-auto", {"on": True})["id"]
-        read = self.waits()["request"]["command"]
-        person(yes)
-        self.assertEqual(0 if yes else 3, self.ended(job))
-        return read
-
     def test_opcua_writes_without_asking(self):
         carl, person = self.window("carl", "aaaaaa"), self.at_the_pc()
-        self.assertIn("real ones included", self.switch(carl, person, False))
         self.assertFalse(carl._call("GET", "/v1/health")["opcua_auto"])
-        self.switch(carl, person, True)
+        self.assertEqual({"opcua_auto": True, "for_all": False}, carl.opcua_auto(True))  # nobody is asked for this either
+        self.assertEqual({}, self.board.pending)
         self.assertTrue(carl._call("GET", "/v1/health")["opcua_auto"])
         self.assertEqual(0, self.ended(self.writing(carl)))  # a real PLC, and nobody is asked
         self.assertEqual([{"x": 5}], self.link.writes)
@@ -353,12 +345,23 @@ class OverTheBridge(unittest.TestCase):
         person(False)
         self.assertEqual((3, [{"x": 5}]), (self.ended(job), self.link.writes))
 
+    def test_the_editors_account_is_named_beside_the_login(self):
+        one, person = self.window("carl", "aaaaaa", account="Anna B"), self.at_the_pc()
+        job = self.writing(one)
+        self.assertIn("asked by:  Anna B (bridge login carl, commissioner), with PLC Proof 9.9.9 #aaaaaa on pc", self.waits()["request"]["command"])
+        self.assertEqual(1, len(one.approvals()["pending"]))  # it is still routed by the login, which is proven
+        person(False)
+        self.assertEqual(3, self.ended(job))
+        self.writing(self.window("carl", "bbbbbb", account="carl"))
+        self.assertIn("asked by:  carl (commissioner), with", self.waits()["request"]["command"])
+        person(False)
+
     def test_an_engineers_switch_covers_simulators_only(self):
         anna, person = self.window("anna", "bbbbbb"), self.at_the_pc()
         self.service.confirm = "all"
-        self.assertIn("every PLCSIM simulator", self.switch(anna, person, True))
+        anna.opcua_auto(True)
         self.assertEqual((0, [{"x": 8}]), (self.ended(self.writing(anna, "192.168.0.1", 8)), self.link.writes))
-        self.users.set_role("anna", "commissioner")  # it was not confirmed for real PLCs
+        self.users.set_role("anna", "commissioner")  # it was switched as an engineer
         job = self.writing(anna, "10.0.0.9", 9)
         self.waits()
         person(False)

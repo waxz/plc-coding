@@ -62,7 +62,7 @@ git pull; cd workbench; .\build-windows.ps1 -SkipTests; .\remote\start-bridge.ps
 | `-Downloads` | allows downloads; each one to a PLC or PLCSIM still waits for a person |
 | `-RemoteApproval totp` | that person may also allow from the editor, with the code from an authenticator app |
 | `-Confirm all` | PLCSIM is confirmed like a real PLC (the default) |
-| `-OpcUaWrites auto` | no OPC UA write is confirmed by anybody, at real PLCs either. Without it each user can switch that for the own login, in the editor, confirmed once |
+| `-OpcUaWrites auto` | no OPC UA write is confirmed by anybody, at real PLCs either. Without it each user can switch that for the own login, in the editor |
 
 | Script in [`scripts/`](scripts/) | Does |
 |---|---|
