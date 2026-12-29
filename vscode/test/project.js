@@ -16,6 +16,16 @@ try {
   assert.strictEqual(project.plcOf(root, one).address, "192.168.0.1");
   assert.deepStrictEqual([project.plcOf(root, path.join(root, "src", "two", "a.scl"))].map(p => [p.name, p.address]), [["PLC_2", ""]]);  // none of its own
   assert.strictEqual(project.plcOf(root, path.join(root, "library", "a.scl")), undefined);
+  // a library of which a PLC has some blocks: what they need comes along, as in plcs.py (test_libraries.py has the same)
+  project.setLibrary(() => path.join(__dirname, "../../workbench/library"));
+  write("plc-project.json", { sourceFolder: "src", libraries: [{ path: "library:tcpstd", blocks: [] }, "library:mqtt"],
+    plcs: [{ name: "PLC_1", libraries: [{ path: "library:tcpstd", blocks: ["Tcp_GetDWord"] }] }, { name: "PLC_2" }] });
+  const its = plc => project.librariesOf(root, plc).map(l => [l.name, l.blocks, l.every]);
+  assert.deepStrictEqual([its("PLC_1"), its("PLC_2")], [[["tcpstd", ["Tcp_GetDWord"], false], ["mqtt", undefined, true]], [["mqtt", undefined, true]]]);
+  const files = project.filesOf(project.librariesOf(root, "PLC_1")[0]);
+  assert.deepStrictEqual(files.map(f => [path.basename(f.path), f.needed]), [["Tcp_GetDWord.scl", false], ["Tcp_typeBuffer.udt", true]]);
+  const users = file => project.usersOf(root, path.join(__dirname, "../../workbench/library", file)).map(p => p.name);
+  assert.deepStrictEqual([users("tcpstd/Tcp_typeBuffer.udt"), users("tcpstd/Tcp_Parser.scl"), users("mqtt/MqttPublisher.scl")], [["PLC_1"], [], ["PLC_1", "PLC_2"]]);
   const chosen = new Map([["softplcFolder", root]]);
   project.use(chosen);
   assert.strictEqual(project.folder(), root);

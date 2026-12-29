@@ -1,7 +1,7 @@
 # SCL library
 
 One block per file. In the VS Code extension, **+** on a folder makes it a shared library of the open
-project (`plc-project.json`), and **Send to TIA Source** copies its blocks into the project instead. Each block then has to be called from your program (from OB1, say) with its instance block.
+project (`plc-project.json`), where you tick the blocks that each PLC imports, and **Send to TIA Source** copies its blocks into the project instead. Each block then has to be called from your program (from OB1, say) with its instance block.
 
 | Folder | Block | What it does | Tried |
 |---|---|---|---|

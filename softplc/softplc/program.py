@@ -120,8 +120,9 @@ def sources_of(folder):
     """The files to load for a folder, and the block numbers."""
     root, numbers, more = _layout(folder)
     extra = []
+    chosen = {library["path"]: plcs.files_of(library) for library in plcs.libraries_of(folder) or [] if library["blocks"] is not None}
     for other in more:
-        extra += sorted(p for p in other.rglob("*") if p.is_file() and p.suffix.lower() in SOURCES + (".xml",))
+        extra += chosen[other] if other in chosen else sorted(p for p in other.rglob("*") if p.is_file() and p.suffix.lower() in SOURCES + (".xml",))
     files = extra + sorted(p for p in root.rglob("*") if p.is_file() and p.suffix.lower() in SOURCES + (".xml",)
                    and ".tia-sync" not in p.parts and "watch" not in p.parts
                    and ".softplc" not in p.relative_to(root).parts)  # instances' snapshots are not sources
@@ -141,10 +142,12 @@ def load(*paths, numbers=None):
             files.append(path)
     texts = [f for f in files if f.suffix.lower() in SOURCES]
     xmls = [f for f in files if f.suffix.lower() == ".xml"]
-    common = Path(os.path.commonpath([str(f.resolve().parent) for f in files])) if files else None
 
-    def place(path):
-        return Path(path).resolve().relative_to(common).as_posix()
+    def place(path):  # short, where the files have a folder in common: a library may be on another drive
+        try:
+            return Path(path).resolve().relative_to(os.path.commonpath([str(f.resolve().parent) for f in files])).as_posix()
+        except ValueError:
+            return str(path)
 
     twice = []
     for path in texts:

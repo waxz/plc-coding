@@ -32,6 +32,18 @@ const example = name => path.join(__dirname, "../../examples/two-plcs", name);
     assert.strictEqual(blocks.about(path.join(root, "blocks", `Extra${n}.xml`)).text, `OB${n} · LAD`);
     fs.renameSync(path.join(root, "blocks", `Extra${n}.xml`), path.join(root, `Extra${n}.xml`));  // wherever it is kept
   }
+  // data blocks: of its own values, and the instance DB of an FB, also of one that a library brings
+  const imported = () => [{ kind: "FB", name: "Pump", file: "/lib/Pump.scl" }, { kind: "UDT", name: "State", file: "/lib/State.udt" }];
+  const db = async (given, ...answers) => fs.readFileSync((await blocks.ask(vscode(answers), { ...where, imported }, given)).file, "utf8");
+  assert.match(await db({}, "(DB)", "of its own", "Values"), /DATA_BLOCK "Values"[^]*STRUCT\n +value : Int;/);
+  assert.match(await db({ kind: "DB" }, "Pump", "Pump_DB"), /DATA_BLOCK "Pump_DB"\n[^]*\n"Pump"\n/);
+  assert.match(await db({ kind: "DB", of: "Pump" }, "Pump_DB_2"), /\n"Pump"\n/);
+  assert.strictEqual(blocks.about(path.join(root, "blocks", "Pump_DB.db")).text, "DB");
+  await assert.rejects(db({ kind: "FC" }, "SCL", "pump"), /taken by the FB in Pump.scl/);
+  const lib = path.join(root, "lib");
+  assert.strictEqual((await blocks.ask(vscode(["(FC)", "SCL", "Calc"]), { ...where, library: { name: "lib", path: lib } })).file, path.join(lib, "blocks", "Calc.scl"));
+  fs.rmSync(lib, { recursive: true });
+  for (const file of ["Values", "Pump_DB", "Pump_DB_2"]) fs.unlinkSync(path.join(root, "blocks", `${file}.db`));
   for (const name of ["", "a/b", "..", "nul"]) assert.ok(blocks.refuses(name, []), name);
   assert.deepStrictEqual(blocks.under(root).map(b => `${b.kind} ${b.language}`).sort(), ["FB LAD", "FC SCL", "OB LAD", "OB LAD", "OB LAD", "OB SCL"]);
   console.log("blocks: PASSED");

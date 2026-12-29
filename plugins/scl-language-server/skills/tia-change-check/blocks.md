@@ -10,7 +10,7 @@ One block for each file, named after the block. All text is UTF-8. After a chang
 | `blocks/Name.xml` | a LAD or FBD block, as TIA Portal exports it |
 | `tags/Table.xml` | a tag table, as TIA Portal exports it |
 
-**Several PLCs:** `plc-project.json` lists them, each with its own folder; `project_status` shows them. A block belongs to the PLC whose folder holds it. Folders under `shared/` or `libraries` are used by more than one PLC: a change there changes all of them.
+**Several PLCs:** `plc-project.json` lists them, each with its own folder; `project_status` shows them. A block belongs to the PLC whose folder holds it. Folders under `shared/` or `libraries` are used by more than one PLC: a change there changes all of them. A PLC has only the library blocks it imports (`blocks` of the library's entry); an error `"X" is not imported` means that a person has to tick it on the Shared Libraries page.
 
 ## Templates
 

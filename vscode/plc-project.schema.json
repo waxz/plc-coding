@@ -17,7 +17,31 @@
     "libraries": {
       "type": "array",
       "items": {
-        "type": "string"
+        "anyOf": [
+          {
+            "type": "string",
+            "description": "All blocks of the library."
+          },
+          {
+            "type": "object",
+            "required": [
+              "path"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "blocks": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Only these blocks and data types, with what they need of the same library. None: the library is known to the project, and no PLC has anything of it."
+              }
+            }
+          }
+        ]
       },
       "markdownDescription": "Folders of source files that stay where they are: a path from this file's folder (`../shared/pumps`), or `library:tcpstd` for a library that comes with PLC Proof.",
       "description": "Shared by every PLC."
@@ -41,7 +65,31 @@
           "libraries": {
             "type": "array",
             "items": {
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string",
+                  "description": "All blocks of the library."
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "path"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "path": {
+                      "type": "string"
+                    },
+                    "blocks": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Only these blocks and data types, with what they need of the same library. None: the library is known to the project, and no PLC has anything of it."
+                    }
+                  }
+                }
+              ]
             },
             "markdownDescription": "Folders of source files that stay where they are: a path from this file's folder (`../shared/pumps`), or `library:tcpstd` for a library that comes with PLC Proof.",
             "description": "For this PLC only."

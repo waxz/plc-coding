@@ -108,9 +108,9 @@ function stages(deps) {
     }
     if (setUp()) {
       const shared = tree.libraries?.() || [];
-      rows.push(row("Shared libraries", "references", shared.length ? `${shared.length} for every PLC` : "none: add one\u2026", shared.length ? undefined : "tiaScl.addLibrary",
+      rows.push(row("Shared libraries", "references", shared.length ? shared.map(l => l.label).join(", ") : "none: import one\u2026", shared.length ? undefined : "tiaScl.libraries",
         { id: "project:shared", contextValue: "projectLibraries", collapsibleState: shared.length ? OPEN : NONE, children: async () => of(tree, shared),
-          tooltip: "Folders of source files that every PLC of the project uses. They stay where they are. A library for one PLC only is on that PLC's node." }));
+          tooltip: "Folders of source files that PLCs share. They stay where they are, and each PLC imports only the blocks chosen for it." }));
     }
     if (library.getChildren().length) rows.push(row("PLC Proof library", "library", "blocks to reuse", undefined,
       { id: "project:library", collapsibleState: CLOSED, children: async () => of(library, library.getChildren()) }));
@@ -125,9 +125,9 @@ function stages(deps) {
     return [
       row("Check the program", results.mark("check") || "checklist", results.text("check", "names, types, one cycle"), "tiaScl.check",
         { tooltip: "Every source file is checked without TIA Portal, then each PLC's program is loaded and runs one cycle. Findings are in Problems." }),
-      row("Tests", results.mark("tests") || "beaker", results.text("tests", found.scripts ? `${found.scripts} script${found.scripts > 1 ? "s" : ""}` : "none yet: tests/*.txt"),
-        undefined, { id: "verify:tests", contextValue: found.scripts ? "softplcTests" : undefined,
-          collapsibleState: found.scripts ? found.scripts < 13 ? OPEN : CLOSED : NONE, children: async () => of(soft, found.tests),
+      row("Tests", results.mark("tests") || "beaker", results.text("tests", found.scripts ? `${found.scripts} script${found.scripts > 1 ? "s" : ""}` : found.several ? "none yet" : "none yet: click to make one"),
+        found.scripts || found.several ? undefined : "tiaScl.newTest", { id: "verify:tests", contextValue: found.scripts ? "softplcTests" : found.several ? "softplcTestsAll" : found.folder ? "softplcTestsNone" : "softplcTestsNone-folder",
+          collapsibleState: found.scripts || found.several ? found.scripts < 13 ? OPEN : CLOSED : NONE, children: async () => of(soft, found.tests),
           tooltip: "Test scripts run in simulated time, with the sanitizer: index errors, overflows, values nothing wrote." }),
       row("Simulation", found.running ? "run" : "vm", found.running ? `${found.running} running` : "on this machine, no TIA or PLC", undefined,
         { id: "verify:simulation", collapsibleState: OPEN, children: async () => of(soft, found.instances),

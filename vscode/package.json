@@ -2,7 +2,7 @@
   "name": "tia-scl",
   "displayName": "PLC Proof",
   "description": "Write, check, test, simulate and profile PLC programs on your machine, with an AI assistant you control; then TIA Portal, the PLC and live monitoring",
-  "version": "0.63.0",
+  "version": "0.65.0",
   "publisher": "local",
   "private": true,
   "engines": {
@@ -638,14 +638,20 @@
         "icon": "$(add)"
       },
       {
+        "command": "tiaScl.libraries",
+        "title": "Shared Libraries: Choose the Blocks of Each PLC…",
+        "category": "PLC Proof",
+        "icon": "$(checklist)"
+      },
+      {
         "command": "tiaScl.addLibrary",
-        "title": "Add a Shared Library…",
+        "title": "Import a Shared Library…",
         "category": "PLC Proof",
         "icon": "$(add)"
       },
       {
         "command": "tiaScl.removeLibrary",
-        "title": "Stop Using This Library",
+        "title": "Remove This Library",
         "category": "PLC Proof",
         "icon": "$(trash)"
       },
@@ -678,6 +684,12 @@
         "title": "New Function (FC)…",
         "category": "PLC Proof",
         "icon": "$(symbol-method)"
+      },
+      {
+        "command": "tiaScl.newDB",
+        "title": "New Data Block (DB)…",
+        "category": "PLC Proof",
+        "icon": "$(database)"
       },
       {
         "command": "tiaScl.newUDT",
@@ -731,6 +743,45 @@
         "title": "Show the Last Result",
         "category": "PLC Proof",
         "icon": "$(output)"
+      },
+      {
+        "command": "tiaScl.newTest",
+        "title": "New Test…",
+        "icon": "$(add)"
+      },
+      {
+        "command": "tiaScl.newTestFolder",
+        "title": "Create the Test Folder",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "tiaScl.renameTest",
+        "title": "Rename…"
+      },
+      {
+        "command": "tiaScl.deleteTest",
+        "title": "Delete…"
+      },
+      {
+        "command": "tiaScl.renameSource",
+        "title": "Rename…"
+      },
+      {
+        "command": "tiaScl.deleteSource",
+        "title": "Delete…"
+      },
+      {
+        "command": "tiaScl.renameWatch",
+        "title": "Rename…"
+      },
+      {
+        "command": "tiaScl.deleteWatch",
+        "title": "Delete…"
+      },
+      {
+        "command": "tiaScl.importBlocks",
+        "title": "Import Library Blocks",
+        "category": "PLC Proof"
       }
     ],
     "menus": {
@@ -1070,11 +1121,6 @@
           "group": "3_build@0"
         },
         {
-          "command": "tiaScl.addLibrary",
-          "when": "view == tiaScl.main && viewItem == tiaPlc",
-          "group": "6_project@1"
-        },
-        {
           "command": "tiaScl.plcAddress",
           "when": "view == tiaScl.main && viewItem == tiaPlc",
           "group": "5_target@0"
@@ -1082,11 +1128,6 @@
         {
           "command": "tiaScl.addLibrary",
           "when": "view == tiaScl.main && viewItem == projectLibraries",
-          "group": "inline@1"
-        },
-        {
-          "command": "tiaScl.removeLibrary",
-          "when": "view == tiaScl.main && viewItem == projectLibrary",
           "group": "inline@1"
         },
         {
@@ -1318,6 +1359,126 @@
           "command": "tiaScl.softplcPort",
           "when": "view == tiaScl.main && viewItem =~ /^softplc-/",
           "group": "instance@0"
+        },
+        {
+          "command": "tiaScl.newTest",
+          "when": "view == tiaScl.main && viewItem =~ /^softplcTests(Plc|None|All|None-folder)?$/",
+          "group": "inline@2"
+        },
+        {
+          "command": "tiaScl.newTest",
+          "when": "view == tiaScl.main && viewItem =~ /^softplcTests(Plc|None|All|None-folder)?$/",
+          "group": "0_new@1"
+        },
+        {
+          "command": "tiaScl.newTestFolder",
+          "when": "view == tiaScl.main && viewItem == softplcTestsNone-folder",
+          "group": "inline@3"
+        },
+        {
+          "command": "tiaScl.newTestFolder",
+          "when": "view == tiaScl.main && viewItem == softplcTestsNone-folder",
+          "group": "0_new@2"
+        },
+        {
+          "command": "tiaScl.deleteTest",
+          "when": "view == tiaScl.main && viewItem =~ /^softplcTests(Plc)?$/",
+          "group": "9_change@2"
+        },
+        {
+          "command": "tiaScl.renameTest",
+          "when": "view == tiaScl.main && viewItem == softplcScript",
+          "group": "9_change@1"
+        },
+        {
+          "command": "tiaScl.deleteTest",
+          "when": "view == tiaScl.main && viewItem == softplcScript",
+          "group": "9_change@2"
+        },
+        {
+          "command": "tiaScl.renameSource",
+          "when": "view == tiaScl.main && viewItem =~ /^(source|loose|shared)(-(scl|lad))?$/",
+          "group": "9_change@1"
+        },
+        {
+          "command": "tiaScl.deleteSource",
+          "when": "view == tiaScl.main && viewItem =~ /^(source|loose|shared)(-(scl|lad))?$/",
+          "group": "9_change@2"
+        },
+        {
+          "command": "tiaScl.renameWatch",
+          "when": "view == tiaScl.main && viewItem == monitorKept",
+          "group": "9_change@1"
+        },
+        {
+          "command": "tiaScl.deleteWatch",
+          "when": "view == tiaScl.main && viewItem == monitorKept",
+          "group": "9_change@2"
+        },
+        {
+          "command": "tiaScl.libraries",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "6_project@1"
+        },
+        {
+          "command": "tiaScl.libraries",
+          "when": "view == tiaScl.main && viewItem =~ /^(plcLibraries|projectLibraries)$/",
+          "group": "inline@0"
+        },
+        {
+          "command": "tiaScl.libraries",
+          "when": "view == tiaScl.main && viewItem =~ /^projectLibrary/",
+          "group": "inline@0"
+        },
+        {
+          "command": "tiaScl.addLibrary",
+          "when": "view == tiaScl.main && viewItem == plcLibraries",
+          "group": "inline@1"
+        },
+        {
+          "command": "tiaScl.removeLibrary",
+          "when": "view == tiaScl.main && viewItem =~ /^projectLibrary(-own)?$/",
+          "group": "inline@9"
+        },
+        {
+          "command": "tiaScl.newDB",
+          "when": "view == tiaScl.main && viewItem == programBlocks",
+          "group": "inline@4"
+        },
+        {
+          "command": "tiaScl.newDB",
+          "when": "view == tiaScl.main && viewItem == programBlocks",
+          "group": "0_new@4"
+        },
+        {
+          "command": "tiaScl.newFB",
+          "when": "view == tiaScl.main && viewItem == plcLibraries",
+          "group": "0_new@1"
+        },
+        {
+          "command": "tiaScl.newFC",
+          "when": "view == tiaScl.main && viewItem == plcLibraries",
+          "group": "0_new@2"
+        },
+        {
+          "command": "tiaScl.newDB",
+          "when": "view == tiaScl.main && viewItem == plcLibraries",
+          "group": "0_new@3"
+        },
+        {
+          "command": "tiaScl.newFB",
+          "when": "view == tiaScl.main && viewItem == projectLibrary-own",
+          "group": "0_new@1"
+        },
+        {
+          "command": "tiaScl.newFC",
+          "when": "view == tiaScl.main && viewItem == projectLibrary-own",
+          "group": "0_new@2"
+        },
+        {
+          "command": "tiaScl.newUDT",
+          "when": "view == tiaScl.main && viewItem == projectLibrary-own",
+          "group": "0_new@3"
         }
       ],
       "commandPalette": [
@@ -1455,6 +1616,34 @@
         },
         {
           "command": "tiaScl.editTest",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.renameTest",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.deleteTest",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.renameSource",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.deleteSource",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.renameWatch",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.deleteWatch",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.importBlocks",
           "when": "false"
         }
       ],

@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import project_sync
@@ -76,7 +77,7 @@ class Merge(unittest.TestCase):
         mine = self.text()
         files = project_sync.merge_files(self.root, MOTOR)
         result = self.root / ".tia-sync/merge/result" / MOTOR
-        self.assertEqual(str(result), files["result"])
+        self.assertEqual(result.resolve(), Path(files["result"]).resolve())  # Windows has short names of folders
         self.assertIn("<<<<<<< yours", result.read_text())
         self.assertEqual(mine, self.text())
         with self.assertRaisesRegex(ValueError, "conflict that is not merged"):

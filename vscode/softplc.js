@@ -10,6 +10,7 @@ const failures = require("./failures");
 const path = require("path");
 const readline = require("readline");
 const projectFiles = require("./project");
+const blocks = require("./blocks");
 
 const NONE = vscode.TreeItemCollapsibleState.None;
 const OPEN = vscode.TreeItemCollapsibleState.Expanded;
@@ -94,12 +95,17 @@ class SoftPlc {
     if (listed.length < 2) return this.scriptRows(row, this.scripts);
     const groups = listed.map(plc => [plc.name, []]), rest = [];
     for (const file of this.scripts) (groups[listed.indexOf(this.owner(listed, file))]?.[1] || rest).push(file);
-    return [...groups, ["No PLC", rest]].filter(([, scripts]) => scripts.length).map(([name, scripts]) => {
+    return [...groups, ["No PLC", rest]].filter(([name, scripts]) => scripts.length || name !== "No PLC").map(([name, scripts]) => {
+      if (!scripts.length) {  // its row has the way to the first one
+        const made = fs.existsSync(path.join(this.root(), "tests", name));
+        return row(name, icon("chip"), made ? "no test yet: click to make one" : "no test folder: click to make a test", { command: "tiaScl.newTest", title: "New Test", arguments: [{ testsOf: name }] },
+          { id: `verify:tests:${name}`, testsOf: name, contextValue: made ? "softplcTestsNone" : "softplcTestsNone-folder", tooltip: `The test scripts of ${name} go into tests/${name}/` });
+      }
       const results = scripts.map(file => this.results.get(file)).filter(Boolean), good = results.filter(r => r.passed).length;
       const mark = good < results.length ? icon("error", "testing.iconFailed") : results.length === scripts.length ? icon("pass", "testing.iconPassed") : icon("chip");
       return row(name, mark, results.length ? `${good}/${results.length} passed${results.length < scripts.length ? `, ${scripts.length - results.length} not run` : ""}`
         : `${scripts.length} script${scripts.length === 1 ? "" : "s"}`, undefined,
-      { id: `verify:tests:${name}`, collapsibleState: OPEN, children: async () => this.scriptRows(row, scripts), scripts, contextValue: name === "No PLC" ? undefined : "softplcTestsPlc",
+      { id: `verify:tests:${name}`, collapsibleState: OPEN, children: async () => this.scriptRows(row, scripts), scripts, testsOf: name === "No PLC" ? undefined : name, contextValue: name === "No PLC" ? undefined : "softplcTestsPlc",
         tooltip: name === "No PLC" ? `They belong to no PLC and can't run: put them into the folder of one, or into tests/<PLC>/ (${listed.map(p => p.name).join(", ")})`
           : `The test scripts of ${name}: those in its folder and in tests/${name}/` });
     });
@@ -114,6 +120,12 @@ class SoftPlc {
     });
   }
 
+  // test scripts that are gone: so are their results, and their marks
+  forget(files) {
+    for (const file of files) { this.results.delete(file); this.problems.delete(vscode.Uri.file(file)); }
+    this.refresh();
+  }
+
   // what the Verify stage shows: {tests, instances: rows; running: how many; profile: text}
   async parts() {
     const row = (label, iconPath, description, command, more) =>
@@ -121,7 +133,7 @@ class SoftPlc {
     this.scripts = await this.tests();
     const listed = await this.instances().catch(() => this.plcs);
     const lead = this.profiled?.blocks[0];
-    return { tests: this.testRows(row, listed), scripts: this.scripts.length, instances: listed.map(plc => this.instanceRow(row, plc)),
+    return { tests: this.testRows(row, listed), scripts: this.scripts.length, several: listed.length > 1, folder: fs.existsSync(path.join(this.root() || "", "tests")), instances: listed.map(plc => this.instanceRow(row, plc)),
       running: [...this.runs.values()].filter(run => run.state === "run").length,
       profile: !this.profiled ? "heat map of the cycle" : lead ? `${lead.block} takes ${Math.round(lead.self * 100)}%` : "nothing ran" };
   }
@@ -142,9 +154,11 @@ class SoftPlc {
   // ---- commands ----
   // every PLC's program: {ok, text}. What the check of the files said already is not said again
   async checkAll() {
-    const listed = await this.instances(), found = [], bad = [];
+    const listed = await this.instances(), found = [], bad = [], root = this.need();
     let idle = false;
-    for (const plc of listed) {
+    // a PLC that was just added has nothing to load yet, which is no mistake beside others that have
+    const empty = listed.filter(p => !blocks.under(p.folder).length && !projectFiles.librariesOf(root, p.name).length);
+    for (const plc of listed.length > empty.length ? listed.filter(p => !empty.includes(p)) : listed) {
       const result = await this.deps.bridge(["softplc", "check", "--root", plc.folder], () => {});
       found.push(...(result.findings || []).filter(f => f.kind));
       const problems = result.problems.filter(p => !p.startsWith("no program cycle"));
@@ -157,7 +171,7 @@ class SoftPlc {
     this.report(found);
     for (const line of bad) this.deps.output.appendLine(`check: ${line}`);
     const stops = bad.map(line => ({ file: this.need(), line: 1, severity: "error", message: line }));  // said by no file
-    return { ok: !bad.length, text: bad[0] || (idle ? "loads, but nothing runs each cycle" : ""), findings: [...stops, ...found] };
+    return { ok: !bad.length, text: bad[0] || (idle ? "loads, but nothing runs each cycle" : empty.length ? `${empty.map(p => p.name).join(", ")}: no blocks yet` : ""), findings: [...stops, ...found] };
   }
 
   // brings an instance up to the files: compiled, loaded, and restarted if it runs

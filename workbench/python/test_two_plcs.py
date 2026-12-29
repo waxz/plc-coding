@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 from sclang import online
-from sclang.lsp import Server, findings
+from sclang.lsp import Server, findings, path_of
 from sclang.project import Workspace
 
 EXAMPLE = Path(__file__).resolve().parents[2] / "examples" / "two-plcs"
@@ -68,7 +68,7 @@ class TwoPlcs(unittest.TestCase):
         return {"textDocument": {"uri": (self.root / name).as_uri()}, "position": {"line": line, "character": lines[line].index(needle) + offset}}
 
     def places(self, found):
-        return sorted({Path(f["uri"].removeprefix("file://")).relative_to(self.root).as_posix() for f in found})
+        return sorted({path_of(f["uri"]).resolve().relative_to(self.root.resolve()).as_posix() for f in found})
 
     def test_nothing_is_wrong_in_it(self):
         files = [p for p in self.root.rglob("*") if p.suffix in (".scl", ".db", ".xml")]

@@ -37,7 +37,7 @@ assert.strictEqual(coil.pin, false);
   assert.strictEqual((await sources.resolve("/p/north/a.scl")).url, "bridge:192.168.0.1");
   assert.strictEqual((await sources.resolve("/p/north/b.scl")).url, "bridge:192.168.0.1");
   assert.deepStrictEqual(asked.splice(0), ["Monitor north from"]);  // once
-  assert.ok((await sources.resolve("/p/south/a.scl")).url.startsWith("sim:/p/south"));  // no address: nothing to choose, nor the target's
+  assert.ok((await sources.resolve("/p/south/a.scl")).url.replaceAll("\\", "/").startsWith("sim:/p/south"));  // no address: nothing to choose, nor the target's
   assert.strictEqual((await sources.resolve("/p/south/a.scl", "bridge")).url, "bridge:192.168.0.2");
   assert.deepStrictEqual(asked.splice(0), ["address of south"]);
   answers.push(i => i.plc === north);

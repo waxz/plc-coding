@@ -65,9 +65,9 @@ def twice(entries):
             continue
         sources = [("", entries[where])]
         for library in listed:
-            inside = library["path"].resolve()
+            inside = {f.resolve() for f in plcs.files_of(library)}
             sources.append((library["name"], [(path, b) for other, held in entries.items() for path, b in held
-                                              if inside in Path(path).resolve().parents]))
+                                              if Path(path).resolve() in inside]))
         first = {}
         for name, held in sources:
             for path, block in held:
@@ -79,13 +79,44 @@ def twice(entries):
     return found
 
 
+_QUOTED = re.compile(r'"([^"\n]+)"|&quot;([^&\n]+)&quot;')
+
+
+def left_out(entries, names):
+    """A block that the PLC uses and has not imported from a library of its project."""
+    found = []
+    for where, held in entries.items():
+        folder = Path(*where)
+        try:
+            missing, gone = plcs.not_imported(folder)
+        except (OSError, ValueError):
+            continue
+        for name, library in gone:
+            found.append({"file": str(plcs.project_of(folder)[0] / plcs.PROJECT), "line": 1, "column": 1, "severity": "error",
+                          "message": f'{folder.name} imports "{name}", and the library {library} has no such block'})
+        missing = {low: value for low, value in missing.items() if (where, low) not in names}
+        for path in sorted({path for path, _ in held}) if missing else ():
+            text, said = Path(path).read_text(encoding="utf-8-sig", errors="replace"), set()
+            for number, line in enumerate(text.split("\n"), 1):
+                for use in _QUOTED.finditer(line.split("//")[0]):
+                    name, library = missing.get((use[1] or use[2]).lower(), ("", ""))
+                    if name and name not in said:
+                        said.add(name)
+                        found.append({"file": str(path), "line": number, "column": use.start() + 1, "severity": "error",
+                                      "message": f'"{name}" is not imported: it is in the library {library}. Choose it for {folder.name} under Shared libraries'})
+    return found
+
+
 def audit(roots):
     """{"files": count, "findings": [{file, line, column, severity, message}]}"""
     workspace = Workspace(roots)
     owners = plcs.Owners()
     findings, names, count, memory = [], {}, 0, {}
     entries = {}  # scope -> [(path, Block)], for the checks across files
+    unused = set().union(*(plcs.unused_files(root) for root in roots if Path(root).is_dir()))  # of a library, and of no PLC
     for path, blocks, tags in sorted(workspace.contents(), key=lambda entry: str(entry[0])):
+        if unused and Path(path).resolve() in unused:
+            continue
         declared = []
         if tags is not None:
             count += 1
@@ -148,7 +179,10 @@ def audit(roots):
     for where, blocks in entries.items():
         if blocks:
             findings += writes.project_findings(blocks, workspace.symbols(blocks[0][0]))
-    findings += twice(entries)
+    apart = left_out(entries, names)
+    said = {(f["file"], f["line"]) for f in apart}
+    findings = [f for f in findings if (f["file"], f["line"]) not in said or "is not a block of the project" not in f["message"]]
+    findings += twice(entries) + apart
     return {"files": count, "findings": findings}
 
 

@@ -192,6 +192,19 @@ Five panels, each with a colour of its own, in the order the work goes. Each say
 
 **A PLC's node** (Project) is where you say which sources go to which PLC. Its first row is **Monitor**: this PLC's watch tables and trends, with its ladder blocks below. A right-click has Deploy, **Download to device** (software changes, all software, hardware and software, or a **First load** that erases a new or empty PLC before it loads everything), Pull, Compile, settings, PUT/GET, OPC UA and **Set as Online Target**. Every download asks first.
 
+**Make, rename and delete** (right-click a row):
+
+| Row | What its menu has |
+|---|---|
+| **Tests**, or a PLC under it | **New Test…**, **Create the Test Folder** when it has none (`tests/<PLC>/`), **Delete…** to pick which tests |
+| a test | **Rename…**, **Delete…** |
+| a source, or a folder of them | **Rename…**, **Delete…** |
+| a watch table or trend under **Monitor** | **Rename…**, **Delete…** |
+
+- **Renaming a block or data type** changes its name, its file's name and every use of it in the PLC's sources, tests and monitor; for one of a shared library, in every PLC that uses the library. Comments and texts stay. The next push deletes the old block in the TIA project and adds the new one. An OB's number comes from its name, so another name makes it another OB.
+- **Deleting** names the files that still use the block. Files go to the trash, or to `.tia-sync/deleted` on a computer without one, such as the far end of a remote window.
+- **The default tag table** can be neither renamed nor deleted, as in TIA. Several blocks in one file: only the file is renamed.
+
 **Several PLCs:** a job for one PLC (compare, pull, compile, settings) asks which one when none is chosen yet, and remembers it.
 
 **When something fails,** it stays in the side bar, under its button, or at the top of the panel when it has none: what failed, why in plain words, what helps (such as **First load…** for an empty simulator, or **Log in to the bridge…**), **Show the log**, and **Dismiss**. The whole error is in the row's tooltip. It goes by itself when the same action works.
@@ -301,7 +314,7 @@ SCL and LAD are only the language. The program is made of blocks, and each sourc
 | FC | `FUNCTION "Limits" : Void` | `<SW.Blocks.FC>` | code without memory |
 
 - **OB1 belongs in the source.** The CPU calls only OBs, so a program starts with `Main`. A PLC that has code but no such OB shows **No OB1** on its node; click it to make `Main`.
-- **New blocks:** the three buttons on **Program blocks** make an **OB**, an **FB** or an **FC**. The button on a PLC's row (**New Block**) asks for the kind first. Then you say when it runs (an OB), the language and the name. The file goes into the PLC's `blocks/` folder. A new LAD block is empty: draw its networks in TIA Portal and pull.
+- **New blocks:** the four buttons on **Program blocks** make an **OB**, an **FB**, an **FC** or a **DB** (a data block of its own values, or the instance data block of an FB, also of one from a library). The button on a PLC's row (**New Block**) asks for the kind first. Then you say when it runs (an OB), the language and the name. The file goes into the PLC's `blocks/` folder. A new LAD block is empty: draw its networks in TIA Portal and pull.
 - **The side bar** says the kind and language of each file, for example `OB1 · SCL`. **Program blocks** on a PLC's node holds them all, OBs first, also those kept outside `blocks/`.
 - **An SCL source can't give an OB's number.** TIA Portal V21 takes it from the name: `Main` is OB1, `Startup` OB100, `Cyclic interrupt` OB30 (every 100 ms). Any other name is one more program cycle OB, from OB123 on.
 - **The check reports** code outside a block, an OB that TIA refuses (without optimized access it needs 20 bytes of temporary variables), and, when you check the whole program, a PLC without OB1.
@@ -314,10 +327,10 @@ SCL and LAD are only the language. The program is made of blocks, and each sourc
 {
   "version": 1,
   "sourceFolder": ".",
-  "libraries": ["../shared/pumps", "library:tcpstd"],
+  "libraries": ["../shared/pumps", {"path": "../shared/valves", "blocks": []}],
   "plcs": [
     {"name": "PLC_1", "folder": "PLC_1", "bridge": {"address": "192.168.0.1"}},
-    {"name": "PLC_2", "folder": "PLC_2", "libraries": ["library:mqtt"]}
+    {"name": "PLC_2", "folder": "PLC_2", "libraries": [{"path": "library:tcpstd", "blocks": ["Tcp_Parser"]}]}
   ]
 }
 ```
@@ -325,12 +338,15 @@ SCL and LAD are only the language. The program is made of blocks, and each sourc
 **Set up the project file…** in the Project stage writes it: it looks at the folders and proposes the PLCs; no file is moved. Example: [`examples/two-plcs`](../examples/two-plcs/README.md).
 
 - **`sourceFolder`**: the folder with the PLC folders, `tia-source` when left out, `.` when they lie beside the file. A folder that is one PLC has `"folder": "."`.
-- **`libraries`**: at the top for every PLC, inside a PLC for that one. A path from the project folder, or `library:<name>` for a library that comes with PLC Proof. **+** on **Shared libraries**, on a PLC (right-click) or on a folder of the PLC Proof library adds one.
-- **A library's files stay where they are.** They are checked, completed, simulated, compared and pushed as part of each PLC that lists them. All blocks of the folder go along, used or not. A pull never writes them: a library block that was changed in TIA is reported as a conflict.
+- **`libraries`**: a path from the project folder, or `library:<name>` for a library that comes with PLC Proof. Written as `{"path", "blocks"}` only the named blocks are imported; a path alone means all of it, inside a PLC for that one, at the top for every PLC. With `"blocks": []` at the top the project knows the library and no PLC has anything of it. You don't write this by hand: the **Shared Libraries** page does.
+- **The Shared Libraries page** opens from **Libraries** under each PLC, or from **Shared libraries** under Project. **Import a library…** adds a folder; then tick the blocks each PLC gets and press **Apply**. What a ticked block needs of the same library comes along, marked *needed*. **+ DB** makes an instance data block of an imported FB. **Remove** takes the library out of the project; its files stay.
+- **A library's files stay where they are.** What a PLC imports is checked, completed, simulated, compared and pushed as part of it; the other blocks of the library are left out everywhere, also when they have errors. Using a block that is not imported is an error of the check, which names the library. A pull never writes them: a library block that was changed in TIA is reported as a conflict.
 - **One block per file** in a library that is pushed; its LAD blocks and tag tables lie in subfolders `blocks/` and `tags/`.
 - A block that a PLC and its library both have is an error: keep one. **Send to TIA Source** makes a copy instead of sharing; do one or the other.
 - **To swap a PLC's own copy for a library**: delete the PLC's files of those blocks, add the library, push. TIA replaces the blocks in place and keeps their numbers. The other way round works the same.
-- Taken off the list, a library's blocks are deleted from the TIA project with the next push, which asks first.
+- **New blocks:** right-click **Libraries** or **Program blocks** under a PLC for a new FB, FC or DB there; right-click a library of your own under **Shared libraries** for a new FB, FC or data type in the library itself.
+- **Projects from before 0.65** keep working: their PLCs have whole libraries until you untick something on the page.
+- No longer imported, a library's blocks are deleted from the TIA project with the next push, which asks first.
 
 Each PLC is on its own: both may have a `Main` or a `Motor_DB`. The buttons on its row:
 

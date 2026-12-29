@@ -28,6 +28,11 @@ function read(file, text) {
     language: /\.awl$/i.test(file) ? "STL" : /DATA_BLOCK|TYPE/i.test(m[1]) ? "" : "SCL" }));
 }
 
+// The tag table every PLC has, as TIA names it in its languages (project_sync.py has the same list). As in TIA it can
+// neither be deleted nor renamed.
+const DEFAULTS = ["Default tag table", "\u9ed8\u8ba4\u53d8\u91cf\u8868", "Standard-Variablentabelle", "Table de variables standard", "Tabla de variables est\u00e1ndar", "Tabella delle variabili standard"];
+const isDefault = file => /\.xml$/i.test(file) && DEFAULTS.includes(path.basename(file, path.extname(file))) && /[\\/]tags[\\/]/.test(file) && !/[\\/]\.tia-sync[\\/]/.test(file);
+
 const seen = new Map();  // file -> {at, blocks}: the tree asks for every file each time it is drawn
 function of(file) {
   if (!/\.(scl|udt|db|awl|xml)$/i.test(file)) return [];
@@ -52,11 +57,11 @@ function about(file) {
 
 // the files that hold no code of the PLC: hidden folders, tables, and what the extension keeps
 const APART = new Set(["node_modules", "backups", "__pycache__", "tags", "watch", "monitor"]);
-function under(folder) {
+function under(folder, apart = APART) {
   let entries;
   try { entries = fs.readdirSync(folder, { withFileTypes: true }); } catch { return []; }
-  return entries.filter(e => !e.name.startsWith(".") && !(e.isDirectory() && APART.has(e.name)))
-    .flatMap(e => e.isDirectory() ? under(path.join(folder, e.name)) : of(path.join(folder, e.name)).map(b => ({ ...b, file: path.join(folder, e.name) })));
+  return entries.filter(e => !e.name.startsWith(".") && !(e.isDirectory() && apart.has(e.name)))
+    .flatMap(e => e.isDirectory() ? under(path.join(folder, e.name), apart) : of(path.join(folder, e.name)).map(b => ({ ...b, file: path.join(folder, e.name) })));
 }
 
 // there is code, and no OB that runs it in every cycle or at an interval
@@ -64,8 +69,9 @@ const lacksMain = blocks => blocks.some(b => b.kind === "FB" || b.kind === "FC")
 
 const escaped = text => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-// the text of a new block. language: "SCL" or "LAD"; event: one of EVENTS, for an OB
-function source({ kind, name, language, event, number = 123 }) {
+// the text of a new block. language: "SCL" or "LAD"; event: one of EVENTS, for an OB; of: the FB or data type of a DB
+function source({ kind, name, language, event, number = 123, of: made }) {
+  if (kind === "DB") return `DATA_BLOCK "${name}"\n{ S7_Optimized_Access := 'TRUE' }\nVERSION : 0.1\n${made ? `"${made}"\n` : `   STRUCT\n      value : Int;   // one line for each value: name : type;\n   END_STRUCT;\n`}\nBEGIN\n\nEND_DATA_BLOCK\n`;
   if (kind === "UDT") return `TYPE "${name}"\nVERSION : 0.1\n   STRUCT\n      value : Int;   // one line for each member: name : type;\n   END_STRUCT;\n\nEND_TYPE\n`;
   if (language === "SCL") {
     const head = (word, more = "") => `${word} "${name}"${more}\n{ S7_Optimized_Access := 'TRUE' }\nVERSION : 0.1\n`;
@@ -112,10 +118,11 @@ function refuses(name, blocks) {
 }
 
 // writes it into the PLC's blocks/ folder and returns the file; never over one that is there
-function create(folder, block) {
-  const there = under(folder), why = refuses(block.name, there);
+function create(folder, block, taken = []) {
+  const there = [...under(folder), ...taken], why = refuses(block.name, there);
   if (why) throw new Error(`"${block.name}": ${why}`);
-  const file = block.kind === "UDT" ? path.join(folder, "types", `${block.name}.udt`) : path.join(folder, "blocks", `${block.name}.${block.language === "SCL" ? "scl" : "xml"}`);
+  const file = block.kind === "UDT" ? path.join(folder, "types", `${block.name}.udt`)
+    : path.join(folder, "blocks", `${block.name}.${block.kind === "DB" ? "db" : block.language === "SCL" ? "scl" : "xml"}`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   let number = 123;  // TIA takes no OB as XML without its number; its own free ones for program cycle OBs start here
   while (there.some(b => b.kind === "OB" && numberOf(b) === number)) number++;
@@ -123,19 +130,22 @@ function create(folder, block) {
   return file;
 }
 
-// where: {plcs: [{name, folder}], folder, plc: of the clicked row}; kind: "OB", "FB", "FC" to skip the first question.
+// where: {plcs: [{name, folder}], folder, plc: of the clicked row, library: {name, path} to make it there, imported(plc) ->
+// blocks it has of libraries}; given: {kind: "OB", "FB", "FC"... to skip the first question, of: the FB or type of a DB}.
 // Asks what the block is before anything else. -> {file, block} or undefined
 async function ask(vscode, where, given = {}) {
   const pick = (items, title, placeHolder) => vscode.window.showQuickPick(items, { title, placeHolder });
   let plc = where.plcs.find(p => p.name === where.plc);
-  if (!plc && where.plcs.length) plc = where.plcs.length === 1 ? where.plcs[0] : (await pick(where.plcs.map(p => ({ label: p.name, plc: p })), "New block: in which PLC?"))?.plc;
-  if (!plc && where.plcs.length) return undefined;
-  const folder = plc?.folder || where.folder, there = under(folder);
-  const title = `New block${plc ? ` in ${plc.name}` : ""}`;
+  if (where.library) plc = undefined;
+  else if (!plc && where.plcs.length) plc = where.plcs.length === 1 ? where.plcs[0] : (await pick(where.plcs.map(p => ({ label: p.name, plc: p })), "New block: in which PLC?"))?.plc;
+  if (!plc && !where.library && where.plcs.length) return undefined;
+  const folder = where.library?.path || plc?.folder || where.folder, taken = !where.library && where.imported?.(plc?.name) || [], there = [...under(folder), ...taken];
+  const title = `New block${where.library ? ` in the library ${where.library.name}` : plc ? ` in ${plc.name}` : ""}`;
   const kind = given.kind || (await pick([
-    { label: "$(play-circle) Organization block (OB)", detail: "Called by the CPU: the main program OB1, startup, a fixed interval. A program needs OB1.", kind: "OB" },
+    ...(where.library ? [] : [{ label: "$(play-circle) Organization block (OB)", detail: "Called by the CPU: the main program OB1, startup, a fixed interval. A program needs OB1.", kind: "OB" }]),
     { label: "$(symbol-class) Function block (FB)", detail: "With a memory of its own: each use has a data block. A motor, a valve, a sequence.", kind: "FB" },
     { label: "$(symbol-method) Function (FC)", detail: "Without memory: a calculation, or a part of the program.", kind: "FC" },
+    { label: "$(database) Data block (DB)", detail: "Values that stay: of its own, or the memory of one use of an FB (instance DB).", kind: "DB" },
     { label: "$(symbol-structure) PLC data type (UDT)", detail: "A structure with a name, used as the type of variables: a motor's state, a recipe.", kind: "UDT" }], title, "What is it?"))?.kind;
   if (!kind) return undefined;
   let event = EVENTS.find(e => e.name === given.name), name = given.name;
@@ -147,17 +157,27 @@ async function ask(vscode, where, given = {}) {
     event = picked.event;
     name = event?.name;
   }
-  const language = given.language || kind === "UDT" && "SCL" || (await pick([
+  let made = given.of;
+  if (kind === "DB" && made === undefined) {
+    const from = kinds => there.filter(b => b.kind === kinds).sort((a, b) => a.name.localeCompare(b.name)).map(b => ({ label: `$(${ICONS[b.kind]}) ${b.name}`,
+      description: b.kind === "FB" ? "instance DB of this FB" : "with the members of this data type", detail: taken.includes(b) ? "imported from a library" : undefined, of: b.name }));
+    const picked = await pick([{ label: "$(database) Values of its own", description: "global DB: its members are written in it", of: "" }, ...from("FB"), ...from("UDT")], title, "What does the data block hold?");
+    if (!picked) return undefined;
+    made = picked.of;
+  }
+  const language = given.language || (kind === "UDT" || kind === "DB") && "SCL" || (await pick([
     { label: "SCL", detail: "Text, written in this editor", language: "SCL" },
     { label: "LAD", detail: "Ladder: an empty block. Its networks are drawn in TIA Portal, then pulled", language: "LAD" }], title, "In which language?"))?.language;
   if (!language) return undefined;
-  name ||= await vscode.window.showInputBox({ title: `Name of the new ${kind === "UDT" ? "data type (UDT)" : kind}`, value: `${{ OB: "Main", FB: "Block", FC: "Function", UDT: "Type" }[kind]}_${there.length + 1}`, validateInput: t => refuses(t, there) });
+  let proposed = made && there.some(b => b.kind === "FB" && b.name === made) ? `${made}_DB` : undefined;
+  for (let n = 2; proposed && refuses(proposed, there); n++) proposed = `${made}_DB_${n}`;
+  name ||= await vscode.window.showInputBox({ title: `Name of the new ${kind === "UDT" ? "data type (UDT)" : kind}`, value: proposed || `${{ OB: "Main", FB: "Block", FC: "Function", DB: "Data", UDT: "Type" }[kind]}_${there.length + 1}`, validateInput: t => refuses(t, there) });
   if (!name) return undefined;
-  const block = { kind, name: name.trim(), language, event };
-  return { file: create(folder, block), block };
+  const block = { kind, name: name.trim(), language, event, of: made };
+  return { file: create(folder, block, taken), block };
 }
 
 // folders first, then OB, FB, FC, DB
 const inOrder = (a, b) => (b.folder - a.folder) || (a.block?.rank ?? 9) - (b.block?.rank ?? 9) || a.name.localeCompare(b.name);
 
-module.exports = { ICONS, inOrder, read, of, about, under, lacksMain, source, refuses, create, ask, EVENTS };
+module.exports = { isDefault, DEFAULTS, ICONS, inOrder, read, of, about, under, lacksMain, source, refuses, create, ask, EVENTS };

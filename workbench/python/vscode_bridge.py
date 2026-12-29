@@ -155,10 +155,13 @@ def run(arguments, say):
             return project_sync.forget(arguments.root, arguments.forget)
         if arguments.propose:
             return plcs.propose(arguments.root)
+        if arguments.libraries:
+            return plcs.overview(arguments.root)
         change = (plcs.create(arguments.root, arguments.name) if arguments.create else
                   plcs.add_plc(arguments.root, arguments.add_plc) if arguments.add_plc else
-                  plcs.add_library(arguments.root, arguments.add_library, arguments.plc) if arguments.add_library else
-                  plcs.remove_library(arguments.root, arguments.remove_library, arguments.plc) if arguments.remove_library else
+                  plcs.add_library(arguments.root, arguments.add_library, arguments.plc, arguments.known) if arguments.add_library else
+                  plcs.remove_library(arguments.root, arguments.remove_library, arguments.plc, arguments.everywhere) if arguments.remove_library else
+                  plcs.set_library(arguments.root, arguments.library, json.loads(arguments.picks)) if arguments.library else
                   plcs.set_station(arguments.root, arguments.plc, arguments.tia) if arguments.tia else
                   plcs.set_port(arguments.root, arguments.plc, arguments.port) if arguments.port else
                   plcs.set_address(arguments.root, arguments.plc, arguments.address) if arguments.address else None)
@@ -907,6 +910,11 @@ def parser():
     command.add_argument("--create", action="store_true", help="write it; with --name, for these new PLCs")
     command.add_argument("--name", action="append")
     command.add_argument("--add-plc", metavar="NAME")
+    command.add_argument("--known", action="store_true", help="with --add-library: no PLC gets anything of it yet")
+    command.add_argument("--everywhere", action="store_true", help="with --remove-library: off every list")
+    command.add_argument("--libraries", action="store_true", help="the shared libraries, their blocks and which PLC imports what")
+    command.add_argument("--library", metavar="LIBRARY", help="with --picks: which of its blocks each PLC gets")
+    command.add_argument("--picks", metavar="JSON", help='{"<PLC>": ["<block>", ...]}')
     command.add_argument("--add-library", metavar="FOLDER", help="for every PLC, or with --plc for one")
     command.add_argument("--remove-library", metavar="REFERENCE", help="its files are not touched")
     command.add_argument("--address", help="the network address of --plc")

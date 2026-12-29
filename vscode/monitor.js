@@ -118,6 +118,9 @@ function open(context, plc, deps, show) {
     } catch (error) { post({ message: `not saved: ${error.message}` }); }
   }
 
+  panel.of = plc.folder;
+  panel.reload = () => post({ setup: { config: config() } });
+
   const stop = () => {
     const old = child;
     child = url = undefined;
@@ -215,6 +218,8 @@ function open(context, plc, deps, show) {
 }
 const loaded = () => [...panels.values()].forEach(panel => panel.tellLoaded());
 const again = () => [...panels.values()].forEach(panel => panel.again());
+// its file was changed from the side bar: an open page would write the old content back
+const reload = folder => [...panels.values()].forEach(panel => panel.of === folder && panel.reload());
 const closeAll = () => [...panels.values()].forEach(panel => panel.dispose());
 
-module.exports = { open, kept, loaded, again, closeAll, PAGE };
+module.exports = { open, kept, loaded, again, reload, closeAll, PAGE };

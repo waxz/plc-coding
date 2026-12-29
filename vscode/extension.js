@@ -1376,12 +1376,15 @@ function views(context) {
     const done = await edit("--add-plc", name.trim());
     return at ? setAddress(name.trim(), at) : done;
   });
-  for (const kind of ["OB", "FB", "FC", "UDT"]) command(`tiaScl.new${kind}`, async node => vscode.commands.executeCommand("tiaScl.newBlock", node, { kind }));
+  for (const kind of ["OB", "FB", "FC", "DB", "UDT"]) command(`tiaScl.new${kind}`, async node => vscode.commands.executeCommand("tiaScl.newBlock", node, { kind }));
   command("tiaScl.newBlock", async (node, given) => {
     const project = projectFiles.read(needRoot());
-    const made = await blocks.ask(vscode, { plcs: project.plcs, folder: root(), plc: node?.plc || node?.ofPlc }, given);
+    const library = node?.reference && !node.forPlc && node.shared ? { name: path.basename(node.shared), path: node.shared } : undefined;
+    const made = await blocks.ask(vscode, { plcs: project.plcs, folder: root(), plc: node?.plc || node?.ofPlc || node?.forPlc, library,
+      imported: plc => projectFiles.librariesOf(root(), plc).flatMap(l => l.blocks ? projectFiles.filesOf(l).flatMap(f => blocks.of(f.path).map(b => ({ ...b, file: f.path }))) : blocks.under(l.path)) }, given);
     if (!made) return;
     tree.refresh();
+    if (library) sharing.refresh();
     source.refresh();
     if (made.block.language === "LAD") await vscode.commands.executeCommand("tiaScl.showLadder", vscode.Uri.file(made.file));
     else await vscode.window.showTextDocument(vscode.Uri.file(made.file));
@@ -1412,33 +1415,52 @@ function views(context) {
     if (typeof address === "string") return setAddress(plc.name, address);
     return askAddress(plc.name, plc.address);
   });
-  // target: a PLC's row (only that PLC gets it), a folder of the library, a path, or nothing: asked for
-  command("tiaScl.addLibrary", async (target, only) => {
+  const run = (name, ...args) => vscode.commands.executeCommand(name, ...args);
+  // The page where each PLC's blocks are chosen. node: a PLC's row, or a library's, to begin with
+  const sharing = require("./libraries").panel({ overview: () => bridge(["project", "--root", needRoot(), "--libraries"], () => {}),
+    choose: (reference, picks) => run("tiaScl.importBlocks", reference, picks), add: () => run("tiaScl.addLibrary"), make: (library, given) => run("tiaScl.newBlock", library, given),
+    remove: reference => run("tiaScl.removeLibrary", { reference }), open: file => run("vscode.open", vscode.Uri.file(file)) });
+
+  command("tiaScl.libraries", async node => {
+    if (!fs.existsSync(projectFile()) && !await run("tiaScl.projectSetup")) return;
+    return sharing.show({ plc: node?.plc || node?.ofPlc || node?.forPlc, reference: node?.reference });
+  });
+  // picks: {PLC: [block names]}
+  command("tiaScl.importBlocks", async (reference, picks) => {
+    const done = await edit("--library", reference, "--picks", JSON.stringify(picks));
+    await sharing.refresh();
+    return done;
+  });
+  // Makes a library known to the project; its blocks are then chosen for each PLC.
+  // target: a PLC's row, a folder of the library, a path, or nothing: asked for
+  command("tiaScl.addLibrary", async target => {
     if (!fs.existsSync(projectFile()) && !await vscode.commands.executeCommand("tiaScl.projectSetup")) return;
-    const plc = target?.plc || only;
+    const plc = target?.plc || target?.ofPlc;
     let folder = typeof target === "string" ? target : target?.path;
     if (!folder) {
       const have = new Set(projectFiles.libraries(root()).map(l => l.path));
       const ours = library.getChildren().filter(f => f.folder && !have.has(f.path));
       const browse = { label: "$(folder-opened) Another folder\u2026", detail: "A folder of SCL files that several projects share" };
       const picked = await vscode.window.showQuickPick([...ours.map(f => ({ label: f.name, description: "comes with PLC Proof", path: f.path })), browse],
-        { title: plc ? `Library for ${plc}` : "Library for every PLC of the project", placeHolder: "The files stay where they are" });
+        { title: "Import from which library?", placeHolder: "The files stay where they are. Which blocks are imported is asked next" });
       if (!picked) return;
       folder = picked.path || (await vscode.window.showOpenDialog({ title: "Library folder", canSelectFiles: false, canSelectFolders: true,
         defaultUri: vscode.Uri.file(path.dirname(root())) }))?.[0].fsPath;
       if (!folder) return;
     }
-    try { return await edit("--add-library", folder, ...(plc ? ["--plc", plc] : [])); }
-    catch (error) {
-      if (!/ is listed already/.test(error.message)) throw error;
-      vscode.window.showInformationMessage(`${path.basename(folder)} is a library of this project already: its blocks are used where they are.`);
-    }
+    let done;
+    try { done = await edit("--add-library", folder, "--known"); }
+    catch (error) { if (!/ is listed already/.test(error.message)) throw error; }
+    await sharing.show({ plc, path: fs.realpathSync(folder) });
+    return done;
   });
   command("tiaScl.removeLibrary", async node => {
     if (!node?.reference) throw new Error("choose a library of the project");
-    if (context.extensionMode !== vscode.ExtensionMode.Test && await vscode.window.showWarningMessage(`Stop using ${node.reference} in ${node.forPlc || "this project"}?`,
+    if (context.extensionMode !== vscode.ExtensionMode.Test && await vscode.window.showWarningMessage(`${node.forPlc ? `Import nothing of ${node.reference} into ${node.forPlc}` : `Take ${node.reference} out of this project, for every PLC`}?`,
       { modal: true, detail: "Its files are not deleted. Blocks of it that were pushed are deleted from the TIA project with the next push, which asks first." }, "Remove") !== "Remove") return;
-    return edit("--remove-library", node.reference, ...(node.forPlc ? ["--plc", node.forPlc] : []));
+    const done = await edit("--remove-library", node.reference, ...(node.forPlc ? ["--plc", node.forPlc] : ["--everywhere"]));
+    await sharing.refresh();
+    return done;
   });
 
   context.subscriptions.push(vscode.workspace.onDidSaveTextDocument(d => projectFiles.libraries(root()).some(l => projectFiles.inside(l.path, d.uri.fsPath)) && results.touched(d.uri.fsPath)));
@@ -1598,6 +1620,8 @@ function views(context) {
   });
   command("tiaScl.newWatchTable", node => vscode.commands.executeCommand("tiaScl.openMonitor", node?.monitored?.name || "", { add: "table" }));
   command("tiaScl.newTrend", node => vscode.commands.executeCommand("tiaScl.openMonitor", node?.monitored?.name || "", { add: "trend" }));
+  require("./manage").register(context, { root, soft, monitor, tree: { refresh: () => tree?.refresh() }, source,
+    edited: files => { for (const file of files) { results.touched(file); if (/\.(scl|udt|db|awl|xml)$/i.test(file)) sourceChanges.changed(vscode.Uri.file(file), fs.existsSync(file) ? 2 : 3); } } });
   const link = new Bridge(bridgeUrl, () => bridge(["bridge-status"], () => {}), () => plcStatus.confirmations(), WINDOW);
   userChanged = link.userChanged = () => { plcStatus.start(context); monitor.again(); };  // what runs with the old login begins anew with the new one
   const asked = setInterval(() => license.active() && link.refresh(), 10000);  // the login and the bridge's start happen elsewhere

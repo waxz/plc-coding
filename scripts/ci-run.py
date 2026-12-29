@@ -17,8 +17,11 @@ for line in run.stdout:
 if run.wait():
     text = "\n".join(said)
     failed = [part for part in re.split(r"\n={60,}\n", text)[1:] if part.startswith(("FAIL:", "ERROR:"))]
-    if len(failed) > 9:  # the first ones whole, the names of all
-        failed = ["\n".join(part.split("\n", 1)[0] for part in failed)] + failed[:8]
+    if len(failed) > 9:  # the names of all, and whole the first of each kind
+        kinds = {}
+        for part in failed:
+            kinds.setdefault(re.split(r"\n-{60,}\nRan ", part)[0].strip().rsplit("\n", 1)[-1], part)
+        failed = ["\n".join(part.split("\n", 1)[0] for part in failed)] + list(kinds.values())[:8]
     for part in failed or [text[-2500:]]:
         part = part if len(part) < 2600 else part[:600] + "\n…\n" + part[-1900:]
         print("::error title=Failed::" + part.replace("%", "%25").replace("\r", "").replace("\n", "%0A"))

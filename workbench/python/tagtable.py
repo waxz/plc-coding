@@ -313,8 +313,8 @@ def udts(folder, unsaved=None):
     laid out as a tag of that type lies in I, Q or M (standard access). A UDT with a member whose size is not
     known has bits None. The libraries that the PLC uses count too. unsaved: {path: text} of files open in an editor."""
     blocks, unsaved = {}, {Path(p).resolve(): text for p, text in (unsaved or {}).items()}
-    folders = [Path(folder), *plcs.libraries_under(folder)] if folder and Path(folder).is_dir() else []
-    for path in [p for f in folders for p in sorted(Path(f).rglob("*"))]:
+    there = folder and Path(folder).is_dir()
+    for path in [*sorted(Path(folder).rglob("*")), *plcs.library_files_under(folder)] if there else []:
         if path.suffix.lower() not in (".udt", ".scl") or {"bin", "obj", "node_modules"} & set(path.parts):
             continue
         try:

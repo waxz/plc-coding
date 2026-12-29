@@ -5,6 +5,7 @@
 // columns, or simpler ones). The work is done by python/tagtable.py through vscode_bridge.py.
 const vscode = require("vscode");
 const failures = require("./failures");
+const { isDefault, DEFAULTS } = require("./blocks");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -12,10 +13,6 @@ const sources = require("./sources");
 
 const pages = new Map();  // file -> panel
 
-// The tag table every PLC has, as TIA names it in its languages (project_sync.py has the same list). As in TIA it can
-// neither be deleted nor renamed.
-const DEFAULTS = ["Default tag table", "\u9ed8\u8ba4\u53d8\u91cf\u8868", "Standard-Variablentabelle", "Table de variables standard", "Tabla de variables est\u00e1ndar", "Tabella delle variabili standard"];
-const isDefault = file => /\.xml$/i.test(file) && DEFAULTS.includes(path.basename(file, path.extname(file))) && /[\\/]tags[\\/]/.test(file) && !/[\\/]\.tia-sync[\\/]/.test(file);
 
 // Deleted or renamed in the editor: put back at once, with what it held. Elsewhere, project_sync.keep_default does it.
 function keepDefault(context) {

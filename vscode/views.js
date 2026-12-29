@@ -67,6 +67,7 @@ class Files {
       const inside = [...this.marks.keys()].filter(file => file.startsWith(node.path.toLowerCase() + path.sep)).length;
       if (inside) item.description = `${inside} changed`;
     }
+    if (blocks.isDefault(node.path)) item.contextValue += "-default";  // TIA lets nobody rename or delete it
     if (node.folder) return item;
     // a ladder block opens as its drawing; its XML is one right-click away
     const ladder = /\.xml$/i.test(node.path) && !!block;
@@ -230,7 +231,7 @@ class Monitoring {
   // its watch tables and trends, each opened by a click; tables: TIA's own watch tables, a row or undefined
   children(plc, folder, tables) {
     const kept = monitorConfig(folder), name = plc.name || "";
-    const one = (what, icon) => (entry, n) => Object.assign(new vscode.TreeItem(entry.name || `${what} ${n + 1}`), { id: `monitor:${name}:${what}:${n}`, iconPath: new vscode.ThemeIcon(icon),
+    const one = (what, icon) => (entry, n) => Object.assign(new vscode.TreeItem(entry.name || `${what} ${n + 1}`), { id: `monitor:${name}:${what}:${n}`, contextValue: "monitorKept", kept: { folder, what, n }, iconPath: new vscode.ThemeIcon(icon),
       description: String((entry.rows || entry.variables || []).length || "empty"), tooltip: `${(entry.rows?.map(r => r.name) || entry.variables || []).filter(Boolean).slice(0, 20).join("\n") || "no variables yet"}`,
       command: { command: "tiaScl.openMonitor", title: "Open", arguments: [name, { [what]: n }] } });
     const add = (what, label, icon) => Object.assign(new vscode.TreeItem(label), { id: `monitor:${name}:add:${what}`, iconPath: new vscode.ThemeIcon(icon), description: "none: click to make one",

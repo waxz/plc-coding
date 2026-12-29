@@ -79,8 +79,18 @@ async function check() {
     // ---- the project file: two PLCs, one library for both, one for PLC_2 ----
     const made = await good("tiaScl.projectSetup", true);
     assert.deepStrictEqual(made.plcs.map(p => p.name), ["PLC_1", "PLC_2"]);
-    await good("tiaScl.addLibrary", path.join(link, "shared", "pumps"));
-    await good("tiaScl.addLibrary", path.join(link, "shared", "valves"), "PLC_2");
+    const added = await good("tiaScl.addLibrary", path.join(link, "shared", "pumps"));
+    assert.deepStrictEqual(added.libraries.map(l => l.blocks), [[]], "known, and imported by nobody");
+    for (let n = 0; n < 40 && w.tabGroups.activeTabGroup.activeTab?.label !== "Shared Libraries"; n++) await wait(100);
+    assert.strictEqual(w.tabGroups.activeTabGroup.activeTab?.label, "Shared Libraries");
+    await good("tiaScl.addLibrary", path.join(link, "shared", "valves"));
+    const shared = (await good("tiaScl.libraries", { plc: "PLC_2" })).libraries, called = name => shared.find(l => l.name === name).reference;
+    assert.deepStrictEqual(shared.map(l => [l.name, l.blocks.map(b => b.name)]), [["pumps", ["AddOne"]], ["valves", ["OpenIt"]]]);
+    const ours = path.join(path.dirname(path.dirname(__dirname)), "workbench", "library", "tcp", "TcpClient.scl");
+    assert.match((await run("tiaScl.deleteSource", { path: ours })).failed, /comes with PLC Proof/);
+    said.splice(0);
+    await good("tiaScl.importBlocks", called("pumps"), { PLC_1: ["AddOne"], PLC_2: ["AddOne"] });
+    await good("tiaScl.importBlocks", called("valves"), { PLC_1: [], PLC_2: ["OpenIt"] });
     await good("tiaScl.plcAddress", { plc: "PLC_1" }, "192.168.0.1");
     const imported = await good("tiaScl.importProject", PROJECT);  // pulls both PLCs, and their hardware and commissioning files
     assert.ok(imported.pulled.added.some(f => f.includes("PLC_2/")), JSON.stringify(imported));
@@ -121,6 +131,64 @@ async function check() {
     await good("tiaScl.editTest", testRow("PLC_2/second.txt"));
     assert.ok(w.activeTextEditor.document.uri.fsPath.endsWith(path.join("tests", "PLC_2", "second.txt")));
 
+    // ---- make, rename and delete: tests, sources, watch tables; a warning is answered with yes here only ----
+    {
+      const declines = w.showWarningMessage, yes = [];
+      w.showWarningMessage = async (text, options, button) => { yes.push(`${text}\n${options?.detail}`); return button; };
+      const look = async trail => (await rows()).find(r => r.trail.join("/") === trail), there = (...parts) => fs.existsSync(path.join(root, ...parts));
+      const text = (...parts) => fs.readFileSync(path.join(root, ...parts), "utf8");
+      const V = "Verify with PLC Proof/Tests/";
+      await good("tiaScl.addPlc", "PLC_9", "192.168.0.9");
+      let nine = await look(V + "PLC_9");
+      assert.strictEqual(nine.item.contextValue, "softplcTestsNone-folder");
+      await good("tiaScl.newTestFolder", nine.node);
+      nine = await look(V + "PLC_9");
+      assert.ok(there("tests", "PLC_9") && nine.item.contextValue === "softplcTestsNone");
+      await good("tiaScl.newTest", nine.node, "start");
+      const start = await look(V + "PLC_9/start.txt");
+      assert.ok(start && w.activeTextEditor.document.uri.fsPath.endsWith("start.txt"));
+      await good("tiaScl.renameTest", start.node, "begin");
+      assert.ok(there("tests", "PLC_9", "begin.txt") && !there("tests", "PLC_9", "start.txt") && w.activeTextEditor.document.uri.fsPath.endsWith("begin.txt"));
+      await good("tiaScl.deleteTest", (await look(V + "PLC_9/begin.txt")).node);
+      assert.ok(!there("tests", "PLC_9", "begin.txt"), "deleted: " + yes.join(" | "));
+      assert.match(yes.at(-1), /Delete the test begin.txt/);
+      assert.ok(!vscode.window.tabGroups.all.flatMap(g => g.tabs).some(t => t.label === "begin.txt"), "its tab");
+
+      const P = "Project/PLC_9/", nineAt = path.join(root, "tia-source", "PLC_9");
+      write("line/tia-source/PLC_9/blocks/Twice.scl", fc("Twice"));
+      write("line/tia-source/PLC_9/blocks/User.scl", fc("User").replace("#x + 1", '"Twice"(x := #x)'));
+      write("line/tia-source/PLC_9/monitor/watch.monitor.json", JSON.stringify({ version: 1, span: 60, tables: [{ name: "A", rows: [{ name: '"Twice".x' }] }, { name: "B", rows: [] }], trends: [{ name: "T", variables: [] }] }));
+      const twice = await good("tiaScl.renameSource", (await look(P + "Program blocks/Twice.scl")).node, "Double");
+      assert.strictEqual(twice.uses, 2);
+      assert.ok(!there("tia-source", "PLC_9", "blocks", "Twice.scl") && /^FUNCTION "Double"[^]*#Double := /.test(text("tia-source", "PLC_9", "blocks", "Double.scl")));
+      assert.ok(text("tia-source", "PLC_9", "blocks", "User.scl").includes('"Double"(x := #x)'));
+      assert.match((await run("tiaScl.renameSource", (await look(P + "Program blocks/Double.scl")).node, "User")).failed, /taken by the FC in User.scl/);
+      await good("tiaScl.deleteSource", (await look(P + "Program blocks/Double.scl")).node);
+      assert.ok(!there("tia-source", "PLC_9", "blocks", "Double.scl") && /STILL USED in .*User.scl/.test(yes.at(-1)), yes.at(-1));
+      const table = await look(P + "PLC tags/Default tag table.xml");
+      if (table) assert.ok(/-default$/.test(table.item.contextValue) && /nobody rename or delete/.test((await run("tiaScl.deleteSource", table.node)).failed));
+
+      await good("tiaScl.openMonitor", "PLC_9");
+      await wait(1500);
+      await good("tiaScl.renameWatch", (await look(P + "Monitor/B")).node, "Pumps");
+      assert.match((await run("tiaScl.renameWatch", (await look(P + "Monitor/A")).node, "pumps")).failed, /with this name/);
+      await good("tiaScl.deleteWatch", (await look(P + "Monitor/A")).node);
+      await wait(1000);  // an open page doesn't bring it back
+      assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(nineAt, "monitor", "watch.monitor.json"), "utf8")).tables.map(t => t.name), ["Pumps"]);
+      assert.ok(await look(P + "Monitor/Pumps") && !await look(P + "Monitor/A"));
+      await run("workbench.action.closeAllEditors");
+      w.showWarningMessage = declines;
+      // the rest of this file knows two PLCs
+      const project = JSON.parse(text("plc-project.json"));
+      project.plcs = project.plcs.filter(p => p.name !== "PLC_9");
+      write("line/plc-project.json", JSON.stringify(project, null, 2));
+      fs.rmSync(nineAt, { recursive: true });
+      fs.rmSync(path.join(root, "tests", "PLC_9"), { recursive: true });
+      await wait(1500);
+      for (let n = said.length - 1; n >= 0; n--) if (/^error: .*(taken by the FC in User|nobody rename or delete|with this name)/.test(said[n])) said.splice(n, 1);
+      all = await rows();
+    }
+
     // ---- to the AI chat: files and folders of the project, nothing else ----
     const rowOf = trail => all.find(r => r.trail.join("/") === trail).node;
     await good("tiaScl.chatAdd", rowOf("Project/PLC_1/Program blocks/Motor.scl"));
@@ -148,7 +216,8 @@ async function check() {
     await good("tiaScl.softplcOff", { plc: "PLC_2" });
     assert.match(await simulated("PLC_2"), /^off :14942/);
     said.splice(expected);  // the four refusals above are what was wanted
-    assert.ok(all.some(r => r.trail.join("/") === "Project/PLC_2/valves/OpenIt.scl"), "the library of one PLC");
+    assert.ok(all.some(r => r.trail.join("/") === "Project/PLC_2/Libraries/valves/OpenIt.scl"), "the library of one PLC");
+    assert.ok(!all.some(r => r.trail.join("/") === "Project/PLC_1/Libraries/valves"), "not imported there");
 
     // the Monitor has its watch tables and trends, and TIA's own; a block has the ladder view and its values
     const under = async () => (await rows()).filter(r => r.trail.join("/").startsWith("Project/PLC_1/Monitor/")).map(r => r.label);
@@ -190,7 +259,7 @@ async function check() {
     const pressed = new Set(), wrong = [];
     // what a button rightly refuses in this project
     const EXPECTED = [/Push to TIA: .*shared library|Send to TIA Source: .*shared library/,
-      /"AddOne" is not a block of the project/];  // its library was taken away by a button: TIA would refuse it too
+      /"AddOne" is not (a block of the project|imported)/];  // its library was taken away by a button: TIA would refuse it too
     const sources = () => fs.readdirSync(path.join(root, "tia-source"), { recursive: true }).map(f => path.join(root, "tia-source", f)).filter(f => fs.statSync(f).isFile());
     const press = async (name, args, where) => {
       const from = said.length, at = Date.now(), before = new Set(sources());

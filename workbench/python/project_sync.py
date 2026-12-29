@@ -137,7 +137,7 @@ class Folder:
             for library in plcs.libraries_of(self.root / self.source / folder) or []:
                 if not library["path"].is_dir():
                     raise ValueError(f"the library {library['reference']} is not there ({library['path']}): see {plcs.PROJECT}")
-                for file in sorted(library["path"].rglob("*")):
+                for file in sorted(library["path"].rglob("*") if library["blocks"] is None else plcs.files_of(library)):
                     inner = file.relative_to(library["path"]).as_posix()
                     if file.is_file() and pushable(inner):
                         self.linked[f"{self.of(name)}{LINK}/{library['name']}/{inner}"] = file

@@ -141,6 +141,55 @@ class Libraries(unittest.TestCase):
             Cpu(program.load(relative)).start()
             self.assertEqual(plc["name"] == "south", "TCP_PARSER" in program.load(plc["folder"]).blocks)
 
+    def test_only_the_chosen_blocks(self):
+        """A PLC gets the blocks chosen for it and what they need; the rest of the library is not there for anybody."""
+        from project_sync import Folder
+        from softplc import instance, program
+        self.write("shared/pumps/Twice.scl", fc("Twice", '\n    #Twice := "AddOne"(x := #x); // "Broken"'))
+        self.write("shared/pumps/Broken.scl", fc("Broken", "\n    #nothing := 1;"))
+        self.write("line/PLC_1/Main.scl", main("Twice"))
+        plcs.create(self.root)
+        pumps = "../shared/pumps"
+        found = plcs.add_library(self.root, self.top / "shared" / "pumps", known=True)
+        self.assertEqual([{"path": pumps, "blocks": []}], found["libraries"])
+        self.assertEqual([], plcs.libraries_of(self.root / "PLC_1"))
+        self.assertEqual({"MAIN"}, set(program.load(self.root / "PLC_1").blocks))
+        self.assertEqual(['"Twice" is not imported: it is in the library pumps. Choose it for PLC_1 under Shared libraries',
+                          '"AddOne" is not imported: it is in the library pumps. Choose it for PLC_2 under Shared libraries'],
+                         [f["message"] for f in audit([self.root])["findings"]])  # Broken, which no PLC has, is not looked at
+        found = plcs.set_library(self.root, pumps, {"PLC_1": ["twice"], "PLC_2": ["AddOne"]})
+        self.assertEqual([[{"path": pumps, "blocks": [n]}] for n in ("Twice", "AddOne")], [p["libraries"] for p in found["plcs"]])
+        self.assertEqual([], self.errors())
+        self.assertEqual({"MAIN", "TWICE", "ADDONE"}, set(program.load(self.root / "PLC_1").blocks))
+        self.assertEqual({"MAIN", "ADDONE"}, set(program.load(self.root / "PLC_2").blocks))
+        self.assertEqual(["PLC_1/@library/pumps/AddOne.scl", "PLC_1/@library/pumps/Twice.scl", "PLC_2/@library/pumps/AddOne.scl"], sorted(Folder(self.root).linked))
+        self.assertEqual(3, instance.deploy(self.root, "PLC_1")["files"])
+        seen = Workspace([self.root]).symbols(self.root / "PLC_2" / "Main.scl").blocks
+        self.assertTrue("ADDONE" in seen and "TWICE" not in seen)
+        shown = plcs.overview(self.root)["libraries"]
+        self.assertEqual([{"PLC_1": ["Twice"], "PLC_2": ["AddOne"]}], [library["picks"] for library in shown])
+        self.assertEqual([("AddOne", "FC", []), ("Broken", "FC", []), ("Twice", "FC", ["AddOne"])], [(b["name"], b["kind"], b["needs"]) for b in shown[0]["blocks"]])
+        with self.assertRaisesRegex(ValueError, "has no Nothing"):
+            plcs.set_library(self.root, pumps, {"PLC_1": ["Nothing"]})
+        (self.top / "shared/pumps/Twice.scl").rename(self.top / "gone.txt")
+        self.assertIn('PLC_1 imports "Twice", and the library pumps has no such block', [f["message"] for f in audit([self.root])["findings"]])
+        plcs.set_library(self.root, pumps, {"PLC_1": [], "PLC_2": []})
+        self.assertEqual([("../shared/pumps", None)], [(f["reference"], f["plc"]) for f in plcs.libraries(self.root)])  # still known
+        self.assertNotIn("libraries", plcs.remove_library(self.root, pumps, everywhere=True))
+        (self.top / "gone.txt").rename(self.top / "shared/pumps/Twice.scl")
+        # what every PLC had whole is chosen for each of them
+        plcs.add_library(self.root, self.top / "shared" / "pumps")
+        with self.assertRaisesRegex(ValueError, "say what PLC_2 gets"):
+            plcs.set_library(self.root, pumps, {"PLC_1": ["Twice"]})
+        found = plcs.set_library(self.root, pumps, {"PLC_1": ["Twice"], "PLC_2": []})
+        self.assertNotIn("libraries", found)
+        self.assertNotIn("libraries", found["plcs"][1])
+
+    def test_the_editor_counts_the_same_files(self):  # vscode/test/project.js has the same
+        folder = plcs.library_path(self.root, "library:tcpstd")
+        found = plcs.files_of({"path": folder, "blocks": ["Tcp_GetDWord"]})
+        self.assertEqual(["Tcp_GetDWord.scl", "Tcp_typeBuffer.udt"], [f.name for f in found])
+
     def test_address(self):
         plcs.create(self.root)
         plcs.set_address(self.root, "PLC_2", "192.168.0.2")

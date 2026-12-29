@@ -3,6 +3,7 @@
 "use strict";
 const fs = require("fs");
 const path = require("path");
+const blocks = require("./blocks");
 
 const SOURCE = "tia-source";
 const json = file => { try { return JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "")); } catch { return null; } };
@@ -52,24 +53,62 @@ const OWN = "library:";
 let ownLibrary = () => undefined;  // plc-coding's own library folder; set by the extension
 const setLibrary = get => { ownLibrary = get; };
 
-// [{reference, name, path, plc: undefined for every PLC, there}]
+// [{reference, name, path, plc: undefined for every PLC, there, blocks: the chosen ones, undefined for all}]
 function libraries(root) {
   const own = root && json(path.join(root, "plc-project.json"));
   if (!own) return [];
   const found = [], names = new Set();
-  const list = value => Array.isArray(value) ? value.filter(r => typeof r === "string" && r.trim()) : [];
+  const list = value => Array.isArray(value) ? value.map(r => typeof r === "string" ? { path: r } : { path: r?.path, blocks: r?.blocks || [] }).filter(r => typeof r.path === "string" && r.path.trim()) : [];
   for (const [plc, listed] of [[undefined, list(own.libraries)], ...(own.plcs || []).map(p => [p.name, list(p.libraries)])]) {
-    for (const reference of listed) {
+    for (const { path: reference, blocks: picked } of listed) {
       const at = reference.startsWith(OWN) ? path.join(ownLibrary() || path.join(root, "library"), reference.slice(OWN.length)) : path.resolve(root, reference);
       const seen = found.find(f => f.path === at)?.name, base = path.basename(at);
       let name = seen || base;
       for (let n = 2; !seen && names.has(name.toLowerCase()); n++) name = `${base}~${n}`;
       names.add(name.toLowerCase());
-      found.push({ reference, name, path: at, plc, there: fs.existsSync(at) });
+      found.push({ reference, name, path: at, plc, there: fs.existsSync(at), blocks: picked });
     }
   }
   return found;
 }
+
+// What one PLC has of the libraries: [{..., blocks, every: it is listed for every PLC}], one entry for each
+function librariesOf(root, plc) {
+  const found = new Map();
+  for (const one of libraries(root).filter(l => !l.plc || l.plc === plc)) {
+    const before = found.get(one.path);
+    found.set(one.path, { ...one, every: !one.plc && !before, blocks: !before ? one.blocks : one.blocks && before.blocks && [...before.blocks, ...one.blocks] });
+  }
+  return [...found.values()].filter(l => !l.blocks || l.blocks.length);
+}
+
+const texts = new Map();  // library file -> {at, uses: the names in it, in lower case}
+function usesOf(file) {
+  const { mtimeMs, size } = fs.statSync(file), at = `${mtimeMs}:${size}`;
+  if (texts.get(file)?.at !== at) {
+    let text = fs.readFileSync(file, "utf8");
+    const xml = /\.xml$/i.test(file);
+    if (!xml) text = text.replace(/\(\*[\s\S]*?\*\)|\(\/\*[\s\S]*?\*\/\)|\/\/[^\n]*|'(?:\$.|[^'\n$])*'/g, " ");
+    texts.set(file, { at, uses: new Set([...text.matchAll(xml ? /"([^"<>&]+)"|&quot;([^&<>]+)&quot;|<InstanceOfName>([^<]+)</g : /(?<![.#])"([^"\n]+)"|(?<![\w.#"])([A-Za-z_]\w*)/g)].map(m => (m[1] || m[2] || m[3]).toLowerCase())) });
+  }
+  return texts.get(file).uses;
+}
+// The files that belong to the PLC of a library it has some blocks of: these and what they need, in turn (files_of in plcs.py)
+// -> [{path, block name, needed: not chosen itself}]
+function filesOf(library) {
+  const holder = new Map(blocks.under(library.path, new Set(["node_modules", "backups", "__pycache__"])).map(b => [b.name.toLowerCase(), b.file]));
+  const chosen = new Set(library.blocks.map(n => holder.get(n.toLowerCase())).filter(Boolean)), every = new Set(), waiting = [...chosen];
+  while (waiting.length) {
+    const file = waiting.pop();
+    if (every.has(file)) continue;
+    every.add(file);
+    for (const use of usesOf(file)) if (holder.has(use)) waiting.push(holder.get(use));
+  }
+  return [...every].sort().map(file => ({ path: file, needed: !chosen.has(file) }));
+}
+// the PLCs that have a library's file
+const isOwn = file => !!ownLibrary() && inside(ownLibrary(), file);  // one that comes with PLC Proof: not the project's to change
+const usersOf = (root, file) => read(root).plcs.filter(p => librariesOf(root, p.name).some(l => inside(l.path, file) && (!l.blocks || filesOf(l).some(f => f.path === file))));
 
 // The file behind a path of the sync record: <source>/<PLC>/@library/<name>/... is only a name for a library's file.
 function real(root, relative) {
@@ -112,4 +151,4 @@ function plcOf(root, file) {
   return plcs.find(p => inside(p.folder, file) || inside(real(p.folder), real(file)));
 }
 
-module.exports = { SOURCE, use, folder, read, strays, plcOf, inside, libraries, setLibrary, real, respell };
+module.exports = { SOURCE, use, folder, read, strays, plcOf, inside, libraries, librariesOf, filesOf, usersOf, isOwn, setLibrary, real, respell };
