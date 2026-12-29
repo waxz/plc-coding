@@ -2,7 +2,10 @@
 
     python -I vscode_bridge.py lsp
     python -I vscode_bridge.py interfaces                       (network adapters of this PC)
-    python -I vscode_bridge.py bridge-status                    (token set? bridge answering?; with PLC_BRIDGE_URL)
+    python -I vscode_bridge.py bridge-status                    (token set? bridge answering? who has the turn?; with PLC_BRIDGE_URL)
+    python -I vscode_bridge.py bridge-login --user NAME         (its password as one line on stdin; keeps the login, not the password)
+    python -I vscode_bridge.py bridge-logout
+    python -I vscode_bridge.py bridge-activity                  (who did what, and whether that log is intact)
     python -I vscode_bridge.py projects                         (TIA projects on the bridge's PC; with PLC_BRIDGE_URL)
     python -I vscode_bridge.py monitor [--address IP]           (PLC state and confirmations, until stdin closes)
     python -I vscode_bridge.py settings-pull --project P --root DIR   (tia-settings.json: the PLC's writable settings)
@@ -172,7 +175,7 @@ def run(arguments, say):
         url = os.environ.get("PLC_BRIDGE_URL", "").strip()
         if url:  # the network to scan is the TIA PC's: ask its bridge
             from bridge.client import HttpTia
-            with HttpTia(url, keep_lease=True) as tia:
+            with HttpTia(url, keep_lease=True, lease=False) as tia:  # looking takes nobody's turn
                 if arguments.command == "interfaces":
                     return {"interfaces": tia.plc_adapters()}
                 return tia.plc_scan(arguments.interface)
@@ -185,6 +188,10 @@ def run(arguments, say):
         return scan.scan(arguments.interface)
     if arguments.command == "plc":
         if os.environ.get("PLC_BRIDGE_URL", "").strip():  # the simulators run on the TIA PC
+            if arguments.action == "list":  # looking takes nobody's turn
+                from bridge.client import HttpTia
+                with HttpTia(os.environ["PLC_BRIDGE_URL"].strip(), keep_lease=True, lease=False) as tia:
+                    return {"instances": tia.plc_instances()}
             from tia import bridge_session
             tia = bridge_session()
             try:
@@ -193,8 +200,9 @@ def run(arguments, say):
                 tia.close()
         return {"instances": plcsim(arguments.action, arguments.name)}
     if arguments.command == "projects":
-        from tia import bridge_session
-        tia = bridge_session()
+        from bridge.client import HttpTia
+        from tia import bridge_url
+        tia = HttpTia(bridge_url(), keep_lease=True, lease=False)
         try:
             return {"projects": tia.projects(), "bridge": os.environ.get("PLC_BRIDGE_URL", "")}
         finally:
@@ -629,6 +637,9 @@ def parser():
     commands.add_parser("lsp")
     commands.add_parser("interfaces")
     commands.add_parser("projects")
+    commands.add_parser("bridge-login").add_argument("--user", required=True)
+    commands.add_parser("bridge-logout")
+    commands.add_parser("bridge-activity")
     commands.add_parser("bridge-status")  # is the token set, does the bridge answer (PLC_BRIDGE_URL)
     commands.add_parser("scan").add_argument("--interface", required=True)
     command = commands.add_parser("plc")
@@ -768,6 +779,18 @@ def main(argv):
 
     def emit(**message):
         print(json.dumps(message), flush=True)  # ASCII only, so no console code page can spoil it
+
+    if arguments.command in ("bridge-login", "bridge-logout", "bridge-activity"):
+        from bridge import __main__ as client
+        url = os.environ.get("PLC_BRIDGE_URL", "")
+        try:
+            emit(result={"ended": client.sign_out(url)} if arguments.command == "bridge-logout" else
+                 client.activity(url) if arguments.command == "bridge-activity" else
+                 {"user": client.sign_in(url, arguments.user, sys.stdin.buffer.readline().decode("utf-8").rstrip("\r\n"))})
+            return 0
+        except (ValueError, OSError, client.credentials.CredentialsError) as error:
+            emit(error=str(error))
+            return 1
 
     if arguments.command == "bridge-status":
         from bridge.__main__ import status

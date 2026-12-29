@@ -42,24 +42,35 @@ Then reload the editor window: **Developer: Reload Window**. Both scripts find P
 
 ## Log in to the bridge (the token)
 
-Only when `tiaScl.bridge` is set ([which to use](#where-tia-portal-runs-on-this-machine-or-through-the-bridge)); with it empty, no token is needed. Log in once for each bridge URL, on the machine where the editor's extension runs.
+Only when `tiaScl.bridge` is set ([which to use](#where-tia-portal-runs-on-this-machine-or-through-the-bridge)); with it empty, no login is needed. Log in once for each bridge URL, on the machine where the editor's extension runs.
 
 1. **Set the URL:** **PLC Proof: Set Bridge URL…**, for example `http://localhost:8765` on the TIA PC itself.
-2. **Get the token.** `build-windows.ps1` showed it once. On the TIA PC, this copies it to the clipboard:
+2. **Add yourself as a user,** once, on the TIA PC, from the repository root. It asks for a password of at least 10 characters; the bridge needs no restart:
 
    ```powershell
-   Get-Content $env:LOCALAPPDATA\plc-coding\bridge.token | Set-Clipboard
+   .\scripts\bridge-user.ps1 add anna engineer
    ```
 
-3. **Log in:** click the **Token** row under **TIA PC** in the **TIA Portal** stage of the side bar. A terminal asks for the token; paste it (the input stays hidden; right-click if Ctrl+V does nothing) and press Enter. At the two **CF Access** prompts press Enter, unless the bridge is behind Cloudflare Access.
-4. **Developer: Reload Window.**
+3. **Log in:** click the **Login** row under **TIA PC** in the **TIA Portal** stage of the side bar, choose **User name and password**, and type both. The password is not stored: this machine keeps a login, which ends after 30 days without use, with a new password, or when you log out (the same row).
+
+**Behind Cloudflare Access,** log in with the token once first: its two secrets are asked for there.
+
+**With the bridge's token instead** (for programs, or without users): `build-windows.ps1` showed it once. On the TIA PC, this copies it to the clipboard:
+
+```powershell
+Get-Content $env:LOCALAPPDATA\plc-coding\bridge.token | Set-Clipboard
+```
+
+Click **Login**, choose **Bridge token…**, and paste it in the terminal (the input stays hidden; right-click if Ctrl+V does nothing). At the two **CF Access** prompts press Enter, unless the bridge is behind Cloudflare Access.
 
 The same from a terminal, in `workbench/python` (`py` on Windows, `python3` elsewhere):
 
 ```
-python -m bridge login  http://localhost:8765     # store or replace the secrets
-python -m bridge check  http://localhost:8765     # test them
-python -m bridge forget http://localhost:8765     # remove them
+python -m bridge login  http://localhost:8765 --user anna     # asks for the password
+python -m bridge logout http://localhost:8765
+python -m bridge login  http://localhost:8765                 # the token: store or replace the secrets
+python -m bridge check  http://localhost:8765                 # test them, and see who has the turn
+python -m bridge forget http://localhost:8765                 # remove them
 ```
 
 | Where the token is | |
@@ -70,8 +81,32 @@ python -m bridge forget http://localhost:8765     # remove them
 | Instead of the file | the environment variable `PLC_BRIDGE_TOKEN` (it wins over the file) |
 
 - `localhost` and `127.0.0.1` count as two bridges: log in with the URL the setting has.
+- **Who may log in,** on the TIA PC: `.\scripts\bridge-user.ps1 list`, `… role <name> <role>`, `… add <name>` again for a new password, `… remove <name>`. A new role counts from the next request on; a new password or a removal ends that user's logins. After 5 wrong passwords the bridge refuses that name for 30 s, then longer each time.
 - **A new token** (the old one stops working when the bridge restarts): `.\workbench\build-windows.ps1 -SkipTests -RotateToken`, restart the bridge, log in again.
 - Keep the token out of the repository, chats and shared shell histories.
+
+### Who may do what
+
+The bridge checks this for every request, whatever the editor, a script or an AI assistant sends:
+
+| | viewer | engineer | commissioner |
+|---|---|---|---|
+| Read projects, sources, simulators, a PLC's state and values; pull; compare files | yes | yes | yes |
+| Change, compile, save, back up or make TIA projects; upload from a PLC; compare with a PLC | no | yes | yes |
+| Load and write simulators (PLCSIM), start and stop them; scan a simulator's network | no | yes | yes |
+| Load and write **real** PLCs; scan a real network | no | no | yes |
+| Confirm from the editor, where the bridge allows that | no | for simulators | yes |
+| See the activity log | no | yes | yes |
+
+- A role is what a user may ask for. The confirmation by a person comes after it and stays as it is; the window on the TIA PC now says who asks.
+- **The bridge's token** names no person and has the role commissioner, so that existing scripts go on. To make everybody who changes something log in, start the bridge with `-TokenRole viewer`.
+- Whoever sits at the TIA PC with that Windows account can change the users and the log's files: the roles are for what comes over the bridge.
+
+### Who did what
+
+Click **Activity** under **TIA PC** (or **PLC Proof: Show Bridge Activity**, or `python -m bridge activity <url>`). The bridge logs each login, each change with its result, each confirmation and by whom, each refusal, and which projects were read. A file that was sent is logged as its SHA-256; passwords, tokens and codes are not logged. What cannot be logged is not done.
+
+**Checking the log:** each entry carries the SHA-256 of the one before, so a changed or removed entry shows. This machine also keeps the last entry it saw, and looks for it the next time: a log that was cut or written anew on the TIA PC shows here, from the first look on. On the TIA PC, in `workbench\python`: `py -m bridge.activity verify`. The files are `%LOCALAPPDATA%\plc-coding\activity\activity-<month>.jsonl`; they are not deleted by themselves.
 
 ## What it does
 
@@ -470,13 +505,16 @@ The **TIA PC** row of the **TIA Portal** stage shows which applies; open it and 
 
 | Row | Green | Red | Yellow |
 |---|---|---|---|
-| **Token** | stored and accepted | not set, or refused by the bridge | stored, but the bridge can't be asked |
+| **Login** | who is logged in and the role, or "with the bridge's token" | not logged in, or refused by the bridge | stored, but the bridge can't be asked |
 | **Connection** | the bridge answers | it doesn't (not running, tunnel down) | still checking |
+| **TIA turn** | | | another program has it |
 
-Click **Token** to log in, **Connection** to check. Or run these from the command palette:
+**TIA turn** says who has the turn at TIA Portal, which serves one program at a time: *free*, *this window*, or the program, such as `PLC Proof 0.46.0 #3fa1c2 on TIA-PC (bridge-test), user anna` or `python plcc push #81b0aa on LAPTOP`. The number after `#` is one editor window, or one run of a Python program. While another has it, the **TIA PC** row says "in use by …"; compile, push and the like then fail with the same words. The projects, the simulators, the network scan and the PLC's state can still be read.
+
+Click **Login** to log in or out, **Connection** or **TIA turn** to check, and to see when an unused turn ends. Or run these from the command palette:
 - **PLC Proof: Set Bridge URL…:** empty means TIA Portal on this machine. A window reload applies the change.
-- **PLC Proof: Log In to Bridge…:** opens a terminal running `python -m bridge login <url>`, closing the one an earlier click opened (so don't start the bridge in it). The secrets are typed there, not in the editor, and kept in a credentials file ([where](#log-in-to-the-bridge-the-token)).
-- **PLC Proof: Check Bridge Connection:** a message says whether the bridge answers and takes the token. `python -m bridge check <url>` in a terminal says more, about Cloudflare Access and the tunnel.
+- **PLC Proof: Log In to Bridge…:** with a user name and password, or with the token. For the token it opens a terminal running `python -m bridge login <url>`, closing the one an earlier click opened (so don't start the bridge in it). What is kept goes to a credentials file ([where](#log-in-to-the-bridge-the-token)).
+- **PLC Proof: Check Bridge Connection:** a message says whether the bridge answers, who is logged in, and who has the turn. `python -m bridge check <url>` in a terminal says more, about Cloudflare Access and the tunnel.
 
 Through the bridge, every button works on the PC:
 

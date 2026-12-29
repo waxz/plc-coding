@@ -116,7 +116,8 @@ class ApprovalBoard:
             raise ValueError("remote approval with totp needs a secret (python -m bridge.totp new <file>)")
         self.desktop, self.mode, self.secret, self.log = desktop, mode, secret, log
         self.pending = {}
-        self._changed = threading.Condition()
+        self.decided = lambda request, allowed, by: None  # the bridge's log of who did what
+        self._changed, self._deciding = threading.Condition(), threading.Lock()
         self._used_steps = set()
         self._wrong, self._locked_until = 0, 0.0
 
@@ -148,9 +149,18 @@ class ApprovalBoard:
         return entry["decision"]
 
     def _decide(self, entry, decision, by, why=None):
+        with self._deciding:  # the PC's window and the editor may answer at the same moment: one of them counts
+            return self._decide_once(entry, decision, by, why)
+
+    def _decide_once(self, entry, decision, by, why):
         if entry["event"].is_set():
             return False
         entry.update(decision=decision, by=by, why=why or f"denied in {by}")
+        try:
+            self.decided(entry["request"], bool(decision), by)
+        except OSError as error:  # what cannot be logged does not happen
+            entry.update(decision=None, why=f"the activity log cannot be written: {error}")
+            decision = None
         entry["event"].set()
         verdict = "ALLOWED" if decision else "denied"
         self.log(f"approval {entry['id']}: {verdict} in {by}: {entry['request'].get('action')} "
@@ -482,6 +492,10 @@ def _same(actual, expected):
     return str(actual), str(expected)
 
 
+def _asked(by):
+    return ["", f"asked by:  {by}"] if by else []
+
+
 # ---- the service the bridge calls ----
 
 @dataclass
@@ -537,7 +551,7 @@ class PlcService:
         except Exception:  # noqa: BLE001 - unknown counts as real
             return "real"
 
-    def net_scan(self, subnet, ports=None, rate=20.0):
+    def net_scan(self, subnet, ports=None, rate=20.0, may=lambda kind: None, by=""):
         """Devices on a subnet (netdiag/scan.py: ping, a TCP connect to industrial ports, slowly). Active: on
         a real network a person confirms first, as for a write."""
         import sys
@@ -548,11 +562,12 @@ class PlcService:
         rate = max(1.0, min(float(rate or 20), 100.0))
         chosen = sorted(int(p) for p in (ports or netscan.PORTS))
         kind = self._network_kind(subnet)
+        may(kind)
         if self.needs_person(kind):
             command = "\n".join([f"network scan of {subnet}: {len(targets)} addresses",
                                   f"  ping, then a TCP connect (opened and closed at once) to ports {', '.join(map(str, chosen))}",
                                   f"  at most {rate:g} probes per second, 8 at a time; nothing else is sent",
-                                  "", "Some older devices misbehave when scanned: allow it only where that is acceptable."])
+                                  "", "Some older devices misbehave when scanned: allow it only where that is acceptable.", *_asked(by)])
             self.approver.ask({"action": "scan", "address": subnet, "protocol": "ping+tcp",
                                "target": "PLCSIM network" if kind == "plcsim" else "real network",
                                "values": f"{len(targets)} addresses, ports {chosen}", "command": command})
@@ -688,6 +703,11 @@ class PlcService:
             self.connections[key] = Connection(protocol, address, kind, link)
         return {"id": key, "kind": kind, "protocol": protocol, "address": address}
 
+    def kind_of(self, key):
+        """"plcsim" or "real" for a connection, None for one that isn't there."""
+        found = self.connections.get(key)
+        return found and found.kind
+
     def address_of(self, key):
         """The address a connection goes to, None for one that isn't there."""
         found = self.connections.get(key)
@@ -714,7 +734,7 @@ class PlcService:
     def _what(kind):
         return "PLCSIM simulator" if kind == "plcsim" else "real PLC"
 
-    def _may_write(self, connection, what):
+    def _may_write(self, connection, what, by=""):
         if not self.needs_person(connection.kind) or connection.granted_until > time.monotonic():
             return
         try:  # what the PLC holds now, so the person sees the change, not only the new value
@@ -724,24 +744,25 @@ class PlcService:
         lines = [f"{connection.protocol} write to {connection.address}:"]
         lines += [f"  {tag}: {json.dumps(now.get(tag, '?'))} -> {json.dumps(value)}" for tag, value in what.items()]
         decision = self.approver.ask({"action": "write", "address": connection.address, "protocol": connection.protocol,
-                                      "target": self._what(connection.kind), "values": what, "command": "\n".join(lines)})
+                                      "target": self._what(connection.kind), "values": what, "command": "\n".join(lines + _asked(by))})
         if decision.get("scope") == "session":
             connection.granted_until = time.monotonic() + 60 * decision.get("minutes", 10)
 
-    def write(self, key, values):
+    def write(self, key, values, by=""):
+        """by: who asks, for the person who confirms."""
         connection = self._get(key)
-        self._may_write(connection, values)
+        self._may_write(connection, values, by)
         connection.link.write(dict(values))
         return {"written": list(values)}
 
-    def run(self, key, script):
+    def run(self, key, script, by=""):
         connection = self._get(key)
         steps = parse_script(script)
         sets = [f"{s['name']} = {s['value']}" for s in steps if s["kind"] == "set"]  # every write, in order
         if sets and self.needs_person(connection.kind) and connection.granted_until <= time.monotonic():
             command = "\n".join([f"{connection.protocol} test script on {connection.address}; it writes:"] +
                                 [f"  line {s['line']}: {s['name']} = {json.dumps(s['value'])}" for s in steps if s["kind"] == "set"] +
-                                ["", "the whole script:"] + [f"  {s['line']:>3}  {s['text']}" for s in steps])
+                                ["", "the whole script:"] + [f"  {s['line']:>3}  {s['text']}" for s in steps] + _asked(by))
             decision = self.approver.ask({"action": "write", "address": connection.address, "protocol": connection.protocol,
                                           "target": self._what(connection.kind),
                                           "values": "a test script writing " + ", ".join(sets), "command": command})
@@ -798,9 +819,11 @@ class PlcService:
             if address in (None, connection.address.lower()):
                 self.disconnect(key)
 
-    def confirm_download(self, details):
-        """Raises Denied unless a person confirms, or the target is PLCSIM and confirm is "real"."""
+    def confirm_download(self, details, may=lambda kind: None):
+        """Raises Denied unless a person confirms, or the target is PLCSIM and confirm is "real". may(kind) raises
+        for a user whose role does not reach that kind of PLC."""
         kind = self.targets.kind(details["address"], details.get("interface"))
+        may(kind)
         if not self.needs_person(kind):
             return "plcsim"
         self.approver.ask({"action": "download", "target": self._what(kind), **details})

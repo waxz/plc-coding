@@ -1,6 +1,9 @@
 """Client-side commands for a bridge:
 
     python -m bridge login  https://tia-pc.example.com     asks for the secrets (not echoed), saves them, checks
+    python -m bridge login  https://... --user anna        with a user name and its password instead of the token
+    python -m bridge logout https://...                    ends that login
+    python -m bridge activity https://... [--last 50]      who did what, and whether that log was changed since the last look
     python -m bridge check  https://tia-pc.example.com     health through Cloudflare Access and the bridge
     python -m bridge forget https://tia-pc.example.com     removes the stored secrets
     python -m bridge instances https://...                 PLCSIM Advanced instances on the PC
@@ -17,34 +20,145 @@ import uuid
 import urllib.error
 import urllib.request
 
-from . import credentials
+from . import credentials, identity
 
 AGENT = "plc-coding-bridge-client/1"
 
 
-def status(url, timeout=5):
-    """For the editor's indicator, without printing: {"token": "missing"|"ok"|"wrong"|"untested",
-    "connected": bool, "detail": why not}. Without a token the bridge answers 401, which still shows it is there."""
-    try:
-        found = credentials.load(url)
-    except credentials.CredentialsError as error:
-        return {"token": "missing", "connected": False, "detail": str(error)}
-    token = found["bridge_token"]
-    headers = {"User-Agent": AGENT}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
+def headers_for(url, token=True):
+    found = credentials.load(url)
+    headers = {"User-Agent": AGENT, "X-Client": identity.header()}
+    if token and found["bridge_token"]:
+        headers["Authorization"] = f"Bearer {found['bridge_token']}"
     if found["cf_access_client_id"]:
         headers["CF-Access-Client-Id"] = found["cf_access_client_id"]
         headers["CF-Access-Client-Secret"] = found["cf_access_client_secret"] or ""
+    return headers
+
+
+def sign_in(url, user, password):
+    """Trades a user name and its password for a login of this machine, and keeps that. ValueError: why not."""
+    request = urllib.request.Request(credentials.key(url) + "/v1/login", method="POST",
+                                     data=json.dumps({"user": user, "password": password}).encode(),
+                                     headers={**headers_for(url, token=False), "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            said = json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        try:
+            why = json.loads(error.read())["error"]
+        except (ValueError, KeyError, TypeError):
+            why = f"HTTP {error.code}" + (": Cloudflare Access refuses this machine; log in once with the token first"
+                                          if error.code == 403 else "")
+        if why == "missing or wrong token":
+            why = "this bridge is older than logins: update it on the TIA PC and restart it"
+        raise ValueError(why) from None
+    except (urllib.error.URLError, OSError) as error:
+        raise ValueError(f"not reachable: {getattr(error, 'reason', error)}{credentials.not_running_hint(url)}") from None
+    credentials.save(url, {"bridge_token": said["token"]}, user=said["user"])
+    return said["user"]
+
+
+def sign_out(url):
+    """Ends the login at the bridge and forgets it here; the Cloudflare Access secrets stay. False: there was none."""
+    if not credentials.user(url):
+        return False
+    try:
+        urllib.request.urlopen(urllib.request.Request(credentials.key(url) + "/v1/logout", method="POST", data=b"{}",
+                                                      headers=headers_for(url)), timeout=20).close()
+    except (urllib.error.URLError, OSError):
+        pass  # unused, it ends by itself; here it is gone in any case
+    kept = {k: v for k, v in credentials.load(url).items() if k != "bridge_token" and v}
+    credentials.forget(url)
+    if kept:
+        credentials.save(url, kept)
+    return True
+
+
+def _seen_file(url):
+    import hashlib
+    return credentials.path().parent / f"seen-{hashlib.sha1(credentials.key(url).encode()).hexdigest()[:12]}.json"
+
+
+def activity(url, last=200, anew=False):
+    """The bridge's log of who did what: {"entries", "problems", "since", "head"}. ValueError: why there is none.
+
+    The last line seen is kept on this machine, and looked for the next time (bridge/activity.py): so a log that was
+    cut or rewritten on the TIA PC shows here. anew: forget that line, after the log was rightly started anew."""
+    from .activity import digest, problems
+
+    def get(query):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(f"{credentials.key(url)}/v1/activity?{query}",
+                                                               headers=headers_for(url)), timeout=30) as response:
+                return json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            try:
+                why = json.loads(error.read())["error"]
+            except (ValueError, KeyError, TypeError):
+                why = f"HTTP {error.code}"
+            raise ValueError("this bridge is older than the activity log: update it on the TIA PC and restart it"
+                             if why in ("not found", "take the lease first (POST /v1/lease)") else why) from None
+        except (urllib.error.URLError, OSError) as error:
+            raise ValueError(f"not reachable: {getattr(error, 'reason', error)}{credentials.not_running_hint(url)}") from None
+
+    def number(line):
+        try:
+            return json.loads(line).get("n")
+        except (ValueError, AttributeError):
+            return None
+
+    try:
+        kept = {} if anew else json.loads(_seen_file(url).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        kept = {}
+    seen = (kept["n"], kept["hash"]) if kept.get("n") else None
+    page = get(f"last={max(1, min(int(last), 500))}")
+    lines, head = page["lines"], page["head"]
+    first = next(filter(None, map(number, lines)), 0)
+    if seen and seen[0] < first:  # everything since the last look
+        lines, at = [], seen[0] - 1
+        while at < head["n"]:
+            more = get(f"since={at}")["lines"]
+            reached = next(filter(None, map(number, reversed(more))), 0)
+            if reached <= at:
+                break
+            lines, at = lines + more, reached
+        first = next(filter(None, map(number, lines)), 0)
+    wrong = problems(lines, "" if first == 1 else None, seen)
+    since = kept.get("since", first)
+    if lines and not wrong:
+        file = _seen_file(url)
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps({"n": number(lines[-1]), "hash": digest(lines[-1]), "since": since}), encoding="utf-8")
+    entries = [json.loads(line) for line in lines if number(line)][-int(last):]
+    return {"entries": entries, "problems": wrong, "since": since, "head": head}
+
+
+def status(url, timeout=5):
+    """For the editor's indicator, without printing: {"token": "missing"|"ok"|"wrong"|"untested", "connected": bool,
+    "detail": why not, "user": whose login it is, "holder": who has the turn (None: free; absent: not known)}.
+    Without a token the bridge answers 401, which still shows it is there."""
+    try:
+        headers, user = headers_for(url), credentials.user(url)
+    except credentials.CredentialsError as error:
+        return {"token": "missing", "connected": False, "detail": str(error)}
+    token = "Authorization" in headers
     unproven = "untested" if token else "missing"
     try:
         with urllib.request.urlopen(urllib.request.Request(credentials.key(url) + "/v1/health", headers=headers),
                                     timeout=timeout) as response:
-            json.loads(response.read())
-        return {"token": "ok" if token else "missing", "connected": True, "detail": ""}
+            said = json.loads(response.read())
+        found = {"token": "ok" if token else "missing", "connected": True, "detail": "", "user": user,
+                 "role": said.get("role", "")}
+        if "holder" in said:
+            found["holder"] = said["holder"]
+        elif "lease" in said:  # an older bridge says only whether, not who
+            found["holder"] = {"text": "somebody; update the bridge to see who"} if said["lease"] else None
+        return found
     except urllib.error.HTTPError as error:
         if error.code == 401 and "missing or wrong token" in error.read().decode("utf-8", "replace"):
-            return {"token": "wrong" if token else "missing", "connected": True, "detail": ""}
+            return {"token": "wrong" if token else "missing", "connected": True, "detail": "", "user": user}
         return {"token": unproven, "connected": False, "detail": f"HTTP {error.code}"}
     except (urllib.error.URLError, OSError, ValueError) as error:
         return {"token": unproven, "connected": False, "detail": str(getattr(error, "reason", error))}
@@ -56,19 +170,19 @@ def check(url):
     if not found["bridge_token"]:
         print(f"no bridge token for {credentials.key(url)}: python -m bridge login {credentials.key(url)}")
         return 2
-    headers = {"Authorization": f"Bearer {found['bridge_token']}", "User-Agent": AGENT}
-    if found["cf_access_client_id"]:
-        headers["CF-Access-Client-Id"] = found["cf_access_client_id"]
-        headers["CF-Access-Client-Secret"] = found["cf_access_client_secret"] or ""
-    request = urllib.request.Request(credentials.key(url) + "/v1/health", headers=headers)
+    request = urllib.request.Request(credentials.key(url) + "/v1/health", headers=headers_for(url))
     try:
         with urllib.request.urlopen(request, timeout=20) as response:
-            print(f"ok: {json.loads(response.read())}")
+            said = json.loads(response.read())
+            holder = said.pop("holder", None)
+            print(f"ok: {said}")
+            print(f"the turn: {holder['text']}; last used {holder['idle']} s ago, free after {holder['free_in']} s without use"
+                  if holder else "the turn: free" if not said.get("lease") else "the turn: taken; this older bridge does not say by whom")
             return 0
     except urllib.error.HTTPError as error:
         body = error.read().decode("utf-8", "replace")
         if error.code == 401 and "missing or wrong token" in body:
-            print("401 from the bridge: the bridge token is wrong (or was rotated)")
+            print("401 from the bridge: the bridge token is wrong (or was rotated), or the login has ended")
         elif error.code == 403 and "Cloudflare Access" in body:
             print("403 from Cloudflare Access: the service token is missing, wrong, or not in the Service Auth policy")
         elif error.code == 403 and "1010" in body:
@@ -86,7 +200,13 @@ def check(url):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m bridge", description=__doc__.split("\n\n")[0])
     actions = parser.add_subparsers(dest="action", required=True)
-    for name in ("login", "check", "forget", "instances", "scan"):
+    actions.add_parser("login").add_argument("--user", help="log in with this user's password instead of the bridge's token")
+    actions.choices["login"].add_argument("url")
+    log = actions.add_parser("activity", help="who did what through the bridge, and whether that log is intact")
+    log.add_argument("url")
+    log.add_argument("--last", type=int, default=50)
+    log.add_argument("--anew", action="store_true", help="the log was rightly started anew: check it from now on")
+    for name in ("logout", "check", "forget", "instances", "scan"):
         actions.add_parser(name).add_argument("url")
     reach = actions.add_parser("reach", help="which PC interfaces reach a PLC (TIA goes online, then offline)")
     reach.add_argument("url")
@@ -143,6 +263,16 @@ def main(argv=None):
             if not sys.stdin.isatty():
                 print("login asks for secrets: run it in a terminal of your own", file=sys.stderr)
                 return 2
+            if arguments.user:
+                try:
+                    print(f"logged in as {sign_in(arguments.url, arguments.user, getpass.getpass('  password: '))}")
+                except ValueError as error:
+                    print(error, file=sys.stderr)
+                    return 1
+                except (KeyboardInterrupt, EOFError):
+                    print("\nlogin cancelled: nothing changed")
+                    return 2
+                return check(arguments.url)
             print(f"Secrets for {credentials.key(arguments.url)} (input is not shown; Enter keeps a stored value)")
             try:
                 values = {
@@ -155,6 +285,22 @@ def main(argv=None):
                 return 2
             print(f"saved to {credentials.save(arguments.url, values)} (readable by you only)")
             return check(arguments.url)
+        if arguments.action == "activity":
+            from .activity import text_of
+            try:
+                found = activity(arguments.url, arguments.last, arguments.anew)
+            except ValueError as error:
+                print(error, file=sys.stderr)
+                return 1
+            print("\n".join(map(text_of, found["entries"])))
+            for problem in found["problems"]:
+                print(f"NOT intact: {problem}", file=sys.stderr)
+            if not found["problems"]:
+                print(f"intact, as far as this machine has seen it: since entry {found['since']}")
+            return 1 if found["problems"] else 0
+        if arguments.action == "logout":
+            print("logged out" if sign_out(arguments.url) else "no login with a user name is stored for it")
+            return 0
         if arguments.action == "check":
             return check(arguments.url)
         return plc_action(arguments)

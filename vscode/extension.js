@@ -13,10 +13,11 @@ const mcptools = require("./mcptools");
 const { Chat, PROMPT } = require("./chat");
 const kilo = require("./kilo");
 const providers = require("./providers");
-const { Sections, Bridge, Monitoring, BridgeProjects, Files, filesUnder, CODE, SKIP } = require("./views");
+const { Sections, Bridge, turnOf, Monitoring, BridgeProjects, Files, filesUnder, CODE, SKIP } = require("./views");
 const projectFiles = require("./project");
 const sourceFolder = root => projectFiles.read(root).sourceFolder;
 const { Status } = require("./status");
+const activity = require("./activity");
 const viewer = require("./viewer");
 const compareView = require("./compare");
 const reports = require("./report");
@@ -47,12 +48,17 @@ function tools() {
   return { folder, bridge, python };
 }
 
+// What this window tells the bridge about itself, through the Python it starts: others then see who has the turn.
+const WINDOW = require("crypto").randomBytes(3).toString("hex");
+const client = () => JSON.stringify({ id: WINDOW, program: `PLC Proof ${require("./package.json").version}`,
+  folder: path.basename(projectFiles.folder() || "") });
+
 // The workspace is never the working directory: Python must not pick up code from it.
 function start(args, env) {
   const { folder, bridge, python } = tools();
   const url = vscode.workspace.getConfiguration("tiaScl").get("bridge") || "";
-  return spawn(python, ["-I", bridge, ...args],
-    { cwd: folder, windowsHide: true, env: { ...proxy.environment(), PLC_BRIDGE_URL: url, PLC_LIBRARY: libraryFolder(), ...env } });
+  return spawn(python, ["-I", bridge, ...args], { cwd: folder, windowsHide: true,
+    env: { ...proxy.environment(), PLC_BRIDGE_URL: url, PLC_CLIENT: client(), PLC_LIBRARY: libraryFolder(), ...env } });
 }
 
 // ---- the language server: only what sclang offers ----
@@ -214,11 +220,51 @@ async function setBridge() {
   await vscode.workspace.getConfiguration("tiaScl").update("bridge", value.trim().replace(/\/$/, ""), vscode.ConfigurationTarget.Global);
 }
 
-// One terminal for the login, however often it is asked for. The one before is closed, not typed into: it may
-// still wait at a hidden prompt, which would take the new command for the token.
-function bridgeLogin() {
+// A user name and its password, or the bridge's own token. The password goes to Python on its standard input, and
+// from there to the bridge: it is on no command line, in no log and in no file.
+async function bridgeLogin() {
   const url = bridgeUrl();
   if (!url) return vscode.window.showWarningMessage("Set the bridge URL first (PLC Proof: Set Bridge URL…).");
+  const now = await bridge(["bridge-status"], () => {}).catch(() => ({}));
+  const ways = [{ id: "user", label: "$(account) User name and password", detail: "a user added on the TIA PC: .\\scripts\\bridge-user.ps1 add <name>" },
+    { id: "token", label: "$(key) Bridge token…", detail: "in a terminal; also for the Cloudflare Access secrets, needed once behind Cloudflare" },
+    ...(now.user ? [{ id: "out", label: `$(sign-out) Log out ${now.user}`, detail: "this machine then needs a new login" }] : [])];
+  const way = await vscode.window.showQuickPick(ways, { title: `Log in to ${url}`, placeHolder: now.user ? `logged in as ${now.user}` : undefined });
+  if (!way) return;
+  if (way.id === "token") return tokenLogin(url);
+  if (way.id === "out") {
+    await bridge(["bridge-logout"], () => {});
+    vscode.window.showInformationMessage(`${now.user} is logged out of ${url}.`);
+  } else if (!await passwordLogin(url, now.user)) return;
+  vscode.commands.executeCommand("tiaScl.refreshBridge");
+  vscode.commands.executeCommand("tiaScl.refreshProjects");
+}
+
+async function passwordLogin(url, before) {
+  const plain = /^http:/i.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(url);
+  if (plain && await vscode.window.showWarningMessage("Send the password unencrypted?", { modal: true,
+    detail: `${url} is not HTTPS: whoever can listen on the network between here and the bridge can read the password.` }, "Send anyway") !== "Send anyway") return false;
+  let user = await vscode.window.showInputBox({ title: `Log in to ${url}`, prompt: "User name", value: before || "", ignoreFocusOut: true });
+  user = user?.trim();
+  if (!user) return false;
+  for (let wrong = ""; ;) {
+    const password = await vscode.window.showInputBox({ title: `Log in to ${url}`, password: true, ignoreFocusOut: true,
+      prompt: `${wrong ? `${wrong}. ` : ""}Password of ${user}. It is not stored; this machine keeps a login that ends after 30 days without use.` });
+    if (!password) return false;
+    try {
+      const found = await bridge(["bridge-login", "--user", user], () => {}, password);
+      vscode.window.showInformationMessage(`Logged in to ${url} as ${found.user}.`);
+      return true;
+    } catch (error) {
+      if (!/^wrong user name or password/.test(error.message)) throw error;
+      wrong = "Wrong user name or password";
+    }
+  }
+}
+
+// One terminal for the token, however often it is asked for. The one before is closed, not typed into: it may
+// still wait at a hidden prompt, which would take the new command for the token.
+function tokenLogin(url) {
   const { folder, python } = tools();
   for (const old of vscode.window.terminals) if (old.name.startsWith("plc-coding bridge")) old.dispose();
   // PowerShell runs a quoted program only after "&" (cmd does not know "&" there): on Windows, ask for PowerShell
@@ -238,9 +284,14 @@ async function bridgeCheck() {
   try { found = await bridge(["bridge-status"], () => {}); }
   catch (error) { return vscode.window.showErrorMessage(`Bridge check: ${error.message}`); }
   vscode.commands.executeCommand("tiaScl.refreshBridge");
-  const token = { ok: "the token is accepted", missing: "no token is set", wrong: "the bridge refuses the token",
-    untested: "the token is not tested" }[found.token];
-  if (found.connected && found.token === "ok") return vscode.window.showInformationMessage(`Bridge ${url}: connected, ${token}.`);
+  const token = { ok: found.user ? `logged in as ${found.user}${found.role ? ` (${found.role})` : ""}` : "the token is accepted", missing: "not logged in",
+    wrong: "the bridge refuses the login: it has ended, or the token was changed", untested: "the login is not tested" }[found.token];
+  if (found.connected && found.token === "ok") {
+    const { holder } = found;
+    const turn = holder === undefined ? "" : !holder ? " TIA Portal's turn is free." : ` TIA Portal's turn: ${turnOf(holder, WINDOW)[1]}` +
+      (holder.free_in ? `, last used ${holder.idle} s ago; it ends after ${holder.free_in} s without use.` : ".");
+    return vscode.window.showInformationMessage(`Bridge ${url}: connected, ${token}.${turn}`);
+  }
   const what = found.connected ? `connected, but ${token}` : `not connected (${found.detail}); ${token}`;
   const action = found.connected ? "Log In to Bridge…" : undefined;
   const choice = await vscode.window.showWarningMessage(`Bridge ${url}: ${what}.`, ...(action ? [action] : []));
@@ -345,11 +396,15 @@ async function chooseProject(context, ask = false) {
 // Runs check or compile and returns what the bridge found.
 // these start TIA Portal: the server runs them, on one session with the viewer
 const TIA_JOBS = new Set(["settings-pull", "settings-push", "enable", "check", "compile", "compare", "pull", "push", "download", "upload", "plcdiff", "config", "build"]);
-function bridge(args, report) {
+function bridge(args, report, input) {  // input: one line for its standard input
   if (TIA_JOBS.has(args[0])) return viewer.job(start, output, args, report).then(projectFiles.respell);
   return new Promise((resolve, reject) => {
     const child = start(args);
     let outcome;
+    if (input !== undefined) {
+      child.stdin.on("error", () => {});  // it has gone; "close" says why
+      child.stdin.end(`${input}\n`, "utf8");
+    }
     readline.createInterface({ input: child.stdout }).on("line", line => {
       let message;
       try { message = JSON.parse(line); } catch { output.appendLine(line); return; }
@@ -1144,11 +1199,13 @@ function views(context) {
         catch { return []; }
       } });
   });
-  const link = new Bridge(bridgeUrl, () => bridge(["bridge-status"], () => {}), () => plcStatus.confirmations());
+  const link = new Bridge(bridgeUrl, () => bridge(["bridge-status"], () => {}), () => plcStatus.confirmations(), WINDOW);
   const asked = setInterval(() => link.refresh(), 10000);  // the login and the bridge's start happen elsewhere
   link.refresh();
   context.subscriptions.push({ dispose: () => clearInterval(asked) },
     plcStatus.onDidChangeTreeData(() => link.changed.fire()),  // who confirms is told by the same helper
+    vscode.commands.registerCommand("tiaScl.bridgeActivity", () => activity.open(() => bridge(["bridge-activity"], () => {}))
+      .catch(error => { vscode.window.showErrorMessage(`Bridge activity: ${error.message}`); return { failed: error.message }; })),
     vscode.commands.registerCommand("tiaScl.refreshBridge", () => link.refresh()));
   tree = new TiaTree({ files: source, shared, monitoring: new Monitoring(() => soft.ladderBlocks(), plc => sources.about(undefined, plc)), device: () => vscode.workspace.getConfiguration("tiaScl").get("device") });
   context.subscriptions.push(vscode.window.registerTreeDataProvider("tiaScl.main", new Sections(stages({

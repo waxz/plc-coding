@@ -65,6 +65,7 @@ class Results {
 
 // deps: {results, soft, tree, files, loose, library, link, projects, plcStatus, connection, projectFile, bridgeUrl, chain}
 function stages(deps) {
+  const { turnOf } = require("./views");  // here: views.js needs this file while it loads
   const { results, soft, tree, loose, library, link, projects, plcStatus, connection } = deps;
   const root = () => projectFiles.folder();
 
@@ -116,11 +117,13 @@ function stages(deps) {
 
   const tia = new Stage(async () => {
     const file = deps.projectFile(), url = deps.bridgeUrl();
-    const state = link.state;
-    const rows = [url ? row("TIA PC", !state ? "sync" : state.connected ? "ok" : "bad",
-      !state ? "checking…" : state.connected ? "connected" : state.token === "missing" ? "log in" : "not connected",
-      !state || state.connected ? "tiaScl.bridgeCheck" : ["missing", "wrong"].includes(state.token) ? "tiaScl.bridgeLogin" : "tiaScl.bridgeCheck",
-      { id: "tia:pc", collapsibleState: state && !state.connected ? OPEN : CLOSED, tooltip: "Where TIA Portal runs, the token, and who confirms downloads",
+    const state = link.state, login = state && ["missing", "wrong"].includes(state.token);
+    const [blocked, turn] = turnOf(state?.holder, link.mine);
+    const rows = [url ? row("TIA PC", !state ? "sync" : login || !state.connected ? "bad" : blocked ? "warn" : "ok",
+      !state ? "checking…" : login ? "log in" : !state.connected ? "not connected" : blocked ? `in use by ${turn}` : "connected",
+      login ? "tiaScl.bridgeLogin" : "tiaScl.bridgeCheck",
+      { id: "tia:pc", collapsibleState: state && (login || !state.connected) ? OPEN : CLOSED,
+        tooltip: blocked ? `Connected; TIA Portal is in use by ${turn}` : "Where TIA Portal runs, who is logged in, who has the turn, and who confirms downloads",
         children: async () => of(link, link.getChildren()) })
       : row(process.platform === "win32" ? "On this machine" : "Connect to the TIA PC…", "vm", process.platform === "win32" ? "or set a bridge…" : "needs a bridge", "tiaScl.setBridge",
         { tooltip: "TIA Portal on another PC? Set the URL of the bridge that runs there." })];
@@ -137,8 +140,8 @@ function stages(deps) {
         { tooltip: "TIA Portal compiles the project as it is. Nothing is saved, nothing is downloaded." }),
       row("Project viewer", "window", "devices, hardware, code", "tiaScl.openViewer")];
   }, () => {
-    const bridge = deps.bridgeUrl() && link.state && !link.state.connected;
-    if (bridge) return { mark: "bad", text: link.state.token === "missing" ? "log in" : "not connected" };
+    const login = ["missing", "wrong"].includes(link.state?.token);
+    if (deps.bridgeUrl() && link.state && (login || !link.state.connected)) return { mark: "bad", text: login ? "log in" : "not connected" };
     if (!deps.bridgeUrl() && process.platform !== "win32") return { text: "not connected" };
     if (!deps.projectFile()) return { text: "no project selected" };
     return deps.chain.waiting ? { mark: "warn", text: `${deps.chain.waiting} to push` } : { mark: results.mark("compile"), text: "" };

@@ -7,15 +7,23 @@ normally over HTTPS through a Cloudflare Tunnel guarded by Cloudflare Access (do
 It runs one 'tia.exe serve --remote --root ...' and passes requests to it one at a time, so
 src/Remote.cs still refuses download and paths outside the roots. In front of that:
 - it listens on 127.0.0.1 only; cloudflared is what reaches it;
-- every request needs "Authorization: Bearer <token>";
+- every request needs "Authorization: Bearer <token>": the bridge's own, or that of a login (bridge/users.py);
+- each user has a role (bridge/roles.py), checked here for every request; the bridge's own token has --token-role;
+- who asked for a change, what came of it, and who confirmed it is logged (bridge/activity.py); a change that
+  cannot be logged is refused;
+- a client says which program it is (X-Client, bridge/identity.py), so that others are told who holds the lease;
 - one client at a time holds the lease, and commands need it (X-Lease), so two clients never
   interleave in one project; a lease idle for --idle seconds ends, and its project is closed;
 - a command is a job: POST returns its id at once, GET waits up to 25 s for it, because a proxy
   (Cloudflare: about 100 s) ends a request that takes longer than starting TIA Portal or a compile.
 
 API (JSON):
-    GET    /v1/health                           {"ok", "tia": "running"|"stopped", "lease": bool}
-    POST   /v1/lease                            {"lease", "idle"}          409 when another holds it
+    POST   /v1/login      {"user", "password"}  {"token", "user"}          401 wrong, 429 too often, 404 no users
+    POST   /v1/logout                           ends the login this token belongs to
+    GET    /v1/activity?since=N&last=N          {"lines": [...], "head": {"n", "hash"}}    engineers and commissioners
+    GET    /v1/health                           {"ok", "tia": "running"|"stopped", "lease": bool, "user", "role",
+                                                 "holder": null | {"id", "program", "host", "user", ..., "text", "idle", "free_in"}}
+    POST   /v1/lease                            {"lease", "idle"}          409 and "holder" when another holds it
     DELETE /v1/lease                            closes the project, frees the lease
     POST   /v1/commands   {"words": [...]}      202 {"id"}                 403 for download
     GET    /v1/commands/<id>?wait=<s>           {"state": "queued"|"running"|"done", "reply"?}
@@ -34,6 +42,10 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+
+from . import identity, roles
+from .activity import Activity, describe_command
+from .users import LoginRefused, Users, default_file
 
 MAX_BODY = 100 * 1024 * 1024  # a 64 MB file in base64, and some
 LONGEST_WAIT = 25
@@ -60,7 +72,8 @@ SESSIONS = "plc-coding"
 class Bridge:
     """The state behind the HTTP handler: one TIA session, one lease, a queue of jobs."""
 
-    def __init__(self, start, token, idle=600, plc=None, downloads=False, roots=()):
+    def __init__(self, start, token, idle=600, plc=None, downloads=False, roots=(), users=None, activity=None,
+                 token_role="commissioner"):
         self._start = start  # () -> object with _request(words) -> reply dict, and close()
         self.plc = plc  # bridge.plc.PlcService, or None: no tag access
         self.downloads = downloads  # whether /v1/plc/download exists (tia.exe then runs with --allow-download)
@@ -68,12 +81,22 @@ class Bridge:
         if plc is not None and self.roots:  # captures stay on the PC, outside the file channel (plc-coding/)
             plc.captures = self.roots[0] / "captures"
         self._token = token.encode()
+        self.users = users  # bridge.users.Users, or None: only the token
+        self.token_role = token_role
+        self.activity = activity  # bridge.activity.Activity, or None: nothing is logged
+        board = getattr(plc, "approver", None)
+        if activity is not None and hasattr(board, "decided"):
+            board.decided = lambda request, allowed, by: activity.record(
+                "confirmed" if allowed else "not confirmed", {}, by=by,
+                what={k: request[k] for k in ("action", "target", "address", "device", "project", "values") if k in request})
         self.idle = idle
         self._tia = None
         self._lock = threading.Lock()
         self.lease = None
+        self._holder = {}  # who used the lease last: the programs of one user on one machine share it
         self._used = 0.0
         self.jobs = {}
+        self.free = set()  # jobs whose result is read without the lease
         self._queue = queue.Queue()
         self._done = threading.Condition()
         # Tag access waits neither behind TIA Portal nor behind another PLC: a PLC that is off holds every
@@ -84,24 +107,41 @@ class Bridge:
         threading.Thread(target=self._watch, daemon=True).start()
 
     # -- who may ask --
-    def authorised(self, header):
-        given = (header or "").removeprefix("Bearer ").strip().encode()
-        return bool(given) and hmac.compare_digest(given, self._token)
+    def user_of(self, header):
+        """The user behind an Authorization header: "" for the bridge's own token, None for nobody."""
+        given = (header or "").removeprefix("Bearer ").strip()
+        if not given:
+            return None
+        if hmac.compare_digest(given.encode(), self._token):
+            return ""
+        return self.users.user_of(given) if self.users else None
 
-    def take_lease(self):
+    def role_of(self, user):
+        return self.users.role_of(user) if user else self.token_role
+
+    def holder(self):
+        """Who holds the lease, for people; None when it is free."""
+        with self._lock:
+            idle = time.monotonic() - self._used
+            if self.lease is None or idle >= self.idle:
+                return None
+            return {**self._holder, "text": identity.describe(self._holder), "idle": int(idle),
+                    "free_in": int(self.idle - idle) + 1}
+
+    def take_lease(self, who=None):
         with self._lock:
             if self.lease and time.monotonic() - self._used < self.idle:
                 return None
             if self.lease:
                 self._end_lease()
-            self.lease, self._used = secrets.token_urlsafe(16), time.monotonic()
+            self.lease, self._used, self._holder = secrets.token_urlsafe(16), time.monotonic(), who or {}
             return self.lease
 
-    def holds(self, lease):
+    def holds(self, lease, who=None):
         with self._lock:
             ok = bool(lease) and self.lease is not None and hmac.compare_digest(lease.encode(), self.lease.encode())
             if ok:
-                self._used = time.monotonic()
+                self._used, self._holder = time.monotonic(), who or {}
             return ok
 
     def release(self, lease):
@@ -112,7 +152,7 @@ class Bridge:
             return True
 
     def _end_lease(self):
-        self.lease = None
+        self.lease, self._holder = None, {}
         self.submit(["project", "close"], internal=True)  # the next client starts on no project
         if self.plc is not None:
             # and with no PLC connection, and no write permission, left over. In each PLC's own lane, so that
@@ -143,21 +183,22 @@ class Bridge:
         if words and words[0] == "file":
             file_allowed(words)
 
-    def submit_all(self, commands):
+    def submit_all(self, commands, record=None):
         """One job for several commands, each checked as a single one is; nothing runs if one is not allowed."""
         for words in commands:
             self.allowed(words)
-        return self.call(self.run_all, commands, tia=True)
+        return self.call(self.run_all, commands, tia=True, record=record)
 
     @staticmethod
     def run_all(request, commands):
         return {"code": 0, "out": "", "err": "", "data": [request(words) for words in commands]}
 
-    def submit(self, words, internal=False):
+    def submit(self, words, internal=False, record=None):
+        """record: (number in the activity log, who), when the result is to be logged too."""
         if not internal:
             self.allowed(words)
         job = uuid.uuid4().hex
-        self.jobs[job] = {"state": "queued", "words": words[:2], "created": time.time()}
+        self.jobs[job] = {"state": "queued", "words": words[:2], "created": time.time(), "record": record}
         self._queue.put((job, words))
         return job
 
@@ -171,11 +212,12 @@ class Bridge:
             return {"state": "done", "reply": found["reply"]}
         return found and {"state": found["state"]}
 
-    def call(self, function, *args, tia=False, on=None, **kwargs):
+    def call(self, function, *args, tia=False, on=None, record=None, **kwargs):
         """A job that runs a function: on the TIA worker (tia=True, it gets the request function first)
         or in the lane of the PLC address it is about (on). Its reply has the shape of a tia reply."""
         job = uuid.uuid4().hex
-        self.jobs[job] = {"state": "queued", "words": [getattr(function, "__name__", "call")], "created": time.time()}
+        self.jobs[job] = {"state": "queued", "words": [getattr(function, "__name__", "call")], "created": time.time(),
+                          "record": record}
         if tia:
             self._queue.put((job, (function, args, kwargs)))
             return job
@@ -187,6 +229,13 @@ class Bridge:
         return job
 
     def _finish(self, job, reply):
+        record = self.jobs.get(job, {}).get("record")
+        if record and self.activity is not None:
+            number, who = record
+            try:
+                self.activity.record("result", who, of=number, result=_outcome(reply))
+            except OSError as error:  # it has happened: only its result is missing in the log
+                print(f"activity log: the result of entry {number} could not be written: {error}", file=sys.stderr)
         with self._done:
             if job in self.jobs:
                 self.jobs[job].update(state="done", reply=reply, finished=time.time())
@@ -205,7 +254,7 @@ class Bridge:
                 self.jobs[job]["state"] = "running"
             try:
                 reply = {"code": 0, "out": "", "err": "", "data": function(*args, **kwargs)}
-            except Denied as error:
+            except (Denied, roles.NotAllowed) as error:
                 reply = {"code": 3, "out": "", "err": f"denied: {error}", "data": None}
             except (ValueError, KeyError, TypeError) as error:
                 reply = {"code": 2, "out": "", "err": str(error), "data": None}
@@ -230,7 +279,7 @@ class Bridge:
                 else:
                     reply = self._request(words)
             except Exception as error:  # the session ended or could not start: next job starts afresh
-                denied = type(error).__name__ == "Denied"
+                denied = type(error).__name__ in ("Denied", "NotAllowed")
                 reply = {"code": 3 if denied else 1, "out": "", "data": None,
                          "err": f"denied: {error}" if denied else f"the TIA session failed: {error}"}
                 if denied:
@@ -248,9 +297,11 @@ class Bridge:
         old = time.time() - 3600
         for job in [j for j, v in list(self.jobs.items()) if v.get("finished", time.time()) < old]:
             self.jobs.pop(job, None)
+            self.free.discard(job)
 
     def health(self):
-        return {"ok": True, "tia": "running" if self._tia is not None else "stopped", "lease": self.lease is not None}
+        return {"ok": True, "tia": "running" if self._tia is not None else "stopped", "lease": self.lease is not None,
+                "holder": self.holder()}
 
     # -- backups: a fallback to the last good state, kept on the PC, at most KEEP per project --
     KEEP_BACKUPS = 2
@@ -352,7 +403,7 @@ class Bridge:
 
     # -- download: PLCSIM goes ahead, a real PLC only after a person confirms at this PC --
     def download(self, request, device, interface, mode="PN/IE", changes=False, hardware=False,
-                 allow_stop=False, start=True, target=None, trust_plc=False, answers=None):
+                 allow_stop=False, start=True, target=None, trust_plc=False, answers=None, may=lambda kind: None, by=""):
         from .plc import Denied
         found = request(["devices"])
         if found.get("code"):
@@ -377,6 +428,7 @@ class Bridge:
                    "may stop the CPU": bool(allow_stop), "answers": answers or {}, "trust unknown certificate": trust_plc}
         shown = " ".join(f'"{w}"' if " " in w else w for w in ["tia"] + words)
         details["command"] = "\n".join([
+            *([f"asked by:   {by}"] if by else []),
             f"project:    {project}",
             f"PLC:        {device} at {address}",
             f"interface:  {interface}",
@@ -386,7 +438,7 @@ class Bridge:
             "", "command:", f"  {shown}"])
         if self.plc is None:
             raise Denied("tag access and approvals are not set up on this bridge")
-        verdict = self.plc.confirm_download(details)
+        verdict = self.plc.confirm_download(details, may)
         reply = request(words)
         reply.setdefault("data", None)
         reply["err"] = f"target: {address} ({verdict})\n" + (reply.get("err") or "")
@@ -395,10 +447,12 @@ class Bridge:
 
 class Handler(BaseHTTPRequestHandler):
     bridge = None  # set by make_server
+    who = None  # the program and the user behind the request, once the user is known
     server_version = "plc-coding-bridge/1"
 
     def log_message(self, format, *args):  # to stderr, without query strings
-        sys.stderr.write(f"{self.address_string()} {self.command} {urlparse(self.path).path} {args[1] if len(args) > 1 else ''}\n")
+        who = f"  {identity.describe(self.who)}" if self.who else ""
+        sys.stderr.write(f"{self.address_string()} {self.command} {urlparse(self.path).path} {args[1] if len(args) > 1 else ''}{who}\n")
 
     def reply(self, status, body=None):
         data = json.dumps(body if body is not None else {}).encode()
@@ -416,19 +470,38 @@ class Handler(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(length) or b"{}")
 
     def route(self):
-        if not self.bridge.authorised(self.headers.get("Authorization")):
-            return self.reply(401, {"error": "missing or wrong token"})
+        self.who, self.role = None, ""  # one connection may carry several requests
         url = urlparse(self.path)
+        if self.command == "POST" and url.path == "/v1/login":
+            return self.login()
+        user = self.bridge.user_of(self.headers.get("Authorization"))
+        if user is None:
+            return self.reply(401, {"error": "missing or wrong token"})
+        self.role = self.bridge.role_of(user)
+        self.who = {**identity.read(self.headers.get("X-Client")), **({"user": user} if user else {}), "role": self.role}
         parts = [p for p in url.path.split("/") if p]
         if parts[:1] != ["v1"]:
             return self.reply(404, {"error": "not found"})
         parts = parts[1:]
         if self.command == "GET" and parts == ["health"]:
-            return self.reply(200, self.bridge.health())
+            return self.reply(200, {**self.bridge.health(), "user": user, "role": self.role})
+        if self.command == "GET" and parts == ["activity"]:
+            return self.activity_route(url)
+        if self.command == "POST" and parts == ["logout"]:
+            if user:
+                self.record("logout")
+            given = self.headers.get("Authorization").removeprefix("Bearer ").strip()
+            return self.reply(200, {"ended": bool(self.bridge.users and self.bridge.users.logout(given))})
+        if self.command == "GET" and parts == ["projects"]:  # looks at folders only: takes nobody's turn
+            return self.reply(200, {"projects": self.bridge.projects()})
         if parts == ["lease"] and self.command == "POST":
-            lease = self.bridge.take_lease()
-            return self.reply(200, {"lease": lease, "idle": self.bridge.idle}) if lease else \
-                self.reply(409, {"error": "another client holds the lease"})
+            lease = self.bridge.take_lease(self.who)
+            if lease:
+                self.record("turn taken")
+                return self.reply(200, {"lease": lease, "idle": self.bridge.idle})
+            holder = self.bridge.holder() or {"text": "it has just ended, try again", "idle": 0, "free_in": 0}
+            return self.reply(409, {"holder": holder, "error": f"another client holds the lease: {holder['text']}; last used "
+                                    f"{holder['idle']} s ago, free after {holder['free_in']} s without use"})
         if parts == ["lease"] and self.command == "DELETE":
             return self.reply(200 if self.bridge.release(self.headers.get("X-Lease")) else 409, {})
         if parts[:1] == ["approvals"]:
@@ -440,7 +513,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(400, {"error": "address"})
             return self.reply(200, self.bridge.plc.state(address, int(query.get("rack", ["0"])[0]),
                                                          int(query.get("slot", ["1"])[0])))
-        if not self.bridge.holds(self.headers.get("X-Lease")):
+        # to see which simulators, adapters and devices there are takes nobody's turn either, nor does the answer
+        looks = parts in (["plc", "instances"], ["plc", "adapters"], ["plc", "scan"]) or \
+            self.command == "GET" and len(parts) == 2 and parts[0] == "commands" and parts[1] in self.bridge.free
+        if not looks and not self.bridge.holds(self.headers.get("X-Lease"), self.who):
             return self.reply(409, {"error": "take the lease first (POST /v1/lease)"})
         if parts == ["commands"] and self.command == "POST":
             body = self.body()
@@ -448,23 +524,28 @@ class Handler(BaseHTTPRequestHandler):
             words, many = body.get("words"), body.get("commands")
             if not (is_words(words) if many is None else isinstance(many, list) and many and all(map(is_words, many))):
                 return self.reply(400, {"error": "words: a list of strings (or commands: a list of those)"})
+            for one in [words] if many is None else many:
+                self.need(roles.for_command(one), describe_command(one[:3]))
             try:
-                job = self.bridge.submit(words) if many is None else self.bridge.submit_all(many)
+                for one in [words] if many is None else many:
+                    self.bridge.allowed(one)  # before it is logged as begun
+                record = self.record_commands([words] if many is None else many)
+                job = self.bridge.submit(words, record=record) if many is None else self.bridge.submit_all(many, record=record)
                 # a client that says "wait" gets a quick command's result here, without a second request
                 found = self.bridge.wait(job, float(body.get("wait") or 0)) or {}
                 return self.reply(202, {"id": job, **found})
             except PermissionError as error:
+                self.record("refused", describe_command((words or many[0])[:3]), result=str(error))
                 return self.reply(403, {"error": str(error)})
         if parts == ["backup"] and self.command == "POST":
-            if not self.bridge.holds(self.headers.get("X-Lease")):
-                return self.reply(409, {"error": "take the lease first (POST /v1/lease)"})
+            self.need("engineer", "a backup")
             project = self.body().get("project", "")
-            return self.reply(202, {"id": self.bridge.call(self.bridge.backup, project, tia=True)})
+            return self.reply(202, {"id": self.bridge.call(self.bridge.backup, project, tia=True,
+                                                           record=self.began("backup", project))})
         if parts == ["checksum"] and self.command == "POST":
             body = self.body()
+            self.record("read", f"checksum {body.get('project', '')}")
             return self.reply(202, {"id": self.bridge.call(self.bridge.checksum, body.get("project", ""), body.get("device"), tia=True)})
-        if parts == ["projects"] and self.command == "GET":
-            return self.reply(200, {"projects": self.bridge.projects()})
         if parts[:1] == ["plc"] and self.command in ("GET", "POST"):
             return self.plc_route(parts[1:])
         if len(parts) == 2 and parts[0] == "commands" and self.command == "GET":
@@ -473,22 +554,98 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, found) if found else self.reply(404, {"error": "no such job"})
         return self.reply(404, {"error": "not found"})
 
+    # -- what this user may do, and the log of it --
+    def need(self, role, what):
+        roles.check(self.role, role, self.who.get("user"), what)
+
+    def record(self, event, what=None, **more):
+        return self.bridge.activity.record(event, self.who, what=what, **more) if self.bridge.activity is not None else None
+
+    def began(self, event, what):
+        """Logs a change before it begins; its job then logs the result."""
+        number = self.record(event, what)
+        return number and (number, dict(self.who))
+
+    def record_commands(self, commands):
+        """Changes with their result; of what only looks: which project was opened, and what was exported."""
+        changes = [words for words in commands if roles.for_command(words) != "viewer"]
+        if changes:
+            return self.began("change", [describe_command(words) for words in changes])
+        reads = [words for words in commands if words[:2] == ["project", "use"] or words[1:2] == ["export"]]
+        if reads:
+            self.record("read", [describe_command(words) for words in reads])
+        return None
+
+    def activity_route(self, url):
+        self.need("engineer", "the activity log")
+        log = self.bridge.activity
+        if log is None:
+            return self.reply(404, {"error": "this bridge keeps no activity log"})
+        query, head = parse_qs(url.query), log.head()
+        since = int(query.get("since", ["0"])[0])
+        if "last" in query:
+            since = max(since, head["n"] - int(query["last"][0]))
+        return self.reply(200, {"lines": log.lines(max(0, since), 500), "head": head})
+
+    def login(self):
+        self.who = identity.read(self.headers.get("X-Client"))
+        if self.bridge.users is None:
+            return self.reply(404, {"error": "this bridge has no logins"})
+        length = self.headers.get("Content-Length") or ""
+        if not length.isdecimal() or int(length) > 4096:  # nobody is known yet: nothing large is read
+            self.close_connection = True  # what was sent stays unread
+            return self.reply(400, {"error": "a login has a Content-Length of at most 4096"})
+        body = self.body()
+        if not isinstance(body, dict):
+            return self.reply(400, {"error": "user and password"})
+        name = str(body.get("user", "")).strip().lower()
+        try:
+            token = self.bridge.users.login(name, body.get("password", ""))
+        except LoginRefused as error:
+            if error.status == 401:  # not the many after it, while the name is paused; an unknown "name" may be a password
+                known = name in self.bridge.users.names()
+                self.record("login refused", f"wrong password for {name}" if known else "a name that is no user")
+            return self.reply(error.status, {"error": str(error)})
+        self.role = self.bridge.role_of(name)
+        self.who.update(user=name, role=self.role)
+        self.record("login")
+        return self.reply(200, {"token": token, "user": name, "role": self.role})
+
+    @staticmethod
+    def role_to_answer(request):
+        """Who may confirm a change is who may ask for it."""
+        return roles.for_target("plcsim" if str(request.get("target", "")).startswith("PLCSIM") else "real")
+
+    def asker(self):
+        """For the person who confirms: the login first, which is proven, then what the program says about itself."""
+        user = self.who.get("user") or "the bridge token"
+        program = {k: v for k, v in self.who.items() if k not in ("user", "role")}
+        return f"{user} ({self.role})" + (f", with {identity.describe(program)}" if program else "")
+
     def approvals_route(self, parts, url):
         """Requests waiting for a person, for the editor: without the lease (the job waiting holds it)."""
         board = getattr(self.bridge.plc, "approver", None)
         if not hasattr(board, "open_requests") or board.mode == "off":
             return self.reply(404, {"error": "approval from the editor is off on this bridge"})
         if not parts and self.command == "GET":
-            wait = float(parse_qs(url.query).get("wait", ["0"])[0])
-            return self.reply(200, {"mode": board.mode, "pending": board.open_requests(wait)})
+            wait = min(float(parse_qs(url.query).get("wait", ["0"])[0]), LONGEST_WAIT)
+            pending = board.open_requests(wait)
+            mine = [r for r in pending if roles.allows(self.role, self.role_to_answer(r["request"]))]
+            if pending and not mine and wait:  # the request is there at once, and not for this user: no busy asking
+                time.sleep(min(wait, 3))
+            return self.reply(200, {"mode": board.mode, "pending": mine})
         if len(parts) == 1 and self.command == "POST":
             body = self.body()
+            found = next((r for r in board.open_requests() if r["id"] == parts[0]), None)
+            if found:
+                self.need(self.role_to_answer(found["request"]), "to answer this confirmation")
             try:
                 return self.reply(200, board.answer(parts[0], bool(body.get("allow")), body.get("scope", "once"),
-                                                    body.get("code")))
+                                                    body.get("code"), by=f"the editor: {self.asker()}"))
             except KeyError as error:
                 return self.reply(404, {"error": str(error.args[0])})
             except PermissionError as error:
+                self.record("refused", "to confirm from the editor", result=str(error))
                 return self.reply(403, {"error": str(error)})
         return self.reply(404, {"error": "approvals: GET, or POST /v1/approvals/<id>"})
 
@@ -499,6 +656,10 @@ class Handler(BaseHTTPRequestHandler):
         body = self.body() if self.command == "POST" else {}
         action = parts[0] if parts else ""
         service = bridge.plc
+        who, role = self.who.get("user"), self.role  # fixed now: the job runs later, and this handler may go on
+
+        def may(kind):  # where only the job itself finds out which kind of PLC it is
+            roles.check(role, roles.for_target(kind), who, "a change to a real PLC" if kind != "plcsim" else "a change to a simulator")
         calls = {
             "instances": lambda: (service.instances, (), {}),
             "adapters": lambda: (service.adapters, (), {}),
@@ -507,11 +668,11 @@ class Handler(BaseHTTPRequestHandler):
             "connect": lambda: (service.connect, (body["protocol"], body["address"]),
                                 {k: v for k, v in body.items() if k in ("rack", "slot", "port", "url", "user", "password")}),
             "read": lambda: (service.read, (body["id"], list(body["tags"])), {}),
-            "write": lambda: (service.write, (body["id"], dict(body["values"])), {}),
-            "run": lambda: (service.run, (body["id"], str(body["script"])), {}),
+            "write": lambda: (service.write, (body["id"], dict(body["values"])), {"by": self.asker()}),
+            "run": lambda: (service.run, (body["id"], str(body["script"])), {"by": self.asker()}),
             "disconnect": lambda: (service.disconnect, (body["id"],), {}),
             "netscan": lambda: (service.net_scan, (body["subnet"],),
-                                {"ports": body.get("ports"), "rate": body.get("rate", 20)}),
+                                {"ports": body.get("ports"), "rate": body.get("rate", 20), "may": may, "by": self.asker()}),
             "netcapture": lambda: (service.net_capture, (body["adapter"],),
                                    {"seconds": body.get("seconds", 30), "snap": body.get("snap", 128)}),
             "diagnose": lambda: (service.diagnose_tcp, (body["plc"],),
@@ -523,8 +684,12 @@ class Handler(BaseHTTPRequestHandler):
             if not bridge.downloads:
                 return self.reply(403, {"error": "downloads are off on this bridge (start it with --downloads)"})
             keys = ("mode", "changes", "hardware", "allow_stop", "start", "target", "trust_plc", "answers")
+            options = {k: body[k] for k in keys if k in body}
+            self.need("engineer", "a download")  # at least; whether the PLC is a real one shows in the job
+            record = self.began("download", describe_command(
+                [body["device"], body["interface"], *[f"{k}={v}" for k, v in options.items()]]))
             return self.reply(202, {"id": bridge.call(bridge.download, body["device"], body["interface"], tia=True,
-                                                      **{k: body[k] for k in keys if k in body})})
+                                                      record=record, may=may, by=self.asker(), **options)})
         if action not in calls:
             return self.reply(404, {"error": "plc: instances, plcsim, adapters, scan, connect, read, write, run, disconnect, download"})
         try:
@@ -532,15 +697,58 @@ class Handler(BaseHTTPRequestHandler):
         except KeyError as error:
             return self.reply(400, {"error": f"missing {error.args[0]}"})
         on = service.address_of(body["id"]) if "id" in body else body["address"] if action == "connect" else None
-        return self.reply(202, {"id": bridge.call(function, *args, on=on and str(on).lower(), **kwargs)})
+        record = None
+        if action in ("write", "run"):
+            kind = service.kind_of(body["id"])
+            if kind:  # else there is no such connection, and the job says so
+                may(kind)
+            what = {"address": on, "target": kind, **({"values": args[1]} if action == "write" else {"script": args[1]})}
+            record = self.began("write" if action == "write" else "test script", what)
+        elif action == "plcsim" and body["action"] != "list":
+            self.need("engineer", "to start or stop a simulator")
+            record = self.began("simulator", f"{body['action']} {body.get('name')}")
+        elif action in ("netscan", "netcapture"):
+            self.need("engineer", "to scan or record a network")
+            record = self.began("network", f"{action} {args[0]}")
+        elif action == "connect":
+            self.record("read", f"{body['protocol']} connection to {body['address']}")
+        job = bridge.call(function, *args, on=on and str(on).lower(), record=record, **kwargs)
+        if action in ("instances", "adapters", "scan"):
+            bridge.free.add(job)
+        return self.reply(202, {"id": job})
 
     def handle_one(self):
         try:
             self.route()
+        except roles.NotAllowed as error:
+            try:
+                self.record("refused", str(error))
+            except OSError:
+                pass  # nothing happened, so nothing is lost but this note
+            self.reply(403, {"error": str(error)})
+        except (ConnectionError, TimeoutError):
+            raise  # the client has gone
+        except OSError as error:
+            print(f"activity log: {error}", file=sys.stderr)
+            self.reply(503, {"error": f"not done: the bridge cannot write its activity log or read a file it needs ({error})"})
         except (ValueError, json.JSONDecodeError) as error:
             self.reply(400, {"error": str(error)})
 
     do_GET = do_POST = do_DELETE = handle_one
+
+
+def _outcome(reply):
+    """A job's reply in a few words, for the activity log."""
+    data = reply.get("data")
+    if reply.get("code"):
+        return ("refused: " if reply["code"] == 3 else "failed: ") + (reply.get("err") or "").strip()[:500]
+    if isinstance(data, list) and any(isinstance(d, dict) and d.get("code") for d in data):  # one of several commands
+        return "failed: " + next(d.get("err") or "" for d in data if isinstance(d, dict) and d.get("code")).strip()[:500]
+    if isinstance(data, dict):
+        said = {k: data[k] for k in ("state", "errors", "passed", "backup") if k in data}
+        if said:
+            return "done, " + ", ".join(f"{k}: {v}" for k, v in said.items())
+    return "done"
 
 
 def _signature(project):
@@ -583,6 +791,11 @@ def main(argv=None):
                              "editor's machine cannot), open (anyone with the bridge's tokens, AI agents included)")
     parser.add_argument("--totp-file", default=str(Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "plc-coding" / "approval.totp"),
                         help="the authenticator secret for --remote-approval totp (python -m bridge.totp new <file>)")
+    parser.add_argument("--users-file", default=str(default_file()),
+                        help="who may log in with a password (python -m bridge.users add <name>); the activity log is "
+                             "in the folder activity beside it")
+    parser.add_argument("--token-role", choices=roles.ROLES, default="commissioner",
+                        help="what the bridge's own token may do (it names no person: 'viewer' makes people log in)")
     arguments = parser.parse_args(argv)
     if arguments.new_token:
         token = secrets.token_urlsafe(32)
@@ -612,8 +825,14 @@ def main(argv=None):
               + {"off": "", "totp": ", or the editor with the code from the authenticator app",
                  "open": ", or the editor WITHOUT a code (anyone with the bridge's tokens, AI agents included)"}[arguments.remote_approval],
               file=sys.stderr)
+    users = Users(arguments.users_file)
+    activity = Activity(Path(arguments.users_file).parent / "activity")
+    activity.record("bridge started", {}, what={"downloads": arguments.downloads, "confirm": arguments.confirm,
+                                                "remote approval": arguments.remote_approval, "token role": arguments.token_role})
+    print(f"activity log: {activity.folder}; the bridge's own token has the role {arguments.token_role}", file=sys.stderr)
+    print("logins: " + (", ".join(f"{name} ({users.role_of(name)})" for name in users.names()) or "none yet; add one with scripts\\bridge-user.ps1 add <name>"), file=sys.stderr)
     bridge = Bridge(tia_starter(arguments.exe, arguments.root, downloads=arguments.downloads), token,
-                    arguments.idle, plc=plc, downloads=arguments.downloads,
+                    arguments.idle, plc=plc, downloads=arguments.downloads, users=users, activity=activity, token_role=arguments.token_role,
                     roots=[r.strip() for r in arguments.root.split(";") if r.strip()])
     server = make_server(bridge, arguments.port)
     print(f"bridge on http://127.0.0.1:{arguments.port}, tia: {arguments.exe}, roots: {arguments.root}", file=sys.stderr)

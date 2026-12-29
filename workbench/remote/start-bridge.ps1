@@ -22,7 +22,9 @@ param(
     [int] $Idle = 600,
     [switch] $Downloads,
     [ValidateSet('off', 'totp', 'open')] [string] $RemoteApproval = 'off',
-    [ValidateSet('all', 'real')] [string] $Confirm = 'all'
+    [ValidateSet('all', 'real')] [string] $Confirm = 'all',
+    # what the bridge's own token may do: it names no person. 'viewer' makes everybody who changes something log in
+    [ValidateSet('viewer', 'engineer', 'commissioner')] [string] $TokenRole = 'commissioner'
 )
 $ErrorActionPreference = 'Stop'
 if (-not (Test-Path $Settings)) { throw "$Settings not found: run build-windows.ps1 first." }
@@ -41,7 +43,7 @@ Push-Location (Join-Path (Split-Path $PSScriptRoot -Parent) 'python')
 try {
     Write-Host "bridge: http://127.0.0.1:$($config.port)  tia: $($config.exe)  roots: $($config.root)"
     Write-Host "Ctrl+C stops it. Writes to a real PLC wait for you to confirm in a window on this screen."
-    $extra = @('--remote-approval', $RemoteApproval, '--confirm', $Confirm)
+    $extra = @('--remote-approval', $RemoteApproval, '--confirm', $Confirm, '--token-role', $TokenRole)
     if ($Confirm -eq 'real') { Write-Host "PLCSIM goes ahead without confirmation (-Confirm real); real PLCs are still confirmed." -ForegroundColor Yellow }
     if ($RemoteApproval -eq 'totp') {
         $totp = Join-Path $env:LOCALAPPDATA 'plc-coding\approval.totp'

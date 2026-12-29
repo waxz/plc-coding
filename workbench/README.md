@@ -19,6 +19,8 @@ Then log in, from `workbench\python`, and paste it at "bridge token" (Enter at t
 py -m bridge login http://localhost:8765
 ```
 
+**Or with a user name and password:** `.\scripts\bridge-user.ps1 add <name> <viewer|engineer|commissioner>` on the TIA PC, then `py -m bridge login http://localhost:8765 --user <name>`, or the **Login** row in the editor. The bridge then shows whose program has the turn.
+
 "Actively refused it" (WinError 10061) means no bridge is running; the token is saved all the same. More: [token settings](../vscode/README.md#log-in-to-the-bridge-the-token).
 
 ## Build

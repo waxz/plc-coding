@@ -66,10 +66,24 @@ class Files {
   }
 }
 
-// Where TIA Portal is, and through a bridge whether its token is stored and whether it answers.
+// what the bridge lets each role do (workbench/python/bridge/roles.py decides it, not this list)
+const ROLES = { viewer: "looks at projects and PLCs, changes nothing", engineer: "changes TIA projects and simulators, no real PLC",
+  commissioner: "also changes real PLCs, each after its confirmation" };
+
+// Whose turn at TIA Portal it is, seen from this window: [does it block us, in words]. holder: what the bridge says.
+function turnOf(holder, mine) {
+  if (!holder) return [false, "free"];
+  if (holder.id && holder.id === mine) return [false, "this window"];
+  // the programs of one user on one machine use one lease (bridge/client.py)
+  const shares = holder.host && holder.host === require("os").hostname();
+  return [!shares, holder.text + (shares ? "; same machine, shares it with this window" : "")];
+}
+
+// Where TIA Portal is, and through a bridge who is logged in, whether it answers, and who has the turn.
 class Bridge {
-  // url: () => the bridge's URL or ""; probe: async () => {token, connected, detail}
-  constructor(url, probe, confirmations = () => []) {
+  // url: () => the bridge's URL or ""; probe: async () => {token, connected, detail, user, holder}; mine: this window's id
+  constructor(url, probe, confirmations = () => [], mine = "") {
+    this.mine = mine;
     this.confirmations = confirmations;  // () => rows: who confirms a download or write
     this.url = url;
     this.probe = probe;
@@ -85,8 +99,11 @@ class Bridge {
     try { state = this.url() ? await this.probe() : undefined; }
     catch (error) { state = { token: "untested", connected: false, detail: error.message.split("\n")[0] }; }
     finally { this.asking = false; }
-    if (JSON.stringify(state) === JSON.stringify(this.state)) return;  // no flicker while nothing changes
+    // no flicker while nothing changes: the seconds, and which of one window's programs it was, are no change
+    const steady = s => JSON.stringify(s, (key, value) => ["idle", "free_in", "pid"].includes(key) ? undefined : value);
+    const same = steady(state) === steady(this.state);
     this.state = state;
+    if (same) return;
     this.changed.fire();
   }
 
@@ -105,16 +122,24 @@ class Bridge {
     const good = ["pass-filled", "testing.iconPassed"], bad = ["error", "testing.iconFailed"],
       unknown = ["question", "problemsWarningIcon.foreground"];
     const s = this.state;
-    const [tokenIcon, tokenSays] = !s ? [unknown, "checking…"] : { ok: [good, "set, accepted"], missing: [bad, "not set: log in"],
-      wrong: [bad, "set, but the bridge refuses it"], untested: [unknown, "set, not tested"] }[s.token];
+    const [tokenIcon, tokenSays] = !s ? [unknown, "checking…"] : { ok: [good, `${s.user || "with the bridge's token"}${s.role ? ` \u00b7 ${s.role}` : ""}`], missing: [bad, "not logged in"],
+      wrong: [bad, "refused: log in again"], untested: [unknown, `${s.user || "token"}, not tested`] }[s.token];
+    const [blocked, turn] = turnOf(s?.holder, this.mine);
     const [linkIcon, linkSays] = !s ? [unknown, "checking…"] : s.connected ? [good, "connected"] : [bad, "not connected"];
     return [
       row(`Bridge ${url.replace(/^https?:\/\//, "")}`, "cloud", undefined, "TIA PC", "tiaScl.setBridge",
         "TIA Portal, PLCSIM and the network are those of the bridge's Windows PC. Click to change."),
-      row("Token", ...tokenIcon, tokenSays, "tiaScl.bridgeLogin", "Click to log in: the bridge's token is kept on this machine."),
+      row("Login", ...tokenIcon, tokenSays, "tiaScl.bridgeLogin", (ROLES[s?.role] ? `${s.role}: ${ROLES[s.role]}\n` : "")
+        + "Click to log in with a user name and password or the bridge's token, or to log out."),
       row("Connection", ...linkIcon, linkSays, "tiaScl.bridgeCheck", s && !s.connected
         ? `${s.detail}\nIs the bridge running? On the TIA PC: .\\scripts\\start-bridge.ps1. Click to check.`
         : "Asked every few seconds. Click to check now."),
+      ...(s?.holder === undefined ? [] : [row("TIA turn", blocked ? "lock" : s.holder ? "account" : "unlock", blocked ? "problemsWarningIcon.foreground" : undefined,
+        turn, "tiaScl.bridgeCheck", `TIA Portal serves one program at a time. Now: ${turn}.\n` + (blocked
+          ? "It is free again when that program is done with it, or after a time without use. Click to see how long."
+          : "Click to check now."))]),
+      ...(["engineer", "commissioner"].includes(s?.role) ? [row("Activity", "history", undefined, "who did what", "tiaScl.bridgeActivity",
+        "The bridge's log of logins, changes, confirmations and refusals, checked for later changes.")] : []),
       ...this.confirmations()];
   }
 }
@@ -144,7 +169,7 @@ class BridgeProjects {
       const row = (label, icon, command, description) => Object.assign(new vscode.TreeItem(label),
         { iconPath: new vscode.ThemeIcon(icon), description, command: { command, title: label } });
       const said = error.message.split("\n")[0];
-      const rows = [row("Could not list the projects", "warning", "tiaScl.refreshProjects", said.slice(0, 80))];
+      const rows = [Object.assign(row("Could not list the projects", "warning", "tiaScl.refreshProjects", said.slice(0, 80)), { tooltip: said })];
       // no token stored, or a wrong one: the way out is the login
       if (/needs a token|\b401\b/.test(said)) rows.unshift(row("Log in to bridge…", "key", "tiaScl.bridgeLogin", "then refresh"));
       return rows;
@@ -214,4 +239,4 @@ class Sections {
   }
 }
 
-module.exports = { Sections, Bridge, Monitoring, BridgeProjects, Files, filesUnder, SOURCE, CODE, SKIP };
+module.exports = { Sections, Bridge, turnOf, Monitoring, BridgeProjects, Files, filesUnder, SOURCE, CODE, SKIP };

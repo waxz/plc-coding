@@ -19,7 +19,7 @@ from pathlib import PurePosixPath
 
 from tia import TiaError
 
-from . import credentials
+from . import credentials, identity
 from tia.remote import RemoteTia
 
 
@@ -34,6 +34,7 @@ class HttpTia(RemoteTia):
         except credentials.CredentialsError as error:
             raise TiaError(str(error), 2) from None
         self.token = token or stored["bridge_token"]
+        self._given = bool(token)
         self.access = (stored["cf_access_client_id"], stored["cf_access_client_secret"])
         if not self.token:
             raise TiaError(f"the bridge needs a token: python -m bridge login {credentials.key(self.url)}, "
@@ -45,7 +46,8 @@ class HttpTia(RemoteTia):
         self.dirty, self.output, self.notes = False, "", ""
         self.lease = None
         self.keep_lease = keep_lease
-        # lease=False: for what needs none (status, approvals); TIA commands and PLC jobs then refuse
+        # lease=False: for what needs none (status, approvals, lists of projects, simulators and devices). TIA commands
+        # and PLC jobs then refuse; with keep_lease it is taken when the bridge asks for it (an older one does for lists)
         self.lease = self._take_lease() if lease else None
 
     # ---- the lease ----
@@ -93,7 +95,8 @@ class HttpTia(RemoteTia):
     def _headers(self):
         # Cloudflare's browser integrity check refuses Python's default "Python-urllib" (error 1010)
         headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json",
-                   "User-Agent": "plc-coding-bridge-client/1"}
+                   "User-Agent": "plc-coding-bridge-client/1",
+                   "X-Client": identity.header()}  # so that the bridge can tell others who holds the lease
         if self.lease:
             headers["X-Lease"] = self.lease
         if self.access[0]:
@@ -109,6 +112,12 @@ class HttpTia(RemoteTia):
             if retry and self.keep_lease and "take the lease first" in str(error):
                 self.lease = self._take_lease()
                 return self._exchange(method, path, body)
+            # somebody logged in again while this process ran on
+            if retry and not self._given and "HTTP 401" in str(error):
+                stored = credentials.load(self.url)["bridge_token"]
+                if stored and stored != self.token:
+                    self.token = stored
+                    return self._exchange(method, path, body)
             raise
 
     def _exchange(self, method, path, body=None):

@@ -168,6 +168,8 @@ The workflow, folder, manifest, logs, bridge pattern and safety rules stay the s
 | `tia download` guard | `src/TargetCommands.cs` | the same, in tia-cli |
 | Remote mode | `src/Remote.cs` | download unless started with `--allow-download` (only by the bridge with `--downloads`); paths outside the roots; `..`; attaching to a person's TIA Portal |
 | Bridge | `python/bridge/server.py` | raw download commands; downloads unless started with `--downloads`; requests without the token; two clients in one project; file access outside `plc-coding/` |
+| Users and roles | `python/bridge/users.py`, `roles.py` | changes by a viewer; changes to a real PLC, and confirming one from the editor, by anyone below commissioner. The shared token has its own role (`--token-role`) |
+| Activity log | `python/bridge/activity.py` | changes that cannot be logged. Each entry carries the hash of the one before, and clients remember the last one seen, so an edited, cut or rewritten log shows |
 | Cloudflare Access | `cloudflared` checks the Access login before passing a request on | anyone without an Access identity or service token |
 | Claude Code deny rules | `.claude/settings.json` | direct download commands and the web monitor's write endpoints (the bridge's download is not denied: the person at the PC is its gate) |
 | Push | `plcc/siemens.py` | lost work: backup first, nothing saved on failure, nothing deleted |

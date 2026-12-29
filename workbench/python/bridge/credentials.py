@@ -5,7 +5,8 @@
 
 Environment variables (PLC_BRIDGE_TOKEN, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET) win over the file.
 The file is refused when others can read it (on Linux and macOS), so a slip with chmod is noticed.
-Fill it with ``python -m bridge login <url>``, which asks without echoing.
+Fill it with ``python -m bridge login <url>``, which asks without echoing. After a login with a user name and a
+password, "bridge_token" is that login's session and "user" says whose it is; the password is not kept.
 """
 import json
 import os
@@ -64,8 +65,13 @@ def load(url):
     return {field: os.environ.get(ENVIRONMENT[field]) or stored.get(field) for field in FIELDS}
 
 
-def save(url, values):
-    """Adds or replaces the entry for url; empty values keep what was stored."""
+def user(url):
+    """Whose login is stored for url, or "" (the bridge's own token, or nothing)."""
+    return "" if os.environ.get("PLC_BRIDGE_TOKEN") else _read(path()).get(key(url), {}).get("user", "")
+
+
+def save(url, values, user=""):
+    """Adds or replaces the entry for url; empty values keep what was stored. user: whose login the token is."""
     file = path()
     file.parent.mkdir(parents=True, exist_ok=True)
     if os.name != "nt":
@@ -73,6 +79,10 @@ def save(url, values):
     everything = _read(file)
     entry = everything.get(key(url), {})
     entry.update({k: v for k, v in values.items() if k in FIELDS and v})
+    if values.get("bridge_token"):
+        entry.pop("user", None)
+        if user:
+            entry["user"] = user
     everything[key(url)] = entry
     data = json.dumps(everything, indent=1).encode("utf-8")
     descriptor = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
