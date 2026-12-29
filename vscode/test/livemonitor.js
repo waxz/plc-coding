@@ -31,13 +31,13 @@ assert.strictEqual(coil.pin, false);
   const kept = {}, north = { name: "north", folder: "/p/north", address: "192.168.0.1" }, south = { name: "south", folder: "/p/south", address: "" };
   let plcs = [north, south], bridge = "https://bridge", target = "10.0.0.9";
   const sources = new Sources({ memory: { get: k => kept[k], update: async (k, v) => { kept[k] = v; } }, plcs: () => plcs, target: () => target, bridgeUrl: () => bridge,
-    plcOf: file => plcs.length < 2 ? plcs[0] : plcs.find(p => file.startsWith(p.folder + "/")), simulation: async file => `sim:${file}`,
+    plcOf: file => plcs.length < 2 ? plcs[0] : plcs.find(p => file.startsWith(p.folder + "/")), simulation: async file => `sim:${file}`.replaceAll("\\", "/"),
     askAddress: async name => { asked.push(`address of ${name}`); return south.address = "192.168.0.2"; } });
   answers.push(i => i.kind === "bridge");
   assert.strictEqual((await sources.resolve("/p/north/a.scl")).url, "bridge:192.168.0.1");
   assert.strictEqual((await sources.resolve("/p/north/b.scl")).url, "bridge:192.168.0.1");
   assert.deepStrictEqual(asked.splice(0), ["Monitor north from"]);  // once
-  assert.ok((await sources.resolve("/p/south/a.scl")).url.replaceAll("\\", "/").startsWith("sim:/p/south"));  // no address: nothing to choose, nor the target's
+  assert.ok((await sources.resolve("/p/south/a.scl")).url.startsWith("sim:/p/south"));  // no address: nothing to choose, nor the target's
   assert.strictEqual((await sources.resolve("/p/south/a.scl", "bridge")).url, "bridge:192.168.0.2");
   assert.deepStrictEqual(asked.splice(0), ["address of south"]);
   answers.push(i => i.plc === north);
