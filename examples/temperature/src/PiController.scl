@@ -1,0 +1,40 @@
+FUNCTION_BLOCK "PiController"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// A PI controller, called at a fixed interval. The integral stops growing while the output is at its limit.
+   VAR_INPUT
+      enable : Bool;
+      setpoint : Real;
+      actual : Real;
+      gain : Real := 4.0;           // % output per degree
+      resetTime : Real := 30.0;     // s
+      interval : Real := 0.1;       // s: the period of the OB that calls this
+   END_VAR
+   VAR_OUTPUT
+      output : Real;                // 0..100 %
+      limited : Bool;
+   END_VAR
+   VAR
+      integral : Real;
+   END_VAR
+   VAR_TEMP
+      deviation : Real;
+      wanted : Real;
+   END_VAR
+
+BEGIN
+   IF NOT #enable THEN
+      #output := 0.0;
+      #integral := 0.0;
+      #limited := FALSE;
+      RETURN;
+   END_IF;
+
+   #deviation := #setpoint - #actual;
+   #wanted := #gain * #deviation + #integral;
+   #output := LIMIT(MN := 0.0, IN := #wanted, MX := 100.0);
+   #limited := #output <> #wanted;
+   IF NOT #limited AND #resetTime > 0.0 THEN
+      #integral := #integral + #gain * #deviation * #interval / #resetTime;
+   END_IF;
+END_FUNCTION_BLOCK

@@ -1,0 +1,13 @@
+DATA_BLOCK "Process"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+NON_RETAIN
+   VAR
+      enable : Bool;
+      setpoint : Real := 80.0;
+      doorOpen : Bool;
+      highest : Real;               // since it was set to 0
+   END_VAR
+
+BEGIN
+END_DATA_BLOCK

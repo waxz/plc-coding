@@ -1,0 +1,16 @@
+# a signal shorter than the delay is no alarm; holding Acknowledge down hides nothing
+set "EmergencyStopOk" = true
+set "MotorTripped" = true
+wait 0.3
+set "MotorTripped" = false
+wait 1
+expect "AlarmLamp" == false
+expect "Alarms_DB".alarms[1].count == 0
+set "Acknowledge" = true
+wait 0.1
+set "MotorTripped" = true
+wait 1
+set "MotorTripped" = false
+wait 0.1
+expect "AlarmLamp" == true
+expect "Alarms_DB".alarms[1].count == 1

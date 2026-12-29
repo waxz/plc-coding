@@ -1,0 +1,43 @@
+# the order is kept, and the data stays with its part
+set "Belt".part.id = 101
+set "Belt".part.good = true
+set "Belt".enter = true
+wait 0.02
+set "Belt".enter = false
+wait 0.02
+set "Belt".part.id = 102
+set "Belt".part.good = false
+set "Belt".enter = true
+wait 0.02
+set "Belt".enter = false
+wait 0.02
+set "Belt".part.id = 103
+set "Belt".part.good = true
+set "Belt".enter = true
+wait 0.02
+set "Belt".enter = false
+wait 0.02
+expect "Queue_DB".count == 3
+expect "RejectGate" == false
+set "Belt".leave = true
+wait 0.02
+set "Belt".leave = false
+wait 0.02
+expect "Queue_DB".partOut.id == 101
+expect "Queue_DB".partOut.good == true
+expect "RejectGate" == true
+set "Belt".leave = true
+wait 0.02
+set "Belt".leave = false
+wait 0.02
+expect "Queue_DB".partOut.id == 102
+expect "Queue_DB".partOut.good == false
+expect "RejectGate" == false
+set "Belt".leave = true
+wait 0.02
+set "Belt".leave = false
+wait 0.02
+expect "Queue_DB".partOut.id == 103
+expect "Queue_DB".partOut.good == true
+expect "RejectGate" == false
+expect "Queue_DB".empty == true

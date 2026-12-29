@@ -46,7 +46,7 @@ def settings_of(folder):
     says about it: the settings in the project's softplc.json, and tia-project.json's block numbers."""
     folder = Path(folder).resolve()
     found, numbers = {}, {}
-    above = []
+    above, called = [], (plcs.name_of(folder) or folder.name).lower()
     for root in folder.parents:
         if (root / "tia-project.json").is_file() or (root / plcs.PROJECT).is_file():
             above = [root]
@@ -64,7 +64,7 @@ def settings_of(folder):
             data = json.loads(path.read_text(encoding="utf-8-sig"))
             listed = data.get("plcs") or [{**data.get("plc", {}), "blocks": data.get("blocks", {})}]
             for plc in listed:
-                if str(plc.get("name", "")).lower() == folder.name.lower():
+                if str(plc.get("name", "")).lower() == called:
                     numbers = {**plc.get("blocks", {}), **numbers}
     if numbers:
         found["numbers"] = numbers
@@ -102,6 +102,10 @@ def _layout(folder):
         own = {**settings_of(root), **own}
     numbers = {**numbers, **own.get("numbers", {})}  # a snapshot keeps them in softplc.json (instance.py)
     more = [Path(p) for p in own.get("sources", [])]
+    for library in plcs.libraries_of(folder) or []:
+        if not library["path"].is_dir():
+            raise Unsupported(f"the library {library['reference']} is not there ({library['path']}): see {plcs.PROJECT}")
+        more.append(library["path"])
     return root, numbers, more
 
 
@@ -157,7 +161,7 @@ def load(*paths, numbers=None):
             kept[block.name.upper()] = block
     if twice:  # running one of them without saying which would test another program than the one meant
         raise Unsupported(f"declared twice: {'; '.join(twice[:3])}{' and more' if len(twice) > 3 else ''}. "
-                          "This looks like more than one project: run one project's folder")
+                          "This looks like more than one project, or a block that a library has too: keep one of them")
     for path in xmls:
         data = path.read_bytes()
         rows = addresses.table(data)
@@ -168,7 +172,7 @@ def load(*paths, numbers=None):
                     program.problems.append(f"tag {name}: {problem or 'no address'}")
                     continue
                 if (type_ or "").startswith('"'):
-                    program.problems.append(f"tag {name}: a tag of a PLC data type is not run")
+                    program.tags[name.upper()] = Tag(name, ("named", type_.strip('"'), True), found)
                     continue
                 program.tags[name.upper()] = Tag(name, type_ or "", addresses.span(type_, found))
             continue

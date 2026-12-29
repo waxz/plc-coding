@@ -1,0 +1,61 @@
+FUNCTION_BLOCK "AlarmList"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// Alarms with a delay, an acknowledgement, a horn, and which one came first.
+   VAR_INPUT
+      acknowledge : Bool;
+      silence : Bool;               // the horn only
+      onDelay : Time := T#500ms;    // shorter signals are no alarm
+   END_VAR
+   VAR_OUTPUT
+      horn : Bool;
+      lamp : Bool;                  // an alarm is active, or waits for its acknowledgement
+      first : Int := -1;            // the alarm that started it, -1: none
+      total : Int;                  // active now
+   END_VAR
+   VAR
+      alarms : Array[0..7] of "typeAlarm";
+      lastAcknowledge : Bool;
+   END_VAR
+   VAR_TEMP
+      i : Int;
+      acknowledged : Bool;
+      open : Bool;
+   END_VAR
+
+BEGIN
+   #acknowledged := #acknowledge AND NOT #lastAcknowledge;
+   #lastAcknowledge := #acknowledge;
+   #total := 0;
+   #open := FALSE;
+
+   FOR #i := 0 TO 7 DO
+      #alarms[#i].delay(IN := #alarms[#i].signal, PT := #onDelay);
+      IF #alarms[#i].delay.Q AND NOT #alarms[#i].active THEN
+         #alarms[#i].unacknowledged := TRUE;
+         #horn := TRUE;
+         IF #alarms[#i].count < 32767 THEN
+            #alarms[#i].count := #alarms[#i].count + 1;
+         END_IF;
+         IF #first < 0 THEN
+            #first := #i;
+         END_IF;
+      END_IF;
+      #alarms[#i].active := #alarms[#i].delay.Q;
+      IF #acknowledged THEN
+         #alarms[#i].unacknowledged := FALSE;
+      END_IF;
+      IF #alarms[#i].active THEN
+         #total := #total + 1;
+      END_IF;
+      #open := #open OR #alarms[#i].active OR #alarms[#i].unacknowledged;
+   END_FOR;
+
+   IF #acknowledged OR #silence THEN
+      #horn := FALSE;
+   END_IF;
+   IF NOT #open THEN
+      #first := -1;
+   END_IF;
+   #lamp := #open;
+END_FUNCTION_BLOCK

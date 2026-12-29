@@ -1,0 +1,15 @@
+# start and hold; the lamp follows after 2 s; stop wins over start
+expect "Belt" == false
+set "Start" = true
+wait 0.1
+set "Start" = false
+expect "Belt" == true within 0.1
+wait 1.5
+expect "Lamp" == false within 0.1
+expect "Lamp" == true within 1
+set "Stop" = true
+expect "Belt" == false within 0.1
+expect "Lamp" == false within 0.1
+set "Start" = true
+wait 0.2
+expect "Belt" == false within 0.1

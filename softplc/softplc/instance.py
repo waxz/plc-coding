@@ -10,7 +10,6 @@ Extensions (Python modules) are still imported from the PLC's own folder.
 """
 import hashlib
 import json
-import os
 import shutil
 from pathlib import Path
 
@@ -59,9 +58,19 @@ def _contents(folder):
     files, numbers = program.sources_of(folder)
     if not files:
         raise Unsupported(f"no sources in {folder}")
-    common = Path(os.path.commonpath([str(f.resolve().parent) for f in files]))
-    held = {f.resolve().relative_to(common).as_posix(): f for f in files}
+    # its own files keep their place; those from elsewhere lie under @library/, and "origins" says where they are from
+    elsewhere = {}
+    for library in plcs_model().libraries_of(folder) or []:
+        elsewhere[library["path"].resolve()] = library["name"]
+    for number, other in enumerate(program.folders_of(folder)[1:]):
+        elsewhere.setdefault(other.resolve(), f"{number}-{other.name}")
+    held = {}
+    for file in files:
+        real = file.resolve()
+        base = next((b for b in elsewhere if b in real.parents), None)
+        held[f"@library/{elsewhere[base]}/{real.relative_to(base).as_posix()}" if base else _inside(real, folder)] = file
     settings = program.settings_of(folder)
+    settings["origins"] = {f"@library/{name}": str(path) for path, name in elsewhere.items()}
     settings.pop("sources", None)  # their files are in the snapshot
     if numbers:
         settings["numbers"] = numbers
@@ -70,6 +79,18 @@ def _contents(folder):
     for relative in sorted(held):
         digest.update(relative.encode() + b"\0" + held[relative].read_bytes() + b"\0")
     return held, settings, digest.hexdigest()[:16]
+
+
+def plcs_model():
+    from sclang import plcs as model
+    return model
+
+
+def _inside(file, folder):
+    try:
+        return file.relative_to(folder).as_posix()
+    except ValueError:  # through a link: a name of its own
+        return f"@library/{hashlib.sha256(str(file.parent).encode()).hexdigest()[:8]}/{file.name}"
 
 
 def _hash_of(snapshot):
@@ -120,6 +141,13 @@ def load(root, name=None):
     return {"name": plc["name"], "hash": _hash_of(home / "loaded"), "path": str(home / "loaded")}
 
 
+def _origins(snapshot):
+    try:
+        return json.loads((snapshot / SETTINGS).read_text(encoding="utf-8")).get("origins", {})
+    except (OSError, ValueError):
+        return {}
+
+
 def status(root, port=4841):
     """Every instance: what is deployed and loaded, and whether the files have moved on since."""
     found = []
@@ -130,7 +158,7 @@ def status(root, port=4841):
             current = _contents(plc["folder"])[2]
         except (Unsupported, OSError, ValueError):
             current = None
-        found.append({"name": plc["name"], "folder": str(plc["folder"]), "port": plc["port"],
+        found.append({"name": plc["name"], "folder": str(plc["folder"]), "port": plc["port"], "origins": _origins(home / "loaded"),
                       "path": str(home / "loaded"), "deployed": bool(deployed), "loaded": bool(loaded),
                       "pending": bool(deployed) and deployed != loaded,
                       "changed": bool(loaded or deployed) and current != (deployed or loaded)})

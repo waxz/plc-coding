@@ -1,0 +1,15 @@
+# the pump runs and nothing comes: it stops, and stays off until someone acknowledges
+set "Enable" = true
+set "SimPipeBlocked" = true
+expect "Pump" == true within 12
+expect "AlarmLamp" == true within 6
+expect "Pump" == false within 0.1
+wait 3
+expect "Pump" == false within 0.1
+set "SimPipeBlocked" = false
+wait 1
+expect "AlarmLamp" == true
+set "Acknowledge" = true
+expect "Pump" == true within 0.2
+expect "AlarmLamp" == false within 0.1
+expect "Level_DB".level >= 79 within 20

@@ -1,0 +1,154 @@
+FUNCTION_BLOCK "Line_Client"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// A client of robot_studio's fieldbus gateway, from the parts of library/tcpstd: connection, parser, frames, and the
+// generated serializers of "Line_Inputs" and "Line_Outputs".
+//
+// After connecting it compares the layouts (LAYOUT_CHECK), asks for the outputs as they are now (HOLD), and from
+// then on (ready) sends the outputs for every new input image and at least every 50 ms.
+   VAR_INPUT
+      enable : Bool;
+      ip1 : Byte;
+      ip2 : Byte;
+      ip3 : Byte;
+      ip4 : Byte;
+      port : UInt;
+      node : Byte := 16#01;     // the channel's node
+      little : Bool;            // the config's endian: FALSE for BE, TRUE for LE
+   END_VAR
+
+   VAR_OUTPUT
+      ready : Bool;             // write the outputs
+      layoutMismatch : Bool;    // the gateway's config is another version: generate the serializers again
+      newInputs : Bool;         // for one call
+      framesOk : UDInt;
+      droppedBytes : UDInt;
+   END_VAR
+
+   VAR_IN_OUT
+      inputs : "Line_Inputs";
+      outputs : "Line_Outputs";
+   END_VAR
+
+   VAR
+      connection : "Tcp_Connection";
+      parser : "Tcp_Parser";
+      format : "Tcp_typeFormat";
+      rxChunk : "Tcp_typeBuffer";
+      rxPayload : "Tcp_typeBuffer";
+      txPayload : "Tcp_typeBuffer";
+      txFrame : "Tcp_typeBuffer";
+      txLen : DInt;
+      sending : Bool;
+      statReady : Bool;
+      statMismatch : Bool;
+      checked : Bool;
+      wantCheck : Bool;
+      wantHold : Bool;
+      sendDue : Bool;
+      again : TON_TIME;         // a request that is not answered is sent again
+      againPulse : Bool;
+      cyclic : TON_TIME;
+      cyclicPulse : Bool;
+   END_VAR
+
+   VAR_TEMP
+      okay : Bool;
+      more : Bool;
+      endAt : DInt;
+   END_VAR
+
+   VAR CONSTANT
+      INPUTS_SIZE : DInt := 21;
+      INPUTS_FINGERPRINT : DWord := 16#C557788A;
+      OUTPUTS_SIZE : DInt := 17;
+      OUTPUTS_FINGERPRINT : DWord := 16#902586B9;
+      FRAME_IO : Byte := 16#01;
+      FRAME_CHECK : Byte := 16#07;
+      FRAME_HOLD : Byte := 16#0D;
+   END_VAR
+
+BEGIN
+   #newInputs := FALSE;
+   #okay := "Tcp_Format"(kind := 1, little := #little, format := #format);
+   #connection(enable := #enable, server := FALSE, ip1 := #ip1, ip2 := #ip2, ip3 := #ip3, ip4 := #ip4, port := #port,
+               receive := #parser.ready OR NOT #connection.connected, send := #sending, sendLen := #txLen,
+               rxChunk := #rxChunk, txFrame := #txFrame);
+   IF #connection.sendTaken THEN
+      #sending := FALSE;
+   END_IF;
+   IF #connection.opened OR NOT #connection.connected THEN
+      #statReady := FALSE;
+      #checked := FALSE;
+      #statMismatch := FALSE;
+      #wantCheck := #connection.opened;
+      #wantHold := FALSE;
+      #sendDue := FALSE;
+      #sending := FALSE;
+   END_IF;
+
+   // every frame that has come; of several input images the newest stays
+   #parser(newData := #connection.newData, rcvdLen := #connection.rcvdLen, reset := #connection.opened,
+           format := #format, chunk := #rxChunk, payload := #rxPayload);
+   #more := #parser.frameReady;
+   WHILE #more DO
+      IF #parser.frameType = #FRAME_IO AND #checked THEN
+         #endAt := "Line_Inputs_FromBytes"(start := 0, length := #parser.payloadLen, little := #little,
+                                           value := #inputs, buffer := #rxPayload);
+         #newInputs := #endAt > 0;
+         #sendDue := TRUE;
+      ELSIF #parser.frameType = #FRAME_CHECK AND #parser.payloadLen = 17 THEN
+         #checked := #rxPayload.data[16] = 16#01;
+         #statMismatch := #rxPayload.data[16] = 16#00;
+         #wantHold := #checked AND NOT #statReady;
+      ELSIF #parser.frameType = #FRAME_HOLD AND NOT #statReady THEN
+         #endAt := "Line_Outputs_FromBytes"(start := 0, length := #parser.payloadLen, little := #little,
+                                            value := #outputs, buffer := #rxPayload);
+         #statReady := #endAt > 0;
+      END_IF;
+      #parser(newData := FALSE, rcvdLen := 0, reset := FALSE, format := #format, chunk := #rxChunk, payload := #rxPayload);
+      #more := #parser.frameReady;
+   END_WHILE;
+
+   // send one frame at a time
+   #again(IN := #connection.connected AND NOT #statReady AND NOT #againPulse, PT := T#1S);
+   #againPulse := #again.Q;
+   IF #againPulse THEN
+      #wantCheck := NOT #checked;
+      #wantHold := #checked;
+   END_IF;
+   #cyclic(IN := #statReady AND NOT #cyclicPulse, PT := T#50MS);
+   #cyclicPulse := #cyclic.Q;
+   IF #cyclicPulse THEN
+      #sendDue := TRUE;
+   END_IF;
+   IF #connection.connected AND NOT #sending THEN
+      IF #wantCheck THEN
+         #wantCheck := FALSE;
+         "Tcp_PutDWord"(pos := 0, value := #INPUTS_FINGERPRINT, little := #little, buffer := #txPayload);
+         "Tcp_PutDWord"(pos := 4, value := DINT_TO_DWORD(#INPUTS_SIZE), little := #little, buffer := #txPayload);
+         "Tcp_PutDWord"(pos := 8, value := #OUTPUTS_FINGERPRINT, little := #little, buffer := #txPayload);
+         "Tcp_PutDWord"(pos := 12, value := DINT_TO_DWORD(#OUTPUTS_SIZE), little := #little, buffer := #txPayload);
+         #txLen := "Tcp_Build"(frameType := #FRAME_CHECK, node := #node, payloadLen := 16, format := #format,
+                               payload := #txPayload, frame := #txFrame);
+         #sending := TRUE;
+      ELSIF #wantHold THEN
+         #wantHold := FALSE;
+         #txLen := "Tcp_Build"(frameType := #FRAME_HOLD, node := #node, payloadLen := 0, format := #format,
+                               payload := #txPayload, frame := #txFrame);
+         #sending := TRUE;
+      ELSIF #statReady AND #sendDue THEN
+         #sendDue := FALSE;
+         #outputs.clock.ack_ns := #inputs.clock.t_ns;   // copied back: the gateway measures the round trip
+         #outputs.clock.scan := #inputs.clock.scan;
+         #endAt := "Line_Outputs_ToBytes"(start := 0, little := #little, value := #outputs, buffer := #txPayload);
+         #txLen := "Tcp_Build"(frameType := #FRAME_IO, node := #node, payloadLen := #endAt, format := #format,
+                               payload := #txPayload, frame := #txFrame);
+         #sending := TRUE;
+      END_IF;
+   END_IF;
+   #ready := #statReady;
+   #layoutMismatch := #statMismatch;
+   #framesOk := #parser.framesOk;
+   #droppedBytes := #parser.droppedBytes;
+END_FUNCTION_BLOCK

@@ -1,0 +1,8 @@
+ORGANIZATION_BLOCK "Main"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+
+BEGIN
+   "Queue_DB"(enter := "Belt".enter, leave := "Belt".leave, clear := "Belt".clear, partIn := "Belt".part);
+   "RejectGate" := NOT "Queue_DB".empty AND NOT "Queue_DB".places["Queue_DB".head].good;   // the next part to come
+END_ORGANIZATION_BLOCK

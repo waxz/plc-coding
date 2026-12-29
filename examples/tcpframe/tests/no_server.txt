@@ -1,0 +1,5 @@
+# nobody answers: not connected, nothing counted (real time: TCP is involved)
+set "TcpDemo_DB".port = 9
+wait 1
+expect "TcpDemo_DB".connected == false within 0.1
+expect "TcpDemo_DB".inOrder == 0 within 0.1

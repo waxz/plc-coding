@@ -1,0 +1,10 @@
+# reaches the setpoint, without going far above it, and holds it
+set "Process".enable = true
+expect "Pi_DB".limited == true within 1
+expect "Oven_DB".temperature ~ 80 +- 1 within 120
+wait 120
+expect "Oven_DB".temperature ~ 80 +- 0.5 within 0.2
+expect "Process".highest <= 90
+set "Process".enable = false
+expect "Pi_DB".output == 0 within 0.2
+expect "Oven_DB".temperature <= 40 within 120

@@ -1,7 +1,9 @@
-# softplc: run a TIA Portal project's program on any machine, before it goes to TIA
+# PLC Proof (`softplc`): run, sanitize and profile a TIA Portal program on any machine, before it goes to TIA
 
-Status: proof of concept, 2026-12-28. A project of its own inside plc-coding (`plc-coding/softplc`), kept apart so it can be released on its own. It runs `examples/bridge-test` and the folder pulled from `BridgeTest1511v26`:
-- `motor_test.txt` passes 13/13 in simulated time (1.5 s simulated in 9 ms);
+**PLC Proof** is the product name; the folder, the Python package and the command line stay `softplc`.
+
+Status: proof of concept, 2026-12-29. A project of its own inside plc-coding (`plc-coding/softplc`), kept apart so it can be released on its own. It runs [`../examples/motor`](../examples/motor/README.md) and the folder pulled from `BridgeTest1511v26`:
+- `tests/motor.txt` passes 13/13 in simulated time (1.5 s simulated in 9 ms);
 - it also passes 13/13 in real time over OPC UA, through the same test runner the bridge uses on PLCSIM.
 
 **It is a first check only.** A run here shows the program as this runner understands it. The TIA compile and PLCSIM remain the checks before a real PLC.
@@ -16,8 +18,12 @@ python -m softplc check <folder>                     what loads, what is refused
 python -m softplc test  <folder> <script.txt> ...    test scripts in simulated time: fast and repeatable
 python -m softplc serve <folder> [--port 4840]       real time; tags over OPC UA, named as on PLCSIM
                         [--control]                  "stop" / "start" on stdin (STOP keeps values)
+python -m softplc profile <folder> [script.txt ...]  where the cycle goes: blocks, lines, variables, TCP
+                        [--cycles 200] [--json]
 python -m softplc scl   <block.xml>                  a LAD block as the SCL that runs
 ```
+
+`check`, `test` and `serve` take `--sanitize`: see below.
 
 The folder can be:
 - the editor's layout (`tia-project.json` + `tia-source/<PLC>/`);
@@ -29,6 +35,40 @@ The folder can be:
 One folder is one project. A block or data type declared in two source files is refused, naming both.
 
 `serve` publishes every DB member and tag with the names an S7-1500 uses: the Siemens namespace URI, NodeIds such as `"Cmd"."start"`. The bridge's OPC UA client, the web monitor and the test scripts reach it as they reach PLCSIM.
+
+## The sanitizer: runtime errors a CPU does not explain
+
+Like `-fsanitize` of g++: the program runs as always, and each error is reported once, with its block, line, values, callers and how often it happened.
+
+```
+Main.scl:5:1: warning: "D".u is a USInt (0..255): 300 does not fit [overflow; cycle 0, 10 times]
+```
+
+| Kind | Reports |
+|---|---|
+| `index` | an array index outside its bounds, with the variable that held it (stops the run) |
+| `division` | division by zero (an integer one stops the run); NaN or infinity stored in a Real |
+| `overflow` | a number that doesn't fit its variable, or the type it is computed in (`Int * Int` into a DInt) |
+| `conversion` | `DINT_TO_INT` and the like of a value the target can't hold |
+| `string` | text cut off by a `String[n]` |
+| `unset` | a temporary read, or an FC's output or result returned, before anything in that call wrote it |
+| `buffer` | `TSEND` or `Serialize` beyond the array |
+
+- With `--sanitize`, any report makes `check` and `test` fail. In VS Code it is always on for them, and reports go to Problems without failing a test.
+- It sees only what runs: use test scripts that reach the limits. The language server warns beforehand about indices it can work out.
+- Byte, Word, DWord and LWord are bits, so cutting them isn't reported.
+- Structs and arrays among temporaries aren't followed by `unset`.
+- For a LAD block, the line is that of its SCL form (`softplc scl`).
+
+## The profiler: where the cycle goes
+
+`python -m softplc profile` runs a number of cycles or a test script, and shows:
+- **blocks:** calls, own time, time with the blocks they call;
+- **lines:** own time and how often each ran (VS Code draws this as a heat map);
+- **variables:** reads, writes and values moved, so a copied array counts with its size;
+- **TCP connections:** bytes, sends, receives, the longest gap, most bytes waiting, errors.
+
+**Counts are exact. Times are this PC's**, and an instruction's cost here is not its cost on a CPU: use the shares to find the bottleneck, not to predict a cycle time. For milliseconds, a baseline has to be measured on a real CPU; `--json` gives `perCallMs` per block to compare with it.
 
 ## How it works
 
@@ -100,14 +140,17 @@ Extensions are loaded in three ways:
 The side bar's **softplc (this machine)** section has:
 - **Instances:** one per PLC, with Start, STOP, Restart, Deploy and Download (`softplc/instance.py`), OPC UA from `tiaScl.softplcPort` (4841 by default) upwards;
 - **Check program;**
-- **Monitor:** watch tables and trends over OPC UA; the same page reads a PLC by changing the data source URL.
+- **Monitor:** watch tables and trends over OPC UA; each PLC has its own page, which reads the PLC itself after switching from Simulation to Bridge.
+- **Profile:** the heat map;
 - **Run all tests,** and a ▶ on each script (`tests/*.txt`, `*_test.txt`, `*.plctest`); the folder it runs is chosen in the section's first row. A failing step is marked on its line in the script.
 
 ## Files
 
-- `softplc/`: `instance.py` (one CPU per PLC: deploy, load), `program.py` (loading), `interpreter.py`, `cpu.py`, `values.py`, `instructions/`, `extensions.py`, `scripts.py` (the test script format), `script.py` (running one), `opcua.py`, `_frontend.py` (where sclang comes from), `__main__.py`.
+- `softplc/`: `instance.py` (one CPU per PLC: deploy, load), `program.py` (loading), `interpreter.py`, `cpu.py`, `values.py`, `instructions/`, `extensions.py`, `scripts.py` (the test script format), `script.py` (running one), `opcua.py`, `sanitizer.py`, `profiler.py`, `areas.py` (tags of a PLC data type), `_frontend.py` (where sclang comes from), `__main__.py`.
 - `tests/test_instance.py`: instances. `tests/test_softplc.py`: 20 tests (`python -m unittest discover -s tests`).
-- `examples/bridge-test`: the blocks run on PLCSIM on 2026-12-27.
+- `tests/test_examples.py`: every folder in `../examples` compiles, runs and passes its own scripts.
+- `tests/test_real_programs.py`: what programs pulled from real projects use. `tests/test_sanitizer.py`: each error is caught, correct programs stay silent.
+- `../examples/motor`: the blocks run on PLCSIM on 2026-12-27.
 - Outside this folder: `workbench/python/sclang/lad2scl.py` (LAD → SCL, part of the front end), and `workbench/python/test_softplc_link.py` (the editor's path, and the same script format as the bridge).
 
 ## Before a release

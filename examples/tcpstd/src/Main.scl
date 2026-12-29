@@ -1,0 +1,12 @@
+ORGANIZATION_BLOCK "Main"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// The belt runs while the eye is free.
+BEGIN
+   "Line_Client_DB"(enable := TRUE, ip1 := 127, ip2 := 0, ip3 := 0, ip4 := 1, port := "Line_DB".port,
+                    little := "Line_DB".little, inputs := "Line_DB".in, outputs := "Line_DB".out);
+   IF "Line_Client_DB".ready THEN
+      "Line_DB".out.belt.run := NOT "Line_DB".in.eye.blocked;
+      "Line_DB".out.belt.speed := 1.5;
+   END_IF;
+END_ORGANIZATION_BLOCK

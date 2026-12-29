@@ -1,0 +1,12 @@
+# the test most people write: it passes
+set "Scale".weight = 500
+set "Scale".take = true
+wait 0.02
+set "Scale".take = false
+wait 0.02
+set "Scale".weight = 700
+set "Scale".take = true
+wait 0.02
+set "Scale".take = false
+wait 0.02
+expect "Statistics_DB".mean == 600

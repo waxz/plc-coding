@@ -1,0 +1,7 @@
+ORGANIZATION_BLOCK "Main"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+
+BEGIN
+   "Statistics_DB"(take := "Scale".take, weight := "Scale".weight);
+END_ORGANIZATION_BLOCK

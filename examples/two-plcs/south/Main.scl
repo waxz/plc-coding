@@ -1,0 +1,4 @@
+ORGANIZATION_BLOCK "Main"
+BEGIN
+   "Level".value := "ScaleRaw"(raw := "Level".raw, low := 0.0, high := 16.0);
+END_ORGANIZATION_BLOCK

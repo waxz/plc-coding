@@ -1,6 +1,6 @@
 """The CPU: memory (I, Q, M, DBs), the OB schedule, the clock, and the extensions' hooks.
 
-    cpu = Cpu(program.load("examples/bridge-test"))
+    cpu = Cpu(program.load("../examples/motor"))
     cpu.start()                     # startup OBs, then RUN
     cpu.write('"Cmd".start', True)
     cpu.advance(0.5)                # 50 cycles of 10 ms, in simulated time: as fast as Python runs
@@ -15,28 +15,34 @@ reason, as a CPU without an error OB would.
 """
 import re
 
-from . import extensions as _extensions
-from .instructions import default_registry
+from . import areas, extensions as _extensions
+from .instructions import clock, default_registry
 from .interpreter import Frame, Interpreter
+from .profiler import Profiler
+from .sanitizer import Sanitizer
 import time
 
-from .values import ALIASES, Array, Fault, Struct, Unsupported, coerce, default, read_area, write_area
+from .values import ALIASES, REFERENCES, Array, Fault, Opaque, Struct, Unsupported, coerce, default, read_area, write_area
 
 CYCLIC_DEFAULT_MS = {30: 5000, 31: 2000, 32: 1000, 33: 500, 34: 200, 35: 100, 36: 50, 37: 20, 38: 10}
 DEPTH_LIMIT = 24  # nesting depth of calls (S7-1500: 24 per priority class)
 
 
 class Cpu:
-    def __init__(self, program, registry=None, extensions=(), cycle_ms=10, obs=None):
+    def __init__(self, program, registry=None, extensions=(), cycle_ms=10, obs=None, sanitize=False, profile=False):
         self.program = program
         self.registry = registry or default_registry()
         self.cycle_ms = cycle_ms
         self.now_ms = 0
+        self.started_at = clock.started_at()  # what RD_SYS_T counts from
         self.state, self.reason = "STOP", ""
         self.cycles = 0
         self.inputs, self.outputs, self.memory = bytearray(65536), bytearray(65536), bytearray(65536)
         self.dbs = {}  # UPPER name -> Struct
+        self.views = {}  # UPPER name of a tag of a PLC data type -> its view (areas.py)
         self.depth = 0
+        self.sanitizer = Sanitizer(self) if sanitize else None  # sanitizer.py
+        self.profiler = Profiler(self) if profile else None  # profiler.py
         self.interpreter = Interpreter(self)
         self.extensions = []
         self.ob_settings = obs or {}
@@ -64,9 +70,24 @@ class Cpu:
             return self.memory
         raise Unsupported(f"absolute access to {address.area}")
 
+    def tag_place(self, tag):
+        """Where a tag is read and written. One of a PLC data type is a view of its bytes (areas.py)."""
+        from .interpreter import Place
+        if isinstance(tag.type, str):
+            area = self.area(tag.address)
+            return Place(lambda: read_area(area, tag.address, tag.type),
+                         lambda v: write_area(area, tag.address, tag.type, v), tag.type)
+        key = tag.name.upper()
+        if key not in self.views:
+            self.views[key] = areas.view(self, tag.address, tag.type)
+        found = self.views[key]
+        return Place(lambda: found, found.assign, tag.type)
+
     def make(self, type_, init=None, frame=None):
         """A new value of a declared type (sclang's type forms)."""
         if isinstance(type_, str):
+            if type_.upper() in self.registry.structs:  # DTL
+                return self.make(("named", type_, False), None, frame)
             value = default(type_)
             if init is not None:
                 value = coerce(self.interpreter.value(init, frame or Frame(None)), type_)
@@ -86,7 +107,7 @@ class Cpu:
             return found
         if kind == "named":
             name = type_[1]
-            if name.upper() in ("VARIANT", "ANY", "POINTER"):
+            if name.upper() in REFERENCES:
                 return None  # a reference: what the caller passes
             if name.upper() in ALIASES:
                 return default(ALIASES[name.upper()])
@@ -106,6 +127,8 @@ class Cpu:
                 return system.new()
             if name.upper().startswith(("STRING", "WSTRING")):
                 return ""
+            if not type_[2]:
+                return Opaque(name)
             raise Unsupported(f'the data type "{name}"')
         raise Unsupported(f"a type of kind {kind}")
 
@@ -120,7 +143,9 @@ class Cpu:
         found.sections = {}
         for var in block.vars.values():
             if var.section in sections:
-                found.add(var.name, var.type, self.make(var.type, var.init, Frame(block)))
+                # an Array[*] in-out has the caller's bounds: nothing until a call gives it an array
+                open_array = var.section == "VAR_IN_OUT" and var.type and var.type[0] == "array" and None in var.type[2]
+                found.add(var.name, var.type, None if open_array else self.make(var.type, var.init, Frame(block)))
                 found.sections[var.name.upper()] = var.section
         return found
 
@@ -131,15 +156,27 @@ class Cpu:
 
     def temps(self, block, parameters=False):
         sections = ("VAR_TEMP", "VAR_INPUT", "VAR_OUTPUT", "VAR_IN_OUT") if parameters else ("VAR_TEMP",)
-        return self._members(block, sections)  # optimized blocks: temps start at 0 in every call
+        found = self._members(block, sections)
+        if self.sanitizer:  # what a call has to write before it is read, or before it returns
+            found.unset = {key for key, section in found.sections.items()
+                           if section in ("VAR_TEMP", "VAR_OUTPUT") and isinstance(found.types[key], str)}
+        return found  # optimized blocks: temps start at 0 in every call
 
     def enter(self, block):
         self.depth += 1
+        if self.sanitizer:
+            self.sanitizer.enter(block)
+        if self.profiler:
+            self.profiler.enter(block)
         if self.depth > DEPTH_LIMIT:
             raise Fault(f"calls nested deeper than {DEPTH_LIMIT} at {block.name}")
 
     def leave(self):
         self.depth -= 1
+        if self.sanitizer:
+            self.sanitizer.leave()
+        if self.profiler:
+            self.profiler.leave()
 
     def _build_dbs(self):
         self.dbs = {}
@@ -210,12 +247,19 @@ class Cpu:
             if getattr(block, "untranslatable", None):
                 raise Unsupported(block.untranslatable)
             self.depth = 0
+            if self.sanitizer:
+                self.sanitizer.start(block)
+            if self.profiler:
+                self.profiler.enter(block)
             self.interpreter.run(block.body, Frame(block, None, self.temps(block)))
             return True
         except (Fault, Unsupported, RecursionError) as error:
             what = "not supported" if isinstance(error, Unsupported) else "fault"
             self.stop(f"{what} in {block.name}: {error}")
             return False
+        finally:
+            while self.profiler and self.profiler.stack:
+                self.profiler.leave()
 
     def cycle(self):
         """One cycle: inputs from the extensions, the program cycle OBs, the cyclic interrupts that are due,
@@ -223,6 +267,7 @@ class Cpu:
         if self.state != "RUN":
             self.now_ms += self.cycle_ms
             return
+        began = time.perf_counter()
         for extension in self.extensions:
             extension.before_cycle(self)
         for block in self.schedule["cycle"]:
@@ -234,6 +279,8 @@ class Cpu:
                 self._next_cyclic[block.name] += every
         for extension in self.extensions:
             extension.after_cycle(self)
+        if self.profiler:
+            self.profiler.cycle(time.perf_counter() - began)
         self.cycles += 1
         self.now_ms += self.cycle_ms
         if self.realtime:  # wait for the wall clock, so a partner on the network sees real time
@@ -312,6 +359,9 @@ class Cpu:
             name = next(b.name for b in self.program.blocks.values() if b.name.upper() == key)
             walk(f'"{name}"', db, None, None, None)
         for tag in self.program.tags.values():
+            if not isinstance(tag.type, str):
+                walk(f'"{tag.name}"', self.tag_place(tag).get(), None, None, None)
+                continue
             area = self.area(tag.address)
             found.append((f'"{tag.name}"', lambda t=tag, a=area: read_area(a, t.address, t.type),
                           lambda v, t=tag, a=area: write_area(a, t.address, t.type, v), tag.type))

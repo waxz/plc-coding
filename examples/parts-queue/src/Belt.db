@@ -1,0 +1,13 @@
+DATA_BLOCK "Belt"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+NON_RETAIN
+   VAR
+      enter : Bool;
+      leave : Bool;
+      clear : Bool;
+      part : "typePart";
+   END_VAR
+
+BEGIN
+END_DATA_BLOCK

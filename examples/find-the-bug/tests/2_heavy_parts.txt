@@ -1,0 +1,52 @@
+# ten parts of 4 kg
+set "Scale".weight = 4000
+set "Scale".take = true
+wait 0.02
+set "Scale".take = false
+wait 0.02
+set "Scale".weight = 4000
+set "Scale".take = true
+wait 0.02
+set "Scale".take = false
+wait 0.02
+set "Scale".weight = 4000
+set "Scale".take = true
+wait 0.02
+set "Scale".take = false
+wait 0.02
+set "Scale".weight = 4000
+set "Scale".take = true
+wait 0.02
+set "Scale".take = false
+wait 0.02
+set "Scale".weight = 4000
+set "Scale".take = true
+wait 0.02
+set "Scale".take = false
+wait 0.02
+set "Scale".weight = 4000
+set "Scale".take = true
+wait 0.02
+set "Scale".take = false
+wait 0.02
+set "Scale".weight = 4000
+set "Scale".take = true
+wait 0.02
+set "Scale".take = false
+wait 0.02
+set "Scale".weight = 4000
+set "Scale".take = true
+wait 0.02
+set "Scale".take = false
+wait 0.02
+set "Scale".weight = 4000
+set "Scale".take = true
+wait 0.02
+set "Scale".take = false
+wait 0.02
+set "Scale".weight = 4000
+set "Scale".take = true
+wait 0.02
+set "Scale".take = false
+wait 0.02
+expect "Statistics_DB".mean == 4000

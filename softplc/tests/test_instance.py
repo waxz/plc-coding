@@ -9,7 +9,7 @@ from softplc import instance, program
 from softplc.cpu import Cpu
 from softplc.values import Unsupported
 
-EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "bridge-test"
+EXAMPLE = Path(__file__).resolve().parents[2] / "examples" / "motor"
 
 
 class Instances(unittest.TestCase):
@@ -25,7 +25,7 @@ class Instances(unittest.TestCase):
 
     def test_one_instance_per_plc_with_its_own_port(self):
         self.assertEqual([("PLC_1", 4841), ("PLC_2", 4842)], [(p["name"], p["port"]) for p in instance.plcs(self.root)])
-        self.assertEqual(["bridge-test"], [p["name"] for p in instance.plcs(EXAMPLE)])
+        self.assertEqual(["motor"], [p["name"] for p in instance.plcs(EXAMPLE)])
         with self.assertRaisesRegex(Unsupported, "say which PLC"):
             instance.deploy(self.root)
 

@@ -132,7 +132,7 @@ def _bytes(data, length):
 
 def _fill(data, received):
     for n, b in enumerate(received):
-        data.items[n] = chr(b) if data.element == "Char" else coerce(b, data.element)
+        data.set(data.low + n, chr(b) if data.element == "Char" else b)
 
 
 class TCON(Block):
@@ -194,8 +194,16 @@ class TSEND(Block):
             state.set("STATUS", NOT_CONNECTED)
             return
         try:
-            found.send(_bytes(state.get("DATA"), state.get("LEN")))
+            data, length = state.get("DATA"), state.get("LEN")
+            if cpu.sanitizer and length > len(getattr(data, "items", ())):
+                cpu.sanitizer.report("buffer", f"TSEND: LEN is {length}, and DATA has {len(data.items)} bytes")
+            sent, began = _bytes(data, length), time.perf_counter()
+            found.send(sent)
+            if cpu.profiler:
+                cpu.profiler.link(state.get("ID"), sends=1, sentBytes=len(sent), sendMs=(time.perf_counter() - began) * 1000)
         except OSError:
+            if cpu.profiler:
+                cpu.profiler.link(state.get("ID"), errors=1)
             state.set("ERROR", True)
             state.set("STATUS", NOT_CONNECTED)
             return
@@ -234,6 +242,8 @@ class TRCV(Block):
             state.set("STATUS", NOT_CONNECTED)
             return
         found.rx += new
+        if cpu.profiler:
+            cpu.profiler.received(state.get("ID"), len(new), len(found.rx))
         ready = found.rx[:wanted] if state.get("ADHOC") else (found.rx[:wanted] if len(found.rx) >= wanted else b"")
         if ready:
             _fill(data, ready)

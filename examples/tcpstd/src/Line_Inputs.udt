@@ -1,0 +1,19 @@
+TYPE "Line_Inputs"
+VERSION : 0.1
+// What the gateway sends: a member per device of the channel's inputs, with the fields of its fieldbus.yaml.
+   STRUCT
+      belt : Struct
+         running : Bool;
+         speed : Real;
+      END_STRUCT;
+      eye : Struct
+         blocked : Bool;
+         count : UDInt;
+      END_STRUCT;
+      clock : Struct
+         t_ns : ULInt;
+         scan : UDInt;
+      END_STRUCT;
+   END_STRUCT;
+
+END_TYPE

@@ -1,0 +1,14 @@
+# the motor follows its setpoint in steps, the tank fills and drains
+set "Cmd".speedSetpoint = 600
+set "Cmd".start = true
+expect "Rig_DB".running == true within 0.1
+expect "Cmd".start == false within 0.1
+expect "Rig_DB".speed == 600 within 2
+set "Cmd".fill = true
+expect "Rig_DB".levelHigh == true within 6
+set "Cmd".fill = false
+set "Cmd".drain = true
+expect "Rig_DB".levelLow == true within 4
+set "Cmd".stop = true
+expect "Rig_DB".speed == 0 within 2
+expect "Rig_DB".starts == 1

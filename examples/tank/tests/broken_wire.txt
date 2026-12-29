@@ -1,0 +1,8 @@
+# a sensor without a wire reads far below zero: that is not an empty tank
+set "Enable" = true
+expect "Pump" == true within 12
+set "SimWireBroken" = true
+expect "Pump" == false within 0.1
+expect "AlarmLamp" == true within 0.1
+set "SimWireBroken" = false
+expect "AlarmLamp" == false within 0.1

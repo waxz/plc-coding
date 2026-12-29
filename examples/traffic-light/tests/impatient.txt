@@ -1,0 +1,10 @@
+# pressing right after green waits for the cars' time; pressing all the time doesn't upset the order
+set "PushButton" = true
+wait 1
+expect "CarGreen" == true within 0.1
+wait 3
+expect "CarGreen" == true within 0.1
+expect "WalkGreen" == true within 7
+expect "CarGreen" == true within 9
+expect "WalkGreen" == true within 12
+expect "Crossing_DB".conflict == false

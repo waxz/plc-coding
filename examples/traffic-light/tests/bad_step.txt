@@ -1,0 +1,6 @@
+# a step that doesn't exist (a wrong value in the DB) ends in red for all, then the cars go on
+set "Crossing_DB".step = 77
+wait 0.1
+expect "CarRed" == true within 0.1
+expect "WalkRed" == true within 0.1
+expect "CarGreen" == true within 2

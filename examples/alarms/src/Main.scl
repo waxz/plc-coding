@@ -1,0 +1,12 @@
+ORGANIZATION_BLOCK "Main"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+
+BEGIN
+   "Alarms_DB".alarms[0].signal := NOT "EmergencyStopOk";     // wired so that a broken wire is an alarm
+   "Alarms_DB".alarms[1].signal := "MotorTripped";
+   "Alarms_DB".alarms[2].signal := "PressureLow";
+   "Alarms_DB"(acknowledge := "Acknowledge", silence := "Silence");
+   "Horn" := "Alarms_DB".horn;
+   "AlarmLamp" := "Alarms_DB".lamp;
+END_ORGANIZATION_BLOCK

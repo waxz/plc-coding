@@ -1,0 +1,51 @@
+FUNCTION_BLOCK "LevelControl"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// Fills a tank between two levels, and stops when the pump runs without effect.
+   VAR_INPUT
+      raw : Int;                    // the level sensor: 0..27648 is 0..100 %
+      enable : Bool;
+      acknowledge : Bool;
+      low : Real := 30.0;           // % : the pump starts
+      high : Real := 80.0;          // % : the pump stops
+      noFlowTime : Time := T#5s;    // the level has to rise within this time
+   END_VAR
+   VAR_OUTPUT
+      pump : Bool;
+      level : Real;                 // %
+      noFlow : Bool;                // the pump ran and nothing came: stays until acknowledged
+      sensorFault : Bool;           // a broken wire or a short circuit
+   END_VAR
+   VAR
+      watch : TON_TIME;
+      levelBefore : Real;
+      rising : Bool;
+      lastAcknowledge : Bool;
+   END_VAR
+
+BEGIN
+   #sensorFault := #raw < -200 OR #raw > 28000;
+   #level := SCALE_X(MIN := 0.0, VALUE := NORM_X(MIN := 0, VALUE := #raw, MAX := 27648), MAX := 100.0);
+
+   IF #level <= #low THEN
+      #pump := TRUE;
+   ELSIF #level >= #high THEN
+      #pump := FALSE;
+   END_IF;
+
+   #rising := #level > #levelBefore + 0.5;
+   #watch(IN := #pump AND NOT #rising AND NOT #noFlow, PT := #noFlowTime);
+   IF #rising OR NOT #pump OR #level < #levelBefore THEN
+      #levelBefore := #level;
+   END_IF;
+   IF #watch.Q THEN
+      #noFlow := TRUE;
+   ELSIF #acknowledge AND NOT #lastAcknowledge THEN
+      #noFlow := FALSE;
+   END_IF;
+   #lastAcknowledge := #acknowledge;
+
+   IF #noFlow OR #sensorFault OR NOT #enable THEN
+      #pump := FALSE;
+   END_IF;
+END_FUNCTION_BLOCK

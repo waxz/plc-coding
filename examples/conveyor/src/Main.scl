@@ -1,0 +1,7 @@
+ORGANIZATION_BLOCK "Main"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+
+BEGIN
+   "Conveyor_DB"(start := "Start", stop := "Stop", run => "Belt");
+END_ORGANIZATION_BLOCK

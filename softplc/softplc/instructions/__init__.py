@@ -88,10 +88,11 @@ class Registry:
 
 
 def default_registry():
-    from . import communication, standard
+    from . import clock, communication, standard
     registry = Registry()
     standard.install(registry)
     communication.install(registry)
+    clock.install(registry)
     return registry
 
 

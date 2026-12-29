@@ -1,0 +1,63 @@
+FUNCTION_BLOCK "TrafficLight"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// A crossing with a push button. Cars have green until someone asks; every change goes through a time with red for all.
+   VAR_INPUT
+      request : Bool;
+      minGreen : Time := T#5s;      // cars keep green at least this long
+      yellow : Time := T#3s;
+      allRed : Time := T#1s;
+      walk : Time := T#6s;
+   END_VAR
+   VAR_OUTPUT
+      carRed : Bool;
+      carYellow : Bool;
+      carGreen : Bool;
+      walkRed : Bool;
+      walkGreen : Bool;
+      waiting : Bool;               // the light in the push button
+      conflict : Bool;              // both had green once: stays set, must never happen
+   END_VAR
+   VAR
+      step : Int;                   // 0 cars, 1 yellow, 2 all red, 3 people walk, 4 all red
+      stepTimer : TON_TIME;
+      duration : Time;
+      restart : Bool;
+   END_VAR
+
+BEGIN
+   IF #request AND #step <> 3 THEN
+      #waiting := TRUE;
+   END_IF;
+
+   CASE #step OF
+      0:
+         #duration := #minGreen;
+      1:
+         #duration := #yellow;
+      2, 4:
+         #duration := #allRed;
+      3:
+         #duration := #walk;
+      ELSE
+         #step := 4;                // an unknown step: red for all, then from the start
+         #duration := #allRed;
+   END_CASE;
+
+   #stepTimer(IN := NOT #restart, PT := #duration);
+   #restart := FALSE;
+   IF #stepTimer.Q AND (#step <> 0 OR #waiting) THEN
+      #step := (#step + 1) MOD 5;
+      #restart := TRUE;             // the timer starts again for the new step
+      IF #step = 3 THEN
+         #waiting := FALSE;
+      END_IF;
+   END_IF;
+
+   #carGreen := #step = 0;
+   #carYellow := #step = 1;
+   #carRed := NOT #carGreen AND NOT #carYellow;
+   #walkGreen := #step = 3;
+   #walkRed := NOT #walkGreen;
+   #conflict := #conflict OR (#walkGreen AND NOT #carRed);
+END_FUNCTION_BLOCK

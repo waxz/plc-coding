@@ -1,0 +1,21 @@
+# one person crosses: yellow, red for all, walk, red for all, cars again
+wait 6
+expect "CarGreen" == true
+expect "WalkRed" == true
+set "PushButton" = true
+wait 0.1
+set "PushButton" = false
+expect "ButtonLamp" == true
+expect "CarYellow" == true within 0.2
+wait 2.5
+expect "CarYellow" == true within 0.1
+expect "CarRed" == true within 1
+expect "WalkRed" == true within 0.1
+expect "WalkGreen" == true within 1.5
+expect "ButtonLamp" == false within 0.1
+wait 5
+expect "WalkGreen" == true within 0.1
+expect "WalkRed" == true within 1.5
+expect "CarRed" == true within 0.1
+expect "CarGreen" == true within 1.5
+expect "Crossing_DB".conflict == false

@@ -4,7 +4,12 @@
     python -m softplc test   <folder> <script.txt> ...    test scripts in simulated time (fast, repeatable)
     python -m softplc serve  <folder> [--port 4840]       real time, tags over OPC UA (as PLCSIM)
                              [--control]                  "stop" and "start" on stdin; ends when stdin closes
+    python -m softplc profile <folder> [script.txt ...]   where the cycle goes: blocks, lines, variables, TCP (profiler.py)
+                             [--cycles 200] [--json]
     python -m softplc scl    <block.xml>                  a LAD block as the SCL that runs
+
+--sanitize also watches the run for what a CPU does not say: array indices, overflows, lost conversions, cut
+strings, temporaries and outputs nothing wrote, buffers (sanitizer.py). Any report fails check and test.
 
 Options: --cycle MS (default 10), --extension module:Class (repeatable). softplc.json in the folder may
 give {"cycle_ms": 10, "extensions": [...], "obs": {"Name": {"kind": "cyclic", "every_ms": 50}}}.
@@ -42,19 +47,25 @@ def _cpu(arguments):
         sys.path.append(home)  # a snapshot (instance.py): its extensions stay in the PLC's folder
     loaded = program.load(arguments.folder)
     extensions, cycle, obs = _settings(arguments.folder, arguments)
-    return loaded, Cpu(loaded, extensions=extensions, cycle_ms=cycle, obs=obs)
+    return loaded, Cpu(loaded, extensions=extensions, cycle_ms=cycle, obs=obs,
+                       sanitize=arguments.sanitize, profile=arguments.command == "profile")
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m softplc", description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("check", "test", "serve"):
+    for name in ("check", "test", "serve", "profile"):
         command = commands.add_parser(name)
         command.add_argument("folder")
         command.add_argument("--cycle", type=float)
         command.add_argument("--extension", action="append")
+        command.add_argument("--sanitize", action="store_true")
         if name == "test":
             command.add_argument("scripts", nargs="+")
+            command.add_argument("--json", action="store_true")
+        if name == "profile":
+            command.add_argument("scripts", nargs="*")
+            command.add_argument("--cycles", type=int, default=200)
             command.add_argument("--json", action="store_true")
         if name == "serve":
             command.add_argument("--port", type=int, default=4840)
@@ -83,6 +94,30 @@ def main(argv=None):
         return 1
 
 
+def profile(cpu, cycles, text=None):
+    """Runs a test script, or this many cycles, on a CPU made with profile=True."""
+    from . import script
+    cpu.start()
+    try:
+        if text is None:
+            for _ in range(cycles):
+                cpu.cycle()
+        else:
+            script.run(cpu, text)
+    finally:
+        cpu.close()
+    return cpu.profiler.result()
+
+
+def _reports(cpu, folder, quiet=False):
+    """What --sanitize found, said as the compiler's findings are."""
+    from . import compile as compiler
+    found = cpu.sanitizer.findings() if cpu.sanitizer else []
+    for report in found if not quiet else ():
+        print(compiler.line(report, folder))
+    return found
+
+
 def _run(arguments):
     loaded, cpu = _cpu(arguments)
     if arguments.command == "check":
@@ -95,8 +130,20 @@ def _run(arguments):
             print(f"refused: {problem}")
         cpu.start()
         cpu.cycle()
+        if not schedule["cycle"] and not schedule["cyclic"]:
+            print("note: no program cycle or cyclic OB in this folder: the blocks load, but nothing runs each cycle")
         print(f"after one cycle: {cpu.state}{' - ' + cpu.reason if cpu.reason else ''}")
-        return 0 if cpu.state == "RUN" and not loaded.problems else 1
+        return 0 if cpu.state == "RUN" and not loaded.problems and not _reports(cpu, arguments.folder) else 1
+    if arguments.command == "profile":
+        from . import profiler, script
+        for path in arguments.scripts or [None]:
+            loaded, cpu = _cpu(arguments)
+            found = profile(cpu, arguments.cycles, path and Path(path).read_text(encoding="utf-8"))
+            print(json.dumps(found) if arguments.json else f"{path or ''}\n{profiler.text(found)}".strip())
+            if cpu.state != "RUN":
+                print(f"STOP: {cpu.reason}", file=sys.stderr)
+                return 1
+        return 0
     if arguments.command == "test":
         from . import script
         failed = 0
@@ -114,7 +161,8 @@ def _run(arguments):
                     print(f"{mark} {step['line']:>3}  {step['text']}{extra}")
                 print(f"{path}: {'passed' if result['passed'] else 'FAILED'}, "
                       f"{result['simulated_s']:.2f} s simulated in {result['wall_s']:.3f} s, {result['cycles']} cycles")
-            failed += not result["passed"]
+            reports = _reports(cpu, arguments.folder, arguments.json)  # said for a failed script too: they are often why
+            failed += not result["passed"] or bool(reports)
         return 1 if failed else 0
     from .opcua import Server
     cpu.start()
@@ -154,9 +202,13 @@ def _controlled(cpu, server):
         closed.set()
 
     threading.Thread(target=listen, daemon=True).start()
-    said = None
+    said, reported = None, 0
     try:
         while not closed.wait(0.1):
+            if cpu.sanitizer and len(cpu.sanitizer.found) > reported:
+                for report in list(cpu.sanitizer.found.values())[reported:]:
+                    print(f"REPORT {json.dumps(report)}", flush=True)
+                    reported += 1
             now = "RUN" if cpu.state == "RUN" else f"STOP {cpu.reason}"
             if now != said:
                 said = now

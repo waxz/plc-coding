@@ -1,0 +1,10 @@
+ORGANIZATION_BLOCK "Control"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// A cyclic interrupt of 100 ms: a controller needs a fixed interval, which the program cycle is not.
+
+BEGIN
+   "Pi_DB"(enable := "Process".enable, setpoint := "Process".setpoint, actual := "Oven_DB".temperature);
+   "Oven_DB"(heating := "Pi_DB".output, doorOpen := "Process".doorOpen);
+   "Process".highest := MAX(IN1 := "Process".highest, IN2 := "Oven_DB".temperature);
+END_ORGANIZATION_BLOCK

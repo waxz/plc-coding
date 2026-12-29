@@ -1,0 +1,57 @@
+# one more than the array holds
+set "Scale".weight = 100
+set "Scale".take = true
+wait 0.02
+set "Scale".take = false
+wait 0.02
+set "Scale".weight = 100
+set "Scale".take = true
+wait 0.02
+set "Scale".take = false
+wait 0.02
+set "Scale".weight = 100
+set "Scale".take = true
+wait 0.02
+set "Scale".take = false
+wait 0.02
+set "Scale".weight = 100
+set "Scale".take = true
+wait 0.02
+set "Scale".take = false
+wait 0.02
+set "Scale".weight = 100
+set "Scale".take = true
+wait 0.02
+set "Scale".take = false
+wait 0.02
+set "Scale".weight = 100
+set "Scale".take = true
+wait 0.02
+set "Scale".take = false
+wait 0.02
+set "Scale".weight = 100
+set "Scale".take = true
+wait 0.02
+set "Scale".take = false
+wait 0.02
+set "Scale".weight = 100
+set "Scale".take = true
+wait 0.02
+set "Scale".take = false
+wait 0.02
+set "Scale".weight = 100
+set "Scale".take = true
+wait 0.02
+set "Scale".take = false
+wait 0.02
+set "Scale".weight = 100
+set "Scale".take = true
+wait 0.02
+set "Scale".take = false
+wait 0.02
+set "Scale".weight = 100
+set "Scale".take = true
+wait 0.02
+set "Scale".take = false
+wait 0.02
+expect "Statistics_DB".mean == 100

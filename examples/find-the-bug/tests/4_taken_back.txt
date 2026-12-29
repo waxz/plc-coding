@@ -1,0 +1,10 @@
+# one part, and it is taken back
+set "Scale".weight = 100
+set "Scale".take = true
+wait 0.02
+set "Scale".take = false
+wait 0.02
+set "Scale".weight = -1
+wait 0.02
+set "Scale".weight = 0
+expect "Statistics_DB".sum == 100

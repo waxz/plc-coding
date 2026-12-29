@@ -1,0 +1,59 @@
+FUNCTION_BLOCK "PartsQueue"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// First in, first out: the parts on a belt between two stations. A ring of 8 places; nothing is moved.
+   VAR_INPUT
+      enter : Bool;                 // an edge puts "partIn" at the end
+      leave : Bool;                 // an edge takes the first one into "partOut"
+      clear : Bool;
+      partIn : "typePart";
+   END_VAR
+   VAR_OUTPUT
+      partOut : "typePart";
+      count : Int;
+      full : Bool;
+      empty : Bool;
+      lost : Int;                   // entered while full
+      missing : Int;                // left while empty
+   END_VAR
+   VAR
+      places : Array[0..7] of "typePart";
+      head : Int;                   // the first part
+      lastEnter : Bool;
+      lastLeave : Bool;
+   END_VAR
+   VAR CONSTANT
+      SIZE : Int := 8;
+   END_VAR
+
+BEGIN
+   IF #clear THEN
+      #count := 0;
+      #head := 0;
+      #lost := 0;
+      #missing := 0;
+   END_IF;
+
+   // leaving first: a full belt can take a part in the same cycle that one leaves
+   IF #leave AND NOT #lastLeave THEN
+      IF #count > 0 THEN
+         #partOut := #places[#head];
+         #head := (#head + 1) MOD #SIZE;
+         #count := #count - 1;
+      ELSE
+         #missing := #missing + 1;
+      END_IF;
+   END_IF;
+   IF #enter AND NOT #lastEnter THEN
+      IF #count < #SIZE THEN
+         #places[(#head + #count) MOD #SIZE] := #partIn;
+         #count := #count + 1;
+      ELSE
+         #lost := #lost + 1;
+      END_IF;
+   END_IF;
+   #lastEnter := #enter;
+   #lastLeave := #leave;
+   #full := #count >= #SIZE;
+   #empty := #count = 0;
+END_FUNCTION_BLOCK

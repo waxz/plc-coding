@@ -1,0 +1,10 @@
+# a setpoint it can't reach for minutes must not be paid for later
+set "Process".enable = true
+set "Process".setpoint = 400
+wait 300
+expect "Pi_DB".output == 100
+set "Process".setpoint = 80
+expect "Pi_DB".output == 0 within 0.3
+expect "Oven_DB".temperature ~ 80 +- 2 within 200
+wait 120
+expect "Oven_DB".temperature ~ 80 +- 1 within 0.2

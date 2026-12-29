@@ -1,0 +1,8 @@
+# a game starts with two pieces each; the PLC answers the first move
+set "GameIn".active = 3
+set "GameIn".start = true
+expect "Reversi_DB".yours == 2 within 1
+expect "Reversi_DB".plcs == 2
+expect "Reversi_DB".phase == 1 within 1
+expect "Reversi_DB".board[27] != 0
+expect "Reversi_DB".board[0] == 0

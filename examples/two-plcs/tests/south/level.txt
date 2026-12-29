@@ -1,0 +1,4 @@
+set "Level".raw = 13824
+wait 0.1
+expect "Level".value > 7.9
+expect "Level".value < 8.1

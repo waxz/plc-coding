@@ -1,0 +1,7 @@
+# the games hold still when the page stops counting
+set "GameIn".beat = 1
+wait 1
+expect "GameIn".paused == false within 0.1
+expect "GameIn".paused == true within 2
+set "GameIn".beat = 2
+expect "GameIn".paused == false within 0.1

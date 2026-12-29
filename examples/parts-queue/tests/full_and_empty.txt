@@ -1,0 +1,151 @@
+# five through first, so that the ring goes round its end; then more than it holds, and more than there are
+set "Belt".part.id = 1
+set "Belt".enter = true
+wait 0.02
+set "Belt".enter = false
+wait 0.02
+set "Belt".leave = true
+wait 0.02
+set "Belt".leave = false
+wait 0.02
+set "Belt".part.id = 2
+set "Belt".enter = true
+wait 0.02
+set "Belt".enter = false
+wait 0.02
+set "Belt".leave = true
+wait 0.02
+set "Belt".leave = false
+wait 0.02
+set "Belt".part.id = 3
+set "Belt".enter = true
+wait 0.02
+set "Belt".enter = false
+wait 0.02
+set "Belt".leave = true
+wait 0.02
+set "Belt".leave = false
+wait 0.02
+set "Belt".part.id = 4
+set "Belt".enter = true
+wait 0.02
+set "Belt".enter = false
+wait 0.02
+set "Belt".leave = true
+wait 0.02
+set "Belt".leave = false
+wait 0.02
+set "Belt".part.id = 5
+set "Belt".enter = true
+wait 0.02
+set "Belt".enter = false
+wait 0.02
+set "Belt".leave = true
+wait 0.02
+set "Belt".leave = false
+wait 0.02
+set "Belt".part.id = 11
+set "Belt".enter = true
+wait 0.02
+set "Belt".enter = false
+wait 0.02
+set "Belt".part.id = 12
+set "Belt".enter = true
+wait 0.02
+set "Belt".enter = false
+wait 0.02
+set "Belt".part.id = 13
+set "Belt".enter = true
+wait 0.02
+set "Belt".enter = false
+wait 0.02
+set "Belt".part.id = 14
+set "Belt".enter = true
+wait 0.02
+set "Belt".enter = false
+wait 0.02
+set "Belt".part.id = 15
+set "Belt".enter = true
+wait 0.02
+set "Belt".enter = false
+wait 0.02
+set "Belt".part.id = 16
+set "Belt".enter = true
+wait 0.02
+set "Belt".enter = false
+wait 0.02
+set "Belt".part.id = 17
+set "Belt".enter = true
+wait 0.02
+set "Belt".enter = false
+wait 0.02
+set "Belt".part.id = 18
+set "Belt".enter = true
+wait 0.02
+set "Belt".enter = false
+wait 0.02
+set "Belt".part.id = 19
+set "Belt".enter = true
+wait 0.02
+set "Belt".enter = false
+wait 0.02
+expect "Queue_DB".full == true
+expect "Queue_DB".count == 8
+expect "Queue_DB".lost == 1
+# out and in within one cycle, while full
+set "Belt".part.id = 20
+set "Belt".leave = true
+set "Belt".enter = true
+wait 0.02
+set "Belt".leave = false
+set "Belt".enter = false
+wait 0.02
+expect "Queue_DB".partOut.id == 11
+expect "Queue_DB".count == 8
+expect "Queue_DB".lost == 1
+set "Belt".leave = true
+wait 0.02
+set "Belt".leave = false
+wait 0.02
+expect "Queue_DB".partOut.id == 12
+set "Belt".leave = true
+wait 0.02
+set "Belt".leave = false
+wait 0.02
+expect "Queue_DB".partOut.id == 13
+set "Belt".leave = true
+wait 0.02
+set "Belt".leave = false
+wait 0.02
+expect "Queue_DB".partOut.id == 14
+set "Belt".leave = true
+wait 0.02
+set "Belt".leave = false
+wait 0.02
+expect "Queue_DB".partOut.id == 15
+set "Belt".leave = true
+wait 0.02
+set "Belt".leave = false
+wait 0.02
+expect "Queue_DB".partOut.id == 16
+set "Belt".leave = true
+wait 0.02
+set "Belt".leave = false
+wait 0.02
+expect "Queue_DB".partOut.id == 17
+set "Belt".leave = true
+wait 0.02
+set "Belt".leave = false
+wait 0.02
+expect "Queue_DB".partOut.id == 18
+set "Belt".leave = true
+wait 0.02
+set "Belt".leave = false
+wait 0.02
+expect "Queue_DB".partOut.id == 20
+set "Belt".leave = true
+wait 0.02
+set "Belt".leave = false
+wait 0.02
+expect "Queue_DB".missing == 1
+expect "Queue_DB".count == 0

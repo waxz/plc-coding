@@ -1,0 +1,12 @@
+FUNCTION "ScaleRaw" : Real
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// An analog input (0..27648) as a value between low and high.
+   VAR_INPUT
+      raw : Int;
+      low : Real;
+      high : Real;
+   END_VAR
+BEGIN
+   #ScaleRaw := #low + INT_TO_REAL(#raw) / 27648.0 * (#high - #low);
+END_FUNCTION

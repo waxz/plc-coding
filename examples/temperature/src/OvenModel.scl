@@ -1,0 +1,23 @@
+FUNCTION_BLOCK "OvenModel"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// The oven, for tests: at 100 % it would reach 200 degrees above the room. Leave this block and its call out of a real PLC.
+   VAR_INPUT
+      heating : Real;               // %
+      doorOpen : Bool;
+      interval : Real := 0.1;       // s
+   END_VAR
+   VAR_OUTPUT
+      temperature : Real := 20.0;
+   END_VAR
+   VAR_TEMP
+      loss : Real;
+   END_VAR
+
+BEGIN
+   #loss := (#temperature - 20.0) / 60.0;
+   IF #doorOpen THEN
+      #loss := #loss * 1.5;
+   END_IF;
+   #temperature := #temperature + (#heating * 2.0 / 60.0 - #loss) * #interval;
+END_FUNCTION_BLOCK

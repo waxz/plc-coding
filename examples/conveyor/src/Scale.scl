@@ -1,0 +1,11 @@
+FUNCTION "Scale" : Real
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      raw : Int;
+      gain : Real;
+   END_VAR
+
+BEGIN
+   #Scale := INT_TO_REAL(#raw) * #gain;
+END_FUNCTION

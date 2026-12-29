@@ -1,0 +1,19 @@
+# the pressure falls, then the motor trips: the first one is kept until all are gone and acknowledged
+set "EmergencyStopOk" = true
+wait 1
+expect "AlarmLamp" == false
+set "PressureLow" = true
+wait 0.6
+set "MotorTripped" = true
+expect "Alarms_DB".total == 2 within 1
+expect "Alarms_DB".first == 2
+expect "Horn" == true
+set "PressureLow" = false
+set "MotorTripped" = false
+expect "Alarms_DB".total == 0 within 0.1
+expect "AlarmLamp" == true
+expect "Alarms_DB".first == 2
+set "Acknowledge" = true
+expect "AlarmLamp" == false within 0.1
+expect "Horn" == false within 0.1
+expect "Alarms_DB".first == -1 within 0.1

@@ -18,6 +18,9 @@ INTEGERS = {  # name: (bits, signed)
 REALS = {"Real", "LReal"}
 
 
+REFERENCES = ("VARIANT", "ANY", "POINTER")  # what the caller passes, not a copy
+
+
 class Fault(Exception):
     """A runtime error the CPU would answer with STOP (no error OB in this runner)."""
 
@@ -82,6 +85,40 @@ class Array:
         return [plain(v) for v in self.items]
 
 
+def copied(value, type_=None):
+    """The value as an assignment or an input gets it: a struct or an array is copied whole. An instance and
+    what a Variant points to stay what they are."""
+    if type_ == "Variant" or (isinstance(type_, tuple) and type_[0] == "named" and type_[1].upper() in REFERENCES):
+        return value
+    if isinstance(value, Array):
+        items = [copied(v) for v in value.items] if value.items and isinstance(value.items[0], (Struct, Array)) \
+            else list(value.items)
+        return Array(value.low, items, value.element)
+    if isinstance(value, Struct) and value.kind in ("struct", "udt"):
+        found = Struct(value.kind, value.block)
+        found.types, found.names = value.types, value.names
+        found.values = {k: copied(v) for k, v in value.values.items()}
+        return found
+    return value
+
+
+class Opaque(Struct):
+    """A variable of a system type the runner does not model (a technology object, say): it may be declared and
+    passed on, and the first use of it stops the run with the type's name."""
+
+    def __init__(self, type_):
+        super().__init__("opaque")
+        self.type = type_
+
+    def has(self, name):
+        raise Unsupported(f"the data type {self.type}")
+
+    get = has
+
+    def set(self, name, value):
+        raise Unsupported(f"the data type {self.type}")
+
+
 def plain(value):
     return value.plain() if isinstance(value, (Struct, Array)) else value
 
@@ -117,7 +154,7 @@ def coerce(value, type_):
     if name == "LReal":
         return float(value)
     if name in ("String", "WString"):
-        return str(value)[:254]
+        return str(value)[:getattr(type_, "length", None) or 254]
     if name in ("Char", "WChar"):
         return (str(value) or "\0")[:1]
     return value

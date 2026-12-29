@@ -136,7 +136,7 @@ def read(data, start, value, type_):
             for n, item in enumerate(value.items):
                 found = take(item, value.element)
                 if not isinstance(found, (Struct, Array)):
-                    value.items[n] = coerce(found, value.element)
+                    value.set(value.low + n, found)
             cursor.to_word()
             return value
         if kind == "Bool":

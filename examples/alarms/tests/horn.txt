@@ -1,0 +1,12 @@
+# silence stops the horn, not the alarm; the next alarm sounds it again
+set "EmergencyStopOk" = true
+set "MotorTripped" = true
+expect "Horn" == true within 1
+set "Silence" = true
+expect "Horn" == false within 0.1
+set "Silence" = false
+wait 0.5
+expect "Horn" == false within 0.1
+expect "AlarmLamp" == true
+set "EmergencyStopOk" = false
+expect "Horn" == true within 1

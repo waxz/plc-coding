@@ -1,0 +1,8 @@
+# an open door: the output goes up and the temperature comes back
+set "Process".enable = true
+wait 240
+expect "Pi_DB".output ~ 30 +- 1 within 0.2
+set "Process".doorOpen = true
+wait 180
+expect "Oven_DB".temperature ~ 80 +- 0.5 within 0.2
+expect "Pi_DB".output ~ 45 +- 1 within 0.2

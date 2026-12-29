@@ -1,0 +1,7 @@
+# a sine of 100 with a period of 10 s
+expect "Wave_DB".sine > 99 within 5
+expect "Wave_DB".sine < -99 within 10
+set "Settings".enabled = false
+wait 0.2
+set "Cmd".echo = 21
+expect "Rig_DB".echoDoubled == 42 within 0.1

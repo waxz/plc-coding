@@ -1,0 +1,14 @@
+DATA_BLOCK "Line_DB"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+NON_RETAIN
+   VAR
+      port : UInt := 5001;
+      little : Bool;                       // the config's endian: FALSE for BE, TRUE for LE
+      in : "Line_Inputs";
+      out : "Line_Outputs";
+   END_VAR
+
+BEGIN
+
+END_DATA_BLOCK

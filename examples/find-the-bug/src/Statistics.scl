@@ -1,0 +1,47 @@
+FUNCTION_BLOCK "Statistics"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// The mean of the last ten weights, in grams. It compiles without a warning and has three mistakes.
+   VAR_INPUT
+      take : Bool;
+      weight : Int;
+   END_VAR
+   VAR_OUTPUT
+      mean : Int;
+      sum : Int;
+   END_VAR
+   VAR
+      weights : Array[0..9] of Int;
+      next : Int;
+      taken : Int;
+      lastTake : Bool;
+   END_VAR
+   VAR_TEMP
+      i : Int;
+   END_VAR
+
+BEGIN
+   IF #take AND NOT #lastTake THEN
+      #weights[#next] := #weight;
+      #next := #next + 1;
+      IF #next > 10 THEN
+         #next := 0;
+      END_IF;
+      IF #taken < 10 THEN
+         #taken := #taken + 1;
+      END_IF;
+   END_IF;
+   #lastTake := #take;
+
+   #sum := 0;
+   FOR #i := 0 TO 9 DO
+      #sum := #sum + #weights[#i];
+   END_FOR;
+   IF #take THEN
+      #mean := #sum / #taken;
+   END_IF;
+   IF NOT #take AND #weight < 0 THEN      // a negative weight takes the last one back
+      #taken := #taken - 1;
+      #mean := #sum / #taken;
+   END_IF;
+END_FUNCTION_BLOCK

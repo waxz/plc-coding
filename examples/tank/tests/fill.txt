@@ -1,0 +1,9 @@
+# between 30 and 80 %, again and again
+set "Enable" = true
+expect "Pump" == false within 0.1
+expect "Pump" == true within 12
+expect "Level_DB".level ~ 30 +- 1 within 0.1
+expect "Pump" == false within 12
+expect "Level_DB".level ~ 80 +- 1 within 0.1
+expect "Pump" == true within 30
+expect "AlarmLamp" == false

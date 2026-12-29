@@ -109,11 +109,17 @@ class Convert(Function):
 
     def call(self, cpu, args):
         value = _one(args, self.name)
+        if isinstance(value, str) and self.target not in ("Char", "WChar"):
+            value = ord(value[:1] or "\0")
+        elif self.target in ("Char", "WChar") and not isinstance(value, str):
+            return chr(int(value) & (0xFF if self.target == "Char" else 0xFFFF))
         copy = BIT_COPIES.get((self.source, self.target))
         if copy:
             return struct.unpack(copy[1], struct.pack(copy[0], coerce(value, self.source)))[0]
+        if cpu.sanitizer:
+            cpu.sanitizer.converted(value, self.source, self.target)
         if self.target in INTEGERS and isinstance(value, float):
-            value = _round(value)
+            value = _round(value) if math.isfinite(value) else 0
         return coerce(value, self.target)
 
 
@@ -161,8 +167,15 @@ class Serialize(Function):
         if not hasattr(target, "items"):
             raise Fault("Serialize: DEST_ARRAY is not an array")
         try:
-            end = write(source.get(), source.type, target.items, int(pos.get()))
+            items = target.items
+            end = write(source.get(), source.type, items, int(pos.get()))
+            if target.items is not items:  # a view of I, Q or M (areas.py) gives a copy of its bytes
+                for n, value in enumerate(items):
+                    target.set(target.low + n, value)
         except Fault:
+            if cpu.sanitizer:
+                cpu.sanitizer.report("buffer", f"Serialize: the variable does not fit in {len(target.items)} bytes from "
+                                               f"POS {pos.get()}: nothing is written")
             return coerce(0x80B4, "Int")  # the array is too small (TIA: 16#80B4 in RET_VAL)
         pos.set(end)
         return 0
@@ -193,6 +206,7 @@ class Deserialize(Function):
 
 TYPES = "Bool Byte Word DWord LWord SInt Int DInt LInt USInt UInt UDInt ULInt Real LReal Time LTime".split()
 BY_UPPER = {t.upper(): t for t in TYPES}
+BY_UPPER.update(CHAR="Char", WCHAR="WChar")
 
 
 def _conversion(name):
@@ -314,6 +328,60 @@ class F_TRIG(Block):
         state.set("_M", clk)
 
 
+def _text(name, *parameters):
+    """The arguments of a string instruction, by position or name."""
+    def read(args):
+        found = list(args.get(None, [])) + [args[p] for p in parameters if p in args]
+        return _need(found, len(parameters), name)
+    return read
+
+
+def _strings():
+    """LEN, LEFT, RIGHT, MID, FIND, CONCAT: positions count from 1, and FIND gives 0 for nothing found."""
+    size, left, right, mid, find = (_text("LEN", "IN"), _text("LEFT", "IN", "L"), _text("RIGHT", "IN", "L"),
+                                    _text("MID", "IN", "L", "P"), _text("FIND", "IN1", "IN2"))
+
+    def middle(args):
+        text, length, first = mid(args)
+        return text[max(first - 1, 0):max(first - 1, 0) + max(length, 0)]
+
+    def last(args):
+        text, length = right(args)
+        return text[-length:] if length > 0 else ""
+    return [_Simple("LEN", lambda a: len(size(a)[0])), _Simple("LEFT", lambda a: left(a)[0][:max(left(a)[1], 0)]),
+            _Simple("RIGHT", last), _Simple("MID", middle), _Simple("FIND", lambda a: find(a)[0].find(find(a)[1]) + 1),
+            _Simple("CONCAT", lambda a: "".join(_numbered(a)))]
+
+
+class CharsToString(Function):
+    """Chars_TO_Strg: Cnt characters (0: all) of an array of Byte or Char, from pChars, into a String."""
+    name = "CHARS_TO_STRG"
+    by_reference = True
+
+    def call(self, cpu, args):
+        items = args["CHARS"].get().items
+        first, count = int(args["PCHARS"].get()), int(args["CNT"].get()) or len(items)
+        if first < 0 or first + count > len(items):
+            raise Fault("Chars_TO_Strg: outside the array")
+        text = "".join(c if isinstance(c, str) else chr(c) for c in items[first:first + count])
+        args["STRG"].set(text.split("\0")[0])
+
+
+class StringToChars(Function):
+    """Strg_TO_Chars: a String's characters into an array of Byte or Char, from pChars; Cnt says how many."""
+    name = "STRG_TO_CHARS"
+    by_reference = True
+
+    def call(self, cpu, args):
+        array, first, text = args["CHARS"].get(), int(args["PCHARS"].get()), args["STRG"].get()
+        if first < 0 or first + len(text) > len(array.items):
+            raise Fault("Strg_TO_Chars: outside the array")
+        for n, c in enumerate(text):
+            array.set(array.low + first + n, c if array.element == "Char" else ord(c) & 0xFF)
+        if "CNT" in args:
+            args["CNT"].set(len(text))
+
+
 def install(registry: Registry):
     for function in FUNCTIONS:
         registry.add(function)
@@ -321,6 +389,10 @@ def install(registry: Registry):
         registry.add(Shift(name))
     registry.add(Serialize)
     registry.add(Deserialize)
+    for function in _strings():
+        registry.add(function)
+    registry.add(CharsToString)
+    registry.add(StringToChars)
     for block in (TON, TOF, TP, CTU, CTD, R_TRIG, F_TRIG):
         registry.add(block)
     if _conversion not in Registry.patterns:

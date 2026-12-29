@@ -1,0 +1,9 @@
+ORGANIZATION_BLOCK "Main"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+
+BEGIN
+   "Level_DB"(raw := "LevelRaw", enable := "Enable", acknowledge := "Acknowledge");
+   "Pump" := "Level_DB".pump;
+   "AlarmLamp" := "Level_DB".noFlow OR "Level_DB".sensorFault;
+END_ORGANIZATION_BLOCK

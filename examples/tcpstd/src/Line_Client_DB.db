@@ -1,0 +1,9 @@
+DATA_BLOCK "Line_Client_DB"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+NON_RETAIN
+"Line_Client"
+
+BEGIN
+
+END_DATA_BLOCK

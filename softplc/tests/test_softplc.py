@@ -17,7 +17,7 @@ from softplc.extensions import Extension
 from softplc.instructions import Block
 from softplc.values import Unsupported
 
-EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 
 
 def lad_block(parts, wires):
@@ -217,7 +217,7 @@ END_DATA_BLOCK
 
 class LadderTests(unittest.TestCase):
     def test_the_bridge_test_lamp_runs_as_scl(self):
-        loaded = program.load(EXAMPLES / "bridge-test")
+        loaded = program.load(EXAMPLES / "motor")
         self.assertEqual('"Status".lamp := "Motor_DB".running;', loaded.blocks["LAMP"].scl.splitlines()[-1])
 
     def test_a_latch_a_fork_and_an_edge(self):
@@ -246,14 +246,14 @@ class LadderTests(unittest.TestCase):
 
 class ScriptTests(unittest.TestCase):
     def test_the_bridge_test_passes_in_simulated_time(self):
-        cpu = Cpu(program.load(EXAMPLES / "bridge-test")).start()
-        result = script.run(cpu, (EXAMPLES / "bridge-test" / "motor_test.txt").read_text())
+        cpu = Cpu(program.load(EXAMPLES / "motor")).start()
+        result = script.run(cpu, (EXAMPLES / "motor" / "tests" / "motor.txt").read_text())
         self.assertTrue(result["passed"], [r for r in result["results"] if not r.get("ok")])
         self.assertEqual(13, len(result["results"]))
         self.assertLess(result["wall_s"], 2)
 
     def test_a_failing_expectation_says_what_was_read(self):
-        cpu = Cpu(program.load(EXAMPLES / "bridge-test")).start()
+        cpu = Cpu(program.load(EXAMPLES / "motor")).start()
         result = script.run(cpu, 'set "Cmd".start = true\nexpect "Motor_DB".speed > 1000 within 1')
         self.assertFalse(result["passed"])
         self.assertEqual(500, result["results"][1]["read"])  # 5 per 10 ms cycle: 100 cycles in 1 s
@@ -381,7 +381,7 @@ class OpcUaTests(unittest.TestCase):
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
-        cpu = Cpu(program.load(EXAMPLES / "bridge-test")).start()
+        cpu = Cpu(program.load(EXAMPLES / "motor")).start()
         server = Server(cpu, port=port, say=lambda text: None).start()
         client = Client(f"opc.tcp://127.0.0.1:{port}")
         client.connect()

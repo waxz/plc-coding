@@ -1,0 +1,5 @@
+# LAD calls an SCL function
+set "SpeedSetpoint" = 500
+expect "Conveyor_DB".speed ~ 250 +- 0.01 within 0.1
+set "SpeedSetpoint" = -30
+expect "Conveyor_DB".speed ~ -15 +- 0.01 within 0.1

@@ -1,0 +1,15 @@
+TYPE "Line_Outputs"
+VERSION : 0.1
+// What the PLC sends: a member per device of the channel's outputs.
+   STRUCT
+      belt : Struct
+         run : Bool;
+         speed : Real;
+      END_STRUCT;
+      clock : Struct
+         ack_ns : ULInt;
+         scan : UDInt;
+      END_STRUCT;
+   END_STRUCT;
+
+END_TYPE

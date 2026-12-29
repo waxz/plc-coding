@@ -1,0 +1,13 @@
+ORGANIZATION_BLOCK "Main"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+
+BEGIN
+   "Crossing_DB"(request := "PushButton");
+   "CarRed" := "Crossing_DB".carRed;
+   "CarYellow" := "Crossing_DB".carYellow;
+   "CarGreen" := "Crossing_DB".carGreen;
+   "WalkRed" := "Crossing_DB".walkRed;
+   "WalkGreen" := "Crossing_DB".walkGreen;
+   "ButtonLamp" := "Crossing_DB".waiting;
+END_ORGANIZATION_BLOCK

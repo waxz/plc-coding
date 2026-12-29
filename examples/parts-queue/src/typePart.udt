@@ -1,0 +1,8 @@
+TYPE "typePart"
+VERSION : 0.1
+   STRUCT
+      id : DInt;
+      good : Bool;
+   END_STRUCT;
+
+END_TYPE

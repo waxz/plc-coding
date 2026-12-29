@@ -1,0 +1,11 @@
+TYPE "typeAlarm"
+VERSION : 0.1
+   STRUCT
+      signal : Bool;                // the cause is there
+      active : Bool;                // the cause is there for long enough
+      unacknowledged : Bool;
+      count : Int;
+      delay : TON_TIME;
+   END_STRUCT;
+
+END_TYPE
