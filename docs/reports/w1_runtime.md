@@ -37,7 +37,7 @@ Date: 2026-12-28. Question: can OpenPLC or awlsim serve as the **editor** and as
 
 ## Why not as the editor
 
-The agreed design is that **the VS Code folder, under git, is the source** (`workbench/docs/project-as-code.md`). That folder holds Siemens SCL, SimaticML LAD, tag tables and hardware JSON.
+The agreed design is that **the VS Code folder, under git, is the source** (`docs/design/project-as-code.md`). That folder holds Siemens SCL, SimaticML LAD, tag tables and hardware JSON.
 
 OpenPLC's editor keeps its own project, in IEC languages. Using it would mean:
 - either keeping two sources in step by hand;
@@ -47,7 +47,7 @@ Our extension already has what the editor role needs: the language server, the l
 
 ## OpenPLC as the runtime: what a translator must cover
 
-The test blocks in `examples/bridge-test` (now [`examples/motor`](../../examples/motor/README.md)) are small, but they already use Siemens forms:
+The test blocks in `examples/bridge-test` (now [`examples/motor`](https://github.com/waxz/plc-coding/blob/main/examples/motor/README.md)) are small, but they already use Siemens forms:
 
 | Siemens | IEC / OpenPLC | Work |
 |---|---|---|

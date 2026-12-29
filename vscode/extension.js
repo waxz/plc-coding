@@ -10,7 +10,8 @@ const { stages, Results } = require("./workflow");
 const verify = require("./verify");
 const mcp = require("./mcp");
 const mcptools = require("./mcptools");
-const { Chat, PROMPT } = require("./chat");
+const { Chat } = require("./chat");
+const instructions = require("./instructions");
 const kilo = require("./kilo");
 const providers = require("./providers");
 const { Sections, Bridge, turnOf, Monitoring, BridgeProjects, Files, filesUnder, CODE, SKIP } = require("./views");
@@ -45,9 +46,9 @@ let selectPlc;  // set with the views: the PLC a TIA job is for
 
 function tools() {
   const settings = vscode.workspace.getConfiguration("tiaScl");
-  const packed = path.join(__dirname, "installed.json");  // written by package.py
+  const packed = path.join(__dirname, "installed.json");  // written by package.py; a release has the tools inside the package
   const folder = settings.get("toolsPath") ||
-    (fs.existsSync(packed) ? JSON.parse(fs.readFileSync(packed, "utf8")).tools : path.join(path.dirname(__dirname), "workbench"));
+    (fs.existsSync(packed) ? path.resolve(__dirname, JSON.parse(fs.readFileSync(packed, "utf8")).tools) : path.join(path.dirname(__dirname), "workbench"));
   const bridge = path.join(folder, "python", "vscode_bridge.py");
   const venv = process.platform === "win32"
     ? path.join(folder, ".venv", "Scripts", "python.exe") : path.join(folder, ".venv", "bin", "python");
@@ -71,7 +72,9 @@ function start(args, env) {
 
 // ---- the language server: only what sclang offers ----
 class LanguageServer {
-  constructor() {
+  // folder: a second one for the AI's tools (codetools.js). It knows that folder and the saved files, and shows nothing.
+  constructor(folder) {
+    this.folder = folder;
     this.buffer = Buffer.alloc(0);
     this.waiting = new Map();  // request id -> resolve
     this.lastId = 10;
@@ -81,7 +84,8 @@ class LanguageServer {
     this.process.on("error", error => this.lost(error.message));
     this.process.on("exit", code => this.lost(`exit code ${code}`));
     this.process.stdin.on("error", () => {});  // it has gone; "exit" says why
-    const folders = (vscode.workspace.workspaceFolders || []).map(f => ({ uri: f.uri.toString(), name: f.name }));
+    const folders = folder ? [{ uri: vscode.Uri.file(folder).toString(), name: path.basename(folder) }]
+      : (vscode.workspace.workspaceFolders || []).map(f => ({ uri: f.uri.toString(), name: f.name }));
     this.send({ id: 1, method: "initialize", params: { workspaceFolders: folders, rootUri: folders[0]?.uri ?? null, capabilities: {}, initializationOptions: { settles: true } } });
     this.send({ method: "initialized", params: {} });
   }
@@ -90,6 +94,7 @@ class LanguageServer {
     if (this.stopped) return;
     this.stopped = true;
     this.waiting.forEach(resolve => resolve(null));
+    if (this.folder) return output.appendLine(`The language server for the AI's tools stopped: ${why}`);
     live.clear();
     output.appendLine(`The SCL language server stopped: ${why}`);
     vscode.window.showErrorMessage("The SCL language server stopped. See the PLC Proof output.");
@@ -126,7 +131,7 @@ class LanguageServer {
       if (this.waiting.has(message.id)) {
         this.waiting.get(message.id)(message.result ?? null);
         this.waiting.delete(message.id);
-      } else if (message.method === "textDocument/publishDiagnostics") {
+      } else if (message.method === "textDocument/publishDiagnostics" && !this.folder) {
         const { uri, diagnostics } = message.params;
         live.set(vscode.Uri.parse(uri), diagnostics.map(d => {
           const range = new vscode.Range(d.range.start.line, d.range.start.character, d.range.end.line, d.range.end.character);
@@ -143,6 +148,12 @@ class LanguageServer {
     this.stopped = true;
     this.process.stdin.end();
   }
+}
+
+let looker;
+function codeServer(folder) {  // started when an AI first asks
+  if (looker?.stopped || looker?.folder !== folder) { looker?.stop(); looker = new LanguageServer(folder); }
+  return looker;
 }
 
 const isScl = document => document.languageId === "scl" && document.uri.scheme === "file";
@@ -1480,10 +1491,10 @@ function views(context) {
   context.subscriptions.push(watcher, watcher.onDidChange(later), watcher.onDidCreate(later), watcher.onDidDelete(later),
     watcher.onDidChange(touched), watcher.onDidCreate(touched), watcher.onDidDelete(touched),
     failures.command("tiaScl.refresh", () => { vscode.commands.executeCommand("tiaScl.refreshBridge"); return refresh(); }),
-    failures.command("tiaScl.audit", async quiet => {
+    failures.command("tiaScl.audit", async (quiet, save = true) => {
       if (!projectFiles.folder()) return vscode.window.showWarningMessage("Open the folder to check first.");
       try {
-        await vscode.workspace.saveAll(false);
+        if (save !== false) await vscode.workspace.saveAll(false);
         const result = await bridge(["audit", "--root", projectFiles.folder()], () => {});
         // files that are open are checked as you type: theirs are not listed twice
         const open = new Set(vscode.workspace.textDocuments.filter(isScl).map(d => d.uri.fsPath.toLowerCase()));
@@ -1550,7 +1561,7 @@ function views(context) {
     failures.command("tiaScl.restartStatus", () => plcStatus.start(context)),
     failures.command("tiaScl.refreshStatus", () => plcStatus.refresh()));
   soft = softplc.register(context, { start, bridge, output, memory: context.workspaceState,
-    tested: (ok, text, at) => results.set("tests", ok, text, at) });
+    tested: (ok, text, at) => results.set("tests", ok, text, at), moved: () => sources?.changed() });
   const verifying = verify.register(context, { results, soft, output, root, project: chosenProject, compile: hardware => tia(context, "compile", undefined, hardware) });
   tagtable.register(context, { bridge, output });
   // monitoring, in the editors and on the Monitor pages: each PLC from its simulation or through the bridge
@@ -1631,7 +1642,7 @@ function views(context) {
   context.subscriptions.push(vscode.window.registerWebviewViewProvider("tiaScl.main", new SideBar(context, new Sections(stages({ license,
     results, soft, tree, loose, library, shared, link, projects, plcStatus, connection, chain, bridgeUrl,
     projectFile: chosenProject, target: () => context.workspaceState.get("ip"), loads: () => context.workspaceState.get("loads") || {} }), () => !license.active()), { login: given => logIn(given), bridge: given => bridgeForm(link, given) }), { webviewOptions: { retainContextWhenHidden: true } }));
-  return assistant(context, mcptools.tools({ root, soft, results, verify: verifying, chain, link, bridgeUrl, start, output,
+  return assistant(context, mcptools.tools({ server: codeServer, root, soft, results, verify: verifying, chain, link, bridgeUrl, start, output,
     project: chosenProject, target: () => context.workspaceState.get("ip"), compile: () => vscode.commands.executeCommand("tiaScl.compileProject") }));
 }
 
@@ -1639,7 +1650,7 @@ function views(context) {
 function assistant(context, toolset) {
   const need = () => { if (!license.active()) throw new Error("PLC Proof is not activated: a person has to log in, in the User panel of its side bar."); };
   toolset.tools = toolset.tools.map(tool => ({ ...tool, run: (...given) => { need(); return tool.run(...given); } }));
-  const tokens = { tia: mcp.newToken(), person: mcp.newToken() };
+  const tokens = { tia: mcp.newToken(), person: mcp.newToken(), codex: mcp.newToken() };
   let served;
   const root = () => projectFiles.folder() || "";
   const chat = new Chat({ need, context, root, output, tokens, toolset, url: name => {
@@ -1661,7 +1672,8 @@ function assistant(context, toolset) {
       failures.note("mcp", error.message, { title: "Tools for other AI programs: not shared" });
     }
   };
-  mcp.serve({ "/tia": { token: tokens.tia, toolset }, "/person": { token: tokens.person, toolset: chat.person() } })
+  mcp.serve({ "/tia": { token: tokens.tia, toolset }, "/person": { token: tokens.person, toolset: chat.person() },
+    "/codex": { token: tokens.codex, toolset: chat.offered() }, "/edited": { token: tokens.person, hook: said => chat.edited(said) } })
     .then(found => { served = found; share(); }, error => {
       output.appendLine(`MCP: ${error.message}`);
       failures.note("mcp", error.message, { title: "Tools for the AI chat: not started" });
@@ -1671,15 +1683,21 @@ function assistant(context, toolset) {
   context.subscriptions.push(chat, { dispose: () => { served?.close(); mcp.forget(); } },
     vscode.window.registerWebviewViewProvider("tiaScl.chat", chat, { webviewOptions: { retainContextWhenHidden: true } }),
     vscode.window.onDidChangeActiveTextEditor(() => chat.showContext()), vscode.window.onDidChangeTextEditorSelection(() => chat.showContext()),
-    vscode.workspace.onDidChangeConfiguration(event => { if (event.affectsConfiguration("tiaScl.mcpServer")) share(); if (["assistant", "apiProvider", "apiModel", "apiUrl", "aiModel"].some(name => event.affectsConfiguration(`tiaScl.${name}`))) chat.checkLogin(); if (event.affectsConfiguration("tiaScl.aiModel")) chat.stale = true; if (event.affectsConfiguration("tiaScl.apiProviders")) chat.showSettings(); }),
+    vscode.workspace.onDidChangeConfiguration(event => { if (event.affectsConfiguration("tiaScl.mcpServer")) share(); if (["assistant", "apiProvider", "apiModel", "apiUrl", "aiModel", "codexModel"].some(name => event.affectsConfiguration(`tiaScl.${name}`))) chat.checkLogin(); if (event.affectsConfiguration("tiaScl.aiModel")) chat.stale = true; if (["apiProviders", "aiInstructions", "aiAgentsFile"].some(name => event.affectsConfiguration(`tiaScl.${name}`))) chat.showSettings(); }),
     command("tiaScl.chatNew", () => chat.reset()),
+    command("tiaScl.chatAdd", (target, all) => {  // a row of the side bar; the Explorer gives all that are selected
+      const of = one => one instanceof vscode.Uri ? one.fsPath : one?.path || one?.sources || one?.group || one?.resourceUri?.fsPath;
+      const paths = (Array.isArray(all) && all.length ? all : [target || vscode.window.activeTextEditor?.document.uri]).map(of).filter(Boolean);
+      if (!paths.length) throw new Error("choose a file first");
+      return chat.point(paths);
+    }),
     command("tiaScl.chatOpen", () => {
       if (vscode.workspace.getConfiguration("tiaScl").get("assistant") !== "kilo") return vscode.commands.executeCommand("tiaScl.chat.focus");
       return kilo.installed() ? kilo.open() : vscode.commands.executeCommand("tiaScl.chatChoose", "kilo");
     }),
     command("tiaScl.chatChoose", async wanted => {  // the settings page in the chat; "kilo" sets that one up
       if (wanted !== "kilo") return chat.page({ settings: true });
-      if (!await kilo.use({ root: root(), command: relay(), prompt: PROMPT })) return;
+      if (!await kilo.use({ root: root(), command: relay(), prompt: instructions.PROMPT + (instructions.own() ? `\n\nWhat the person wants in all projects:\n${instructions.own()}` : "") })) return;
       await providers.save({ assistant: "kilo" });
       return "kilo";
     }),
@@ -1687,10 +1705,19 @@ function assistant(context, toolset) {
     command("tiaScl.chatKey", () => chat.page({ settings: providers.chosen()?.url || true })),
     command("tiaScl.copyMcp", async () => {
       const [command, ...args] = relay();
-      const text = JSON.stringify({ mcpServers: { "tia-scl": { command, args } } }, null, 2);
+      const text = JSON.stringify({ mcpServers: { "plc-proof": { command, args } } }, null, 2);
       await vscode.env.clipboard.writeText(text);
-      vscode.window.showInformationMessage("The MCP configuration is on the clipboard: paste it into the other program's MCP settings. This editor window has to stay open.");
+      vscode.window.showInformationMessage("The MCP configuration is on the clipboard: paste it into the other program's MCP settings. This editor window has to stay open.",
+        ...(root() && !fs.existsSync(path.join(root(), "AGENTS.md")) ? ["Add AGENTS.md"] : [])).then(pick => pick && vscode.commands.executeCommand("tiaScl.addAgents"));
       return text;
+    }),
+    command("tiaScl.addAgents", async () => {  // what an AI program reads first in a folder
+      if (!root()) throw new Error("open the project folder first");
+      const file = path.join(root(), "AGENTS.md"), there = fs.existsSync(file);
+      if (!there) fs.copyFileSync(path.join(__dirname, "guide", "AGENTS.md"), file, fs.constants.COPYFILE_EXCL);
+      await vscode.window.showTextDocument(vscode.Uri.file(file));
+      if (there) vscode.window.showInformationMessage("This project has an AGENTS.md already. It was left as it is.");
+      return { file, made: !there };
     }));
   return chat;
 }
@@ -1768,7 +1795,7 @@ function activate(context) {
   const chat = views(context);
   context.subscriptions.push(
     ...navigation.map(register => register()));
-  context.subscriptions.push(output, live, tiaProblems, { dispose: () => server?.stop() },
+  context.subscriptions.push(output, live, tiaProblems, { dispose: () => { server?.stop(); looker?.stop(); } },
     vscode.workspace.onDidOpenTextDocument(open),
     vscode.workspace.onDidChangeTextDocument(({ document, contentChanges }) => {
       if (!isChecked(document) || !contentChanges.length) return;

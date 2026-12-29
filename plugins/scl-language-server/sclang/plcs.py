@@ -166,6 +166,19 @@ def set_address(root, name, address):
     return _write(root, data)
 
 
+def set_port(root, name, port):
+    """The OPC UA port of this PLC's simulation."""
+    data = _editable(root)
+    entry = _entry(data, name)
+    if not 1024 <= port <= 65535:
+        raise ValueError(f"port {port}: a number from 1024 to 65535")
+    other = next((p["name"] for p in data["plcs"] if p["name"] != name and (p.get("softplc") or {}).get("port") == port), None)
+    if other:
+        raise ValueError(f"port {port} is the one of {other}")
+    entry.setdefault("softplc", {})["port"] = port
+    return _write(root, data)
+
+
 def set_station(root, name, station):
     """Which PLC of the TIA project this one is, when it has another name there."""
     data = _editable(root)

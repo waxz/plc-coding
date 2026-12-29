@@ -160,6 +160,7 @@ def run(arguments, say):
                   plcs.add_library(arguments.root, arguments.add_library, arguments.plc) if arguments.add_library else
                   plcs.remove_library(arguments.root, arguments.remove_library, arguments.plc) if arguments.remove_library else
                   plcs.set_station(arguments.root, arguments.plc, arguments.tia) if arguments.tia else
+                  plcs.set_port(arguments.root, arguments.plc, arguments.port) if arguments.port else
                   plcs.set_address(arguments.root, arguments.plc, arguments.address) if arguments.address else None)
         if change:
             project_sync.keep_default(arguments.root)
@@ -909,6 +910,7 @@ def parser():
     command.add_argument("--add-library", metavar="FOLDER", help="for every PLC, or with --plc for one")
     command.add_argument("--remove-library", metavar="REFERENCE", help="its files are not touched")
     command.add_argument("--address", help="the network address of --plc")
+    command.add_argument("--port", type=int, help="the OPC UA port of --plc's simulation")
     command.add_argument("--forget", metavar="FOLDER", help="drop the sync record of a folder that is no PLC")
     command.add_argument("--tia", metavar="NAME", help="which PLC of the TIA project --plc is")
     command.add_argument("--plc")

@@ -2,7 +2,7 @@
   "name": "tia-scl",
   "displayName": "PLC Proof",
   "description": "Write, check, test, simulate and profile PLC programs on your machine, with an AI assistant you control; then TIA Portal, the PLC and live monitoring",
-  "version": "0.60.0",
+  "version": "0.63.0",
   "publisher": "local",
   "private": true,
   "engines": {
@@ -401,6 +401,12 @@
         "icon": "$(run-all)"
       },
       {
+        "category": "PLC Proof",
+        "command": "tiaScl.editTest",
+        "title": "Edit the Test Script",
+        "icon": "$(edit)"
+      },
+      {
         "command": "tiaScl.softplcProfile",
         "title": "Profile the Program (heat map)",
         "category": "PLC Proof",
@@ -476,6 +482,11 @@
         "command": "tiaScl.softplcOff",
         "title": "Shut Down the Simulation",
         "icon": "$(close)"
+      },
+      {
+        "command": "tiaScl.softplcPort",
+        "title": "Port of the Simulation…",
+        "icon": "$(plug)"
       },
       {
         "command": "tiaScl.openSource",
@@ -574,6 +585,12 @@
         "icon": "$(comment-discussion)"
       },
       {
+        "category": "PLC Proof",
+        "command": "tiaScl.chatAdd",
+        "title": "Add to the AI Chat",
+        "icon": "$(comment-add)"
+      },
+      {
         "command": "tiaScl.chatChoose",
         "title": "AI Settings of the Assistant…",
         "category": "PLC Proof",
@@ -595,6 +612,12 @@
         "title": "Copy the MCP Configuration (for other AI programs)",
         "category": "PLC Proof",
         "icon": "$(copy)"
+      },
+      {
+        "command": "tiaScl.addAgents",
+        "title": "Add AGENTS.md: Rules for AI Agents in This Project",
+        "category": "PLC Proof",
+        "icon": "$(file-text)"
       },
       {
         "command": "tiaScl.projectSetup",
@@ -760,11 +783,6 @@
       ],
       "view/title": [
         {
-          "command": "tiaScl.verify",
-          "when": "view == tiaScl.main && tiaScl.active",
-          "group": "navigation@1"
-        },
-        {
           "command": "tiaScl.refresh",
           "when": "view == tiaScl.main",
           "group": "navigation@4"
@@ -815,11 +833,6 @@
           "group": "3_bridge@2"
         },
         {
-          "command": "tiaScl.chatOpen",
-          "when": "view == tiaScl.main && tiaScl.active",
-          "group": "navigation@2"
-        },
-        {
           "command": "tiaScl.chatNew",
           "when": "view == tiaScl.chat && tiaScl.active",
           "group": "navigation@1"
@@ -831,6 +844,11 @@
         },
         {
           "command": "tiaScl.copyMcp",
+          "when": "view == tiaScl.chat && tiaScl.active",
+          "group": "1_mcp@1"
+        },
+        {
+          "command": "tiaScl.addAgents",
           "when": "view == tiaScl.chat && tiaScl.active",
           "group": "1_mcp@1"
         },
@@ -1235,6 +1253,71 @@
           "command": "tiaScl.newTrend",
           "when": "view == tiaScl.main && viewItem == plcMonitor",
           "group": "0_new@2"
+        },
+        {
+          "command": "tiaScl.chatAdd",
+          "when": "view == tiaScl.main && viewItem =~ /^(source|loose|shared|library)(-|$)/",
+          "group": "inline@3"
+        },
+        {
+          "command": "tiaScl.chatAdd",
+          "when": "view == tiaScl.main && viewItem =~ /^(source|loose|shared|library)(-|$)/",
+          "group": "0_ai@1"
+        },
+        {
+          "command": "tiaScl.chatAdd",
+          "when": "view == tiaScl.main && viewItem =~ /^(tiaPlc|programBlocks|plcTypes)$/",
+          "group": "7_ai@1"
+        },
+        {
+          "command": "tiaScl.softplcTest",
+          "when": "view == tiaScl.main && viewItem == softplcScript",
+          "group": "inline@1"
+        },
+        {
+          "command": "tiaScl.softplcTest",
+          "when": "view == tiaScl.main && viewItem == softplcScript",
+          "group": "1_run@1"
+        },
+        {
+          "command": "tiaScl.softplcTest",
+          "when": "view == tiaScl.main && viewItem == softplcTestsPlc",
+          "group": "inline@1"
+        },
+        {
+          "command": "tiaScl.softplcTest",
+          "when": "view == tiaScl.main && viewItem == softplcTestsPlc",
+          "group": "1_run@1"
+        },
+        {
+          "command": "tiaScl.editTest",
+          "when": "view == tiaScl.main && viewItem == softplcScript",
+          "group": "inline@2"
+        },
+        {
+          "command": "tiaScl.softplcProfile",
+          "when": "view == tiaScl.main && viewItem == softplcScript",
+          "group": "1_run@2"
+        },
+        {
+          "command": "tiaScl.editTest",
+          "when": "view == tiaScl.main && viewItem == softplcScript",
+          "group": "2_edit@1"
+        },
+        {
+          "command": "tiaScl.chatAdd",
+          "when": "view == tiaScl.main && viewItem == softplcScript",
+          "group": "3_ai@1"
+        },
+        {
+          "command": "tiaScl.softplcPort",
+          "when": "view == tiaScl.main && viewItem =~ /^softplc-/",
+          "group": "inline@5"
+        },
+        {
+          "command": "tiaScl.softplcPort",
+          "when": "view == tiaScl.main && viewItem =~ /^softplc-/",
+          "group": "instance@0"
         }
       ],
       "commandPalette": [
@@ -1369,6 +1452,10 @@
         {
           "command": "tiaScl.opcuaAuto",
           "when": "tiaScl.active"
+        },
+        {
+          "command": "tiaScl.editTest",
+          "when": "false"
         }
       ],
       "explorer/context": [
@@ -1406,6 +1493,11 @@
           "command": "tiaScl.stage",
           "when": "resourceExtname =~ /^\\.(scl|udt|db|awl)$/ && tiaScl.active",
           "group": "2_workspace"
+        },
+        {
+          "command": "tiaScl.chatAdd",
+          "when": "tiaScl.active && config.tiaScl.assistant != 'kilo'",
+          "group": "2_workspace@2"
         }
       ],
       "tiaScl.downloadMenu": [
@@ -1481,7 +1573,7 @@
         "tiaScl.softplcPort": {
           "type": "number",
           "default": 4841,
-          "description": "Port of PLC Proof's OPC UA server (start its simulation): the program runs on this machine, its tags named as on PLCSIM."
+          "description": "First OPC UA port of the simulations: the first PLC gets it, the next one the next. One PLC's own port: the plug on its row under Simulation."
         },
         "tiaScl.assistant": {
           "type": "string",
@@ -1489,12 +1581,14 @@
             "",
             "api",
             "claude",
+            "codex",
             "kilo"
           ],
           "enumDescriptions": [
             "Not chosen yet: the Assistant view asks",
             "An AI provider's API or a local server, in the Assistant view (apiProvider, apiModel)",
             "Claude Code: your Claude account, in the Assistant view",
+            "ChatGPT: your ChatGPT subscription through OpenAI's Codex, in the Assistant view",
             "Kilo Code (open source), in its own side bar"
           ],
           "default": "",
@@ -1562,6 +1656,31 @@
           "type": "string",
           "default": "",
           "markdownDescription": "The model Claude Code uses in the assistant. [Choose it from Claude Code's list](command:tiaScl.chatModel) instead of typing it. Empty: Claude Code's own setting. It applies from your next message."
+        },
+        "tiaScl.codexPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "OpenAI's Codex program, which the assistant runs for a ChatGPT subscription. Empty: found on PATH, or in OpenAI's own extension."
+        },
+        "tiaScl.codexModel": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "The model used with a ChatGPT subscription. [Choose it from the list](command:tiaScl.chatModel) instead of typing it. Empty: Codex's own default."
+        },
+        "tiaScl.aiInstructions": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "editPresentation": "multilineText",
+          "maxLength": 8000,
+          "markdownDescription": "Your own instructions for the AI assistant, in every project; also in [the assistant's AI settings](command:tiaScl.chatChoose). They are added to the built-in ones. For one project, use its `AGENTS.md`."
+        },
+        "tiaScl.aiAgentsFile": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Give the assistant the project's `AGENTS.md` (its first 16,000 characters)."
         },
         "tiaScl.mcpServer": {
           "type": "boolean",

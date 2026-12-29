@@ -13,7 +13,7 @@
      %LOCALAPPDATA%\plc-coding, outside the folders the remote side may use.
 
   It starts nothing and changes no firewall, service or Cloudflare setting. Start the bridge with
-  remote\start-bridge.ps1; set up the tunnel as docs\deploy.md says, after the site has approved it.
+  remote\start-bridge.ps1; set up the tunnel as docs\design\deploy.md says, after the site has approved it.
 
 .EXAMPLE
   .\build-windows.ps1
@@ -30,7 +30,8 @@ param(
     [switch] $SkipTests,
     [switch] $SkipPythonTests,
     [switch] $RotateToken,
-    [switch] $SkipPlcLibraries
+    [switch] $SkipPlcLibraries,
+    [switch] $Prebuilt     # tia.exe and tia.core.dll are there already (a release made on a TIA PC): no .NET SDK needed
 )
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -44,11 +45,13 @@ function Fail($text) { Write-Host "   FAIL  $text" -ForegroundColor Red; $failur
 # ---------------------------------------------------------------- 1. prerequisites
 Step 'Prerequisites'
 
-$dotnet = Get-Command dotnet -ErrorAction SilentlyContinue
-if (-not $dotnet) { throw 'The .NET SDK is missing: install it from https://dotnet.microsoft.com/download (SDK, not only the runtime).' }
-$sdks = & dotnet --list-sdks
-if (-not $sdks) { throw 'dotnet is there, but no .NET SDK: install the SDK, not only the runtime.' }
-Ok ".NET SDK $((($sdks | Select-Object -Last 1) -split ' ')[0])"
+if (-not $Prebuilt) {
+    $dotnet = Get-Command dotnet -ErrorAction SilentlyContinue
+    if (-not $dotnet) { throw 'The .NET SDK is missing: install it from https://dotnet.microsoft.com/download (SDK, not only the runtime).' }
+    $sdks = & dotnet --list-sdks
+    if (-not $sdks) { throw 'dotnet is there, but no .NET SDK: install the SDK, not only the runtime.' }
+    Ok ".NET SDK $((($sdks | Select-Object -Last 1) -split ' ')[0])"
+}
 
 $net48 = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full' -ErrorAction SilentlyContinue
 if (-not $net48 -or $net48.Release -lt 528040) { throw '.NET Framework 4.8 is missing (TIA Portal V21 needs it too).' }
@@ -89,18 +92,20 @@ if (-not $SkipPlcLibraries) {
 }
 
 # ---------------------------------------------------------------- 2. build and C# tests
-Step 'Build tia.exe (Release)'
+Step $(if ($Prebuilt) { 'tia.exe: as it came' } else { 'Build tia.exe (Release)' })
 Push-Location $here
 try {
-    & dotnet build OpennessCli.csproj -c Release -p:TiaVersion=$TiaVersion -nologo -v:minimal
-    if ($LASTEXITCODE -ne 0) { throw 'dotnet build failed (see above).' }
+    if (-not $Prebuilt) {
+        & dotnet build OpennessCli.csproj -c Release -p:TiaVersion=$TiaVersion -nologo -v:minimal
+        if ($LASTEXITCODE -ne 0) { throw 'dotnet build failed (see above).' }
+    }
     $built = Join-Path $here 'bin\Release\net48'
     foreach ($file in 'tia.exe', 'tia.core.dll') {
-        if (-not (Test-Path (Join-Path $built $file))) { throw "the build did not write $file" }
+        if (-not (Test-Path (Join-Path $built $file))) { throw "$file is not in $built" }
     }
-    Ok "built $built\tia.exe and tia.core.dll"
+    Ok "$built\tia.exe and tia.core.dll"
 
-    if (-not $SkipTests) {
+    if (-not ($SkipTests -or $Prebuilt)) {
         Step 'C# tests (tests\, no TIA Portal started)'
         & dotnet build tests\OpennessCli.Tests.csproj -c Release -p:TiaVersion=$TiaVersion -nologo -v:minimal
         if ($LASTEXITCODE -ne 0) { Fail 'the C# tests do not build' }
@@ -189,7 +194,7 @@ Write-Host @"
       and answer TIA Portal's Openness question with "Yes to all" (it cannot be answered remotely).
    2. Start the bridge (in this desktop session):
       $(Join-Path $here 'remote\start-bridge.ps1')
-   3. Cloudflare Tunnel and Access: docs\deploy.md part C, after the site's IT/OT owner has agreed.
+   3. Cloudflare Tunnel and Access: docs\design\deploy.md part C, after the site's IT/OT owner has agreed.
 "@
 if ($failures.Count) {
     Write-Host "`n$($failures.Count) problem(s):" -ForegroundColor Red

@@ -10,18 +10,18 @@ This is research for a proposed safety-first AI assistant for Siemens TIA Portal
 All material comes from public vendor documentation and public forums, read in December 2026. No competitor product was installed or tested, and no vendor was contacted. Vendor claims are marked as claims.
 
 ## The prototype
-[`workbench/`](https://github.com/waxz/plc-coding/tree/main/workbench) holds the working prototype:
+[PLC Proof](https://github.com/waxz/plc-coding#readme), with screenshots and how to install it:
 - `tia.exe`, a command line over TIA Portal V21 Openness, with a Python API;
 - `sclang`, an offline SCL checker and language server (with a Claude Code plugin);
 - a VS Code extension;
 - a web monitor.
 
-A download, or writing a value to a real PLC, is for a person only; see [the safety boundary](https://github.com/waxz/plc-coding#safety-boundary-what-only-a-person-may-do).
+A download, or writing a value to a real PLC, is for a person only; see [who may change a PLC](safety.md).
 
-Design and setup:
-- [System design](https://github.com/waxz/plc-coding/blob/main/workbench/docs/architecture.md): the workflow (pull, verify, push, compile), vendor adapters, the project folder, safety layers, status.
-- [Siemens adapter: the Windows side](https://github.com/waxz/plc-coding/blob/main/workbench/docs/siemens-adapter.md): tia-cli, its remote mode, the HTTP bridge, the session clients.
-- [Deploy guide](https://github.com/waxz/plc-coding/blob/main/workbench/docs/deploy.md): build on Windows, start the bridge, Cloudflare Tunnel and Access, client setup, acceptance tests, operations.
+Design and setup ([all documents](design/README.md)):
+- [System design](design/architecture.md): the workflow (pull, verify, push, compile), vendor adapters, the project folder, safety layers, status.
+- [Siemens adapter: the Windows side](design/siemens-adapter.md): tia-cli, its remote mode, the HTTP bridge, the session clients.
+- [Deploy guide](design/deploy.md): build on Windows, start the bridge, Cloudflare Tunnel and Access, client setup, acceptance tests, operations.
 
 ## Start here
 - [**Market survey: what PLC engineers say about AI**](market-survey.md). It covers 1,326 r/PLC posts (2023–2025) and a hand-labelled validation sample of 151 comments. The pain weights come from that sample, and every product is re-rated against them, with uncertainty.

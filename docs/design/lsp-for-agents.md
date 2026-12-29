@@ -120,7 +120,7 @@ The real sources (library, demo, TIA's own `Lamp.xml` and `Main.xml`) give no er
 1. **Install path and dependent-file diagnostics.** Without these Claude never sees the findings, or sees only some. **Done 2026-12-28** (`test_lsp_dependents`, `test_plugin_copy`).
 2. **The 11 misses,** with the probe turned into a test that must catch all 35. The system-instruction catalog is the largest piece. **Done 2026-12-28:** 9 real misses fixed, 2 turned out to be accepted by TIA.
 3. **References, workspace symbols, call hierarchy.** **Done 2026-12-28** (`sclang/references.py`, `test_lsp_navigation`).
-4. **The verification skill** (the table above), written as a Claude Code skill in the plugin. **Done 2026-12-28:** `plugins/scl-language-server/skills/tia-change-check` (SKILL.md, reference.md of findings and fixes, scripts/check.py for the whole folder); plugin 0.6.0.
+4. **The verification skill** (the table above), written as a Claude Code skill in the plugin. **Done 2026-12-28:** `plugins/scl-language-server/skills/tia-change-check` (SKILL.md, fixes.md of findings and fixes, scripts/check.py for the whole folder); plugin 0.6.0.
 
 ## Reuse or build: can another library serve as the language server? (2026-12-28)
 
@@ -136,7 +136,7 @@ Candidates read on 2026-12-28. s7-lsp's source was also read: cloned and inspect
 | tree-sitter-iec61131-3-st | grammar (Python/Rust/Node/Go bindings) | IEC base; Siemens "as separate dialect grammars", none published | — | — | none: a parser | none | possible later as an error-tolerant parser, with our own Siemens grammar |
 | pygls 2.x | Python LSP framework (with lsprotocol) | — | — | — | — | the protocol: every request and notification | optional: our protocol part is 234 lines |
 
-**Measured earlier** (`docs/scl-tooling.md`, 2026-12-24, s7-lsp commit 433c466): s7-lsp stopped at a syntax error in **35 of 54** real files. It has had newer commits since.
+**Measured earlier** (`docs/design/scl-tooling.md`, 2026-12-24, s7-lsp commit 433c466): s7-lsp stopped at a syntax error in **35 of 54** real files. It has had newer commits since.
 
 **What decides it.** Claude edits one file at a time, so the server must know the project from disk: the UDTs, FB interfaces, DBs and tag tables in other files. It must also judge like TIA does. sclang is the only candidate that:
 - reads TIA's own exports (LAD/FBD and tag tables);

@@ -1,6 +1,6 @@
 """The language server against the mistakes a coding agent makes (agent_probe.py): each is made once in
 real code and must give the severity TIA-like checking gives: an error where TIA refuses, a warning where
-TIA accepts something risky, nothing where TIA accepts it (docs/lsp-for-agents.md).
+TIA accepts something risky, nothing where TIA accepts it (docs/design/lsp-for-agents.md).
 
     python -m unittest test_agent_probe
 """

@@ -2,9 +2,13 @@
 
 Works in editors built on VS Code; tried in AX Code (1.101) and Antigravity IDE (1.107).
 
+![The side bar, a block with live values from the simulation, and the assistant](https://raw.githubusercontent.com/waxz/plc-coding/main/docs/assets/plc-proof-overview.png)
+
 ## Install it
 
-The script builds the package and installs it into a VS Code-family editor on the machine. When it finds more than one, it asks which. Run it from the repository root. It needs Python 3.9 or newer; nothing is downloaded, and npm and vsce are not needed.
+**From a [release](https://github.com/waxz/plc-coding/releases):** take `plc-proof-<version>-linux-x64.vsix` or `-win32-x64.vsix` and run **Extensions: Install from VSIX…**. It has the Python tools inside and needs only Python 3.9 or newer, no repository. In a remote window, take the file for the remote machine.
+
+**From the repository:** the script builds the package and installs it into a VS Code-family editor on the machine. When it finds more than one, it asks which. Run it from the repository root. It needs Python 3.9 or newer; nothing is downloaded, and npm and vsce are not needed.
 
 Ubuntu (and other Linux, macOS):
 
@@ -180,7 +184,9 @@ Five panels, each with a colour of its own, in the order the work goes. Each say
 | **3. TIA Portal** | connect, choose the project, compare and sync, compile, project viewer | not connected, no project, files to push |
 | **4. PLC** | choose the target, download and upload software, compile and download the hardware, compare and merge, deploy, scan; start / STOP / restart (PLCSIM) | RUN or STOP, and the address |
 
-**Verify** (the button on the stage and at the top) checks every source file, lets each PLC's program run one cycle, then runs the test scripts. It stops at the first step that fails. When a source changes afterwards, the result is marked `files changed since`.
+**The bar at the top** opens [the assistant](#the-assistant-ai). It is there once you are logged in.
+
+**Verify** (the button on the stage) checks every source file, lets each PLC's program run one cycle, then runs the test scripts. It stops at the first step that fails. When a source changes afterwards, the result is marked `files changed since`.
 
 **Working folder:** the first row. It is the folder open in the editor, unless you choose another; everything works on it. Right-click it for the **source folder** (`tia-source` unless changed): changing it **moves** an existing folder with its pull record.
 
@@ -198,13 +204,14 @@ Five panels, each with a colour of its own, in the order the work goes. Each say
 
 ## The assistant (AI)
 
-**Ask the Assistant** (the speech bubble at the top of the side bar) opens a chat that can read the project, check, test, simulate and profile it, and propose changes. It is at the right in VS Code 1.106 or newer, otherwise in the Explorer. It is laid out like the editor's own chat: Enter sends, Shift+Enter starts a new line, the up arrow brings back what you asked before, and each line about a tool opens to show what it said. The first time, press **Set up an AI…**: the settings open in the side bar itself, and you add one or more of these:
+**Ask the AI Assistant** (the bar at the top of the side bar) opens a chat that can read the project, check, test, simulate and profile it, and propose changes. It is at the right in VS Code 1.106 or newer, otherwise in the Explorer. It is laid out like the editor's own chat: Enter sends, Shift+Enter starts a new line, the up arrow brings back what you asked before, and each line about a tool opens to show what it said. The first time, press **Set up an AI…**: the settings open in the side bar itself, and you add one or more of these:
 
 | | What it needs |
 |---|---|
 | **OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek, Mistral** | your API key there; use is billed by them |
 | **Ollama, LM Studio** | the program running with a model that can call tools, on the computer the extension runs on (with a remote window, the remote one) |
 | **Another address** | any server that takes OpenAI chat completions with tools |
+| **ChatGPT** | OpenAI's Codex program (OpenAI's own extension brings it, or its command line, or set `tiaScl.codexPath`) and your ChatGPT login |
 | **Claude Code** | its program (its own extension brings it, or set `tiaScl.claudePath`) and your Claude login |
 | **Kilo Code** | an open-source extension by another publisher, with its own side bar |
 
@@ -212,13 +219,19 @@ Five panels, each with a colour of its own, in the order the work goes. Each say
 - **Switch:** click the model at the bottom left of the message box. One list holds the models of every provider and of Claude Code; type to search it, or type the name of a model that a server does not list. Another AI starts without knowing what was said before, and the chat says so; another model of Claude Code goes on with the conversation.
 - **The key** is kept in the editor's secret storage, not in the settings, and sent only to that provider's address. The page never gets a saved key back.
 - **Connection refused in a remote window:** the editor hands on the proxy of the computer you sit at. If that is `127.0.0.1:…` and nothing answers there on the remote computer, the bridge, the providers and Claude Code in this chat go without it, and the **PLC Proof** output says so. For other extensions, set `"http.useLocalProxyConfiguration": false` in the remote settings.
-- **Context:** the open file or selection goes along unless you click its chip in the message box; **Add Context…** points the assistant to more files; it finds and reads the rest itself.
+- **Context:** the open file or selection goes along unless you click its chip in the message box; **Add Context…** points the assistant to more files, and so does **Add to the AI Chat** (the speech bubble on a source in the side bar, or a right-click on a source, a PLC, a group or a test there, and on files in the Explorer); it finds and reads the rest itself.
 - **Changes to files** are shown and wait for **Allow** or **Decline**. **Allow all in this chat** covers plain project files. With an API, dot folders and `.env` files can't be read or changed at all.
 - **What it can't do:** push to TIA Portal, load or write to a PLC, run shell commands, open web pages. Compiling in TIA Portal asks first. It can open the comparison page; the push is yours.
 - **Kilo Code:** the button installs it (after asking; about 140 MB) and writes `.kilo/kilo.jsonc` into the open folder: our tools and an agent **plc** with the limits. In its chat, choose a provider and that agent. Settings already in the file stay; a file with comments is left alone. It holds paths of your computer: keep it out of version control. Turning on Kilo's auto-approve, or using another agent, is your decision and removes the questions.
+- **ChatGPT:** **Log In** opens OpenAI's page in your browser. OpenAI's Codex program does the login and keeps it; this chat never sees it. If the browser can't reach the computer the extension runs on, use **Log In with a Code** (ChatGPT's security settings have to allow that). This Codex has its own folder and login, apart from a Codex you use yourself, and gets only the tools of this chat: no terminal, no web, and its own edits are declined, so every change is shown to you first. `tiaScl.codexModel` holds the model. Made for and tested with Codex 0.180.0.
 - **Claude Code:** **Log In** opens a terminal; if it asks for a code, open its link, log in and paste the code there. `tiaScl.aiModel` chooses the model.
+- **System prompt:** **AI settings › System prompt** takes your own instructions for every project and every AI in this chat (`tiaScl.aiInstructions`). They are added to the built-in ones, which you can read there, and count from your next message.
+- **AGENTS.md:** the project's own rules for AI agents. The chat follows the file in the project folder unless you switch it off (`tiaScl.aiAgentsFile`); there you also open it, or create one from our template. Neither text can widen what the AI may do: the tools decide that.
+- **Language server:** the AI looks up declarations, uses (also in LAD), callers and outlines with `find_symbol`, `code_outline` and `read_ladder`, and is told to do so before it changes a declaration. After each change to a source, the findings for that file and for the files that use it go back to the AI by themselves. Another AI program, connected over MCP, has the same tools but has to call `check_file` itself.
 - **Your data:** the request and the files it reads go to the AI provider you chose.
-- **Another AI program:** **PLC Proof: Copy the MCP Configuration** gives the entry for its MCP settings. It gets the same tools while this editor is open; its limits on files and shell are its own. `tiaScl.mcpServer` switches this off.
+- **Another AI program:** **PLC Proof: Copy the MCP Configuration** gives the entry for its MCP settings (server `plc-proof`; an entry `tia-scl` from before 0.61 goes on working). It gets the same tools while this editor is open; its limits on files and shell are its own. `tiaScl.mcpServer` switches this off.
+- **Rules for AI agents in your project:** **PLC Proof: Add AGENTS.md** puts a page into the project folder that many AI programs read first: what they must never do, and the way to work. It is yours to change, and one that is there already is left alone.
+- **Unsaved files:** the AI's checks read the saved files and save nothing for you. The AI is told which of your files have unsaved changes.
 
 The workflow, the three decisions that stay with you and how strong each limit is: [report](../docs/reports/ai_coding_workflow_and_permission_boundary.md).
 
@@ -374,11 +387,11 @@ Click a ladder block in the side bar, or right-click its `.xml` in the Explorer 
 3. **Verify**, or its steps one by one, or run the program in a simulation.
 
 - **Check the program:** every file offline first (types, members, tags, addresses; errors go to Problems and nothing runs), then each PLC's program is loaded and runs one cycle.
-- **Tests:** ▶ runs them all, a click runs one script (`tests/*.txt`, `*_test.txt`, `*.plctest` in that folder; the same `set / expect / wait` scripts the bridge runs on PLCSIM). They run in simulated time, so a 10 s script takes milliseconds. A failing step is marked on its line.
+- **Tests:** grouped by PLC when there are several. ▶ runs them all, or those of one PLC; a click runs one script, a right-click has **Run**, **Edit**, the heat map and **Add to the AI Chat** (`tests/*.txt`, `*_test.txt`, `*.plctest` in that folder; the same `set / expect / wait` scripts the bridge runs on PLCSIM). They run in simulated time, so a 10 s script takes milliseconds. A failing step is marked on its line.
 - **Sanitizer:** a check, a test run and a running instance also report index errors, overflows, cut strings and values nothing wrote, in Problems on the line where they happened (source `PLC Proof sanitizer`). Setting `tiaScl.softplcSanitizer` turns it off for instances.
 - **Performance** (the flame, also on a test script): colours each SCL line by its share of the cycle, with how often it ran; blocks, variables and TCP connections go to the output. **PLC Proof: Clear the Heat Map** removes the colours, and so does an edit. The shares count, not the milliseconds: they are this PC's.
 
-**Simulation:** one row per PLC (`tia-source/<PLC>/`; a folder without it is one PLC). Each runs in real time with its own OPC UA port, from `tiaScl.softplcPort` (4841) upwards, tags named as on PLCSIM. As with a PLC, it runs what was downloaded to it, not the files you are editing:
+**Simulation:** one row per PLC (`tia-source/<PLC>/`; a folder without it is one PLC). Each runs in real time with its own OPC UA port, from `tiaScl.softplcPort` (4841) upwards, tags named as on PLCSIM. **Port of the Simulation…** (the plug on the row) gives a PLC another one, kept in `plc-project.json` as `softplc.port`; when a port is in use by another program, the simulation does not start, says so and offers that. As with a PLC, it runs what was downloaded to it, not the files you are editing:
 
 | Button on the row | What it does |
 |---|---|
@@ -466,7 +479,7 @@ Above them a line shows where a change stands: files → TIA project → PLC, wi
 - **Watch and modify** need PUT/GET enabled on the CPU and reach tags and data blocks with standard
   (non-optimized) access.
 
-What TIA Portal does that this does not: [TIA workflow coverage](../workbench/docs/tia-coverage.md).
+What TIA Portal does that this does not: [TIA workflow coverage](../docs/design/tia-coverage.md).
 
 ## The folder is the source
 
@@ -707,6 +720,8 @@ there. Standard instructions such as `TON` or `SIN` have no source to jump to.
 `test/buttons.js` presses every button of the side bar against a stand-in for the TIA PC (`workbench/python/fake_bridge.py`) and fails on any error; `SCL_TEST_PYTHON` names a Python with asyncua.
 
 `node test/api.js` checks the conversation with each kind of API and the file tools; `test/apichat.js` the same in the editor. The providers are stand-ins (`test/fake-ai.js`).
+
+`test/codex.js` drives the chat with OpenAI's real Codex (`SCL_TEST_CODEX`) and a stand-in for its API: the login up to the browser, changes, what each model can reach, stopping. `test/mcp.js` calls the tools as another AI program would.
 
 `node test/kilo.js` checks the rules written for Kilo Code (Kilo itself is not run). `test/assistant.js` drives the chat with the real Claude Code (`SCL_TEST_CLAUDE`) and a stand-in for its API.
 

@@ -42,3 +42,9 @@ body.vscode-high-contrast .panel, body.vscode-high-contrast-light .panel { backg
 .login input:focus { outline: 1px solid var(--vscode-focusBorder, #06c); outline-offset: -1px; }
 .login button { font: inherit; border: 0; border-radius: 3px; padding: 5px 9px; cursor: pointer; background: var(--vscode-button-background, #0e639c); color: var(--vscode-button-foreground, #fff); } .login button:disabled { opacity: .6; }
 .login .note { font-size: .92em; } .login .note:empty, .login .bad:empty { display: none; }
+
+#ask { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px; margin: 0 0 8px; padding: 6px 10px; border: 1px solid transparent; border-radius: 6px; cursor: pointer; text-align: left; font: inherit; background: var(--vscode-button-background, #0e639c); color: var(--vscode-button-foreground, #fff); box-shadow: 0 1px 4px #0003; }
+#ask[hidden] { display: none; } #ask:hover { background: var(--vscode-button-hoverBackground, #1177bb); } #ask:focus-visible { outline: 2px solid var(--vscode-focusBorder, #06c); outline-offset: 1px; }
+#ask span:not(.icon) { flex: 1; min-width: 0; display: grid; } #ask b { font-size: 1.08em; } #ask b, #ask small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #ask small { opacity: .85; font-size: .88em; } #ask .icon { margin: 0; }
+.brand { width: 26px; height: 26px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+body.vscode-high-contrast #ask, body.vscode-high-contrast-light #ask { border-color: var(--vscode-contrastBorder); }

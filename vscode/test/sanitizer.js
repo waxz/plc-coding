@@ -8,7 +8,7 @@ const path = require("path");
 
 const wait = async (ready, what, ms = 25000) => {
   for (const end = Date.now() + ms; Date.now() < end; await new Promise(r => setTimeout(r, 100))) if (ready()) return;
-  throw new Error(`timed out waiting for ${what}`);
+  throw new Error(`timed out waiting for ${typeof what === "function" ? what() : what}`);
 };
 
 exports.run = async function () {
@@ -27,6 +27,7 @@ exports.run = async function () {
     fs.writeFileSync(main, 'ORGANIZATION_BLOCK "Main" { S7_Optimized_Access := \'TRUE\' }\nBEGIN\n  "D".i := "D".i MOD 100 + 1;\n  IF "D".go THEN\n    "D".u := "D".n;\n  END_IF;\nEND_ORGANIZATION_BLOCK\n');
     const script = path.join(root, "tests", "go.txt");
     fs.writeFileSync(script, 'set "D".go = TRUE\nwait 0.1\nexpect "D".u == 44\n');
+    await vscode.workspace.getConfiguration("tiaScl").update("softplcPort", 14951, vscode.ConfigurationTarget.Global);  // a person's simulations may run on this machine
     await vscode.extensions.getExtension("local.tia-scl").activate();
     await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(main));
     const found = () => vscode.languages.getDiagnostics(vscode.Uri.file(main)).filter(d => d.source === "PLC Proof sanitizer");
@@ -46,8 +47,9 @@ exports.run = async function () {
     await run("tiaScl.softplcTest", vscode.Uri.file(script));  // said by a test and by the running PLC: listed once
     fs.writeFileSync(path.join(root, "D.db"), fs.readFileSync(path.join(root, "D.db"), "utf8").replace("go : Bool;", "go : Bool := TRUE;"));
     await run("tiaScl.softplcStart");
-    await wait(() => found().length === 1 && !/ times/.test(found()[0].message), "the running PLC's report");
+    await wait(() => found().length === 1 && !/ times/.test(found()[0].message), () => `the running PLC's report; now: ${JSON.stringify(vscode.languages.getDiagnostics().flatMap(([file, all]) => all.map(d => `${path.basename(file.fsPath)}: ${d.source}: ${d.message}`)))}`);
     note(`live: ${found()[0].message}`);
+    await vscode.workspace.getConfiguration("tiaScl").update("softplcPort", undefined, vscode.ConfigurationTarget.Global);
     note("PASSED");
   } catch (error) {
     note(`FAILED: ${error.stack}`);

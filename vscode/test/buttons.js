@@ -111,6 +111,43 @@ async function check() {
     await good("tiaScl.softplcTest", vscode.Uri.file(path.join(root, "tests", "PLC_1", "first.txt")));
     assert.strictEqual((await rows()).find(r => r.label === "Tests").item.description, "4/4 passed");
     assert.ok(all.some(r => r.trail.join("/") === "Project/Shared libraries/pumps/AddOne.scl"), "the shared library's file");
+
+    // ---- tests, under their PLC: run one, run a PLC's, edit one ----
+    assert.deepStrictEqual(all.filter(r => r.trail[1] === "Tests" && r.trail.length > 2).map(r => [r.trail.slice(2).join("/"), r.item.description]),
+      [["PLC_1", "2/2 passed"], ["PLC_1/first.txt", "1/1"], ["PLC_1/second.txt", "1/1"], ["PLC_2", "2/2 passed"], ["PLC_2/first.txt", "1/1"], ["PLC_2/second.txt", "1/1"]]);
+    const testRow = trail => all.find(r => r.trail.slice(1).join("/") === `Tests/${trail}`).node;
+    assert.strictEqual((await good("tiaScl.softplcTest", testRow("PLC_2/first.txt"))).scripts.length, 1);
+    assert.strictEqual((await good("tiaScl.softplcTest", testRow("PLC_2"))).scripts.length, 2);
+    await good("tiaScl.editTest", testRow("PLC_2/second.txt"));
+    assert.ok(w.activeTextEditor.document.uri.fsPath.endsWith(path.join("tests", "PLC_2", "second.txt")));
+
+    // ---- to the AI chat: files and folders of the project, nothing else ----
+    const rowOf = trail => all.find(r => r.trail.join("/") === trail).node;
+    await good("tiaScl.chatAdd", rowOf("Project/PLC_1/Program blocks/Motor.scl"));
+    assert.deepStrictEqual((await good("tiaScl.chatAdd", rowOf("Project/PLC_2"))).files, ["tia-source/PLC_1/blocks/Motor.scl", "tia-source/PLC_2/"]);
+    assert.strictEqual(await good("tiaScl.chatAdd", vscode.Uri.file(path.join(os.tmpdir()))), undefined);
+
+    const expected = said.length;
+    // ---- a port that another program has: said, with a way out; another port is kept in the project file ----
+    const other = await new Promise(done => { const s = require("net").createServer().listen(14942, "127.0.0.1", () => done(s)); });
+    const refused = (await run("tiaScl.softplcStart", { plc: "PLC_2" })).failed;
+    assert.match(refused, /simulation of PLC_2 can't start: port 14942 is used by another program/);
+    assert.deepStrictEqual(require("../failures").explain(refused).fixes[0].args, [{ plc: "PLC_2", start: true }]);
+    assert.match((await run("tiaScl.softplcPort", { plc: "PLC_2" }, 14942)).failed, /another program uses this port/);
+    assert.match((await run("tiaScl.softplcPort", { plc: "PLC_2" }, 14941)).failed, /PLC_1 uses this port/);
+    assert.match((await run("tiaScl.softplcPort", { plc: "PLC_2" }, 80)).failed, /1024/);
+    assert.deepStrictEqual(await good("tiaScl.softplcPort", { plc: "PLC_2", start: true }), { plc: "PLC_2", port: 14943 });  // the free one it proposes
+    assert.strictEqual(JSON.parse(fs.readFileSync(path.join(root, "plc-project.json"), "utf8")).plcs[1].softplc.port, 14943);
+    const simulated = async name => (await rows()).find(r => r.trail[1] === "Simulation" && r.label === name).item.description;
+    for (let n = 0; n < 80 && !/^RUN :14943/.test(await simulated("PLC_2")); n++) await wait(250);
+    assert.match(await simulated("PLC_2"), /^RUN :14943/);
+    other.close();
+    await good("tiaScl.softplcPort", { plc: "PLC_2" }, 14942);  // while it runs: it starts again there
+    for (let n = 0; n < 80 && !/^RUN :14942/.test(await simulated("PLC_2")); n++) await wait(250);
+    assert.match(await simulated("PLC_2"), /^RUN :14942/);
+    await good("tiaScl.softplcOff", { plc: "PLC_2" });
+    assert.match(await simulated("PLC_2"), /^off :14942/);
+    said.splice(expected);  // the four refusals above are what was wanted
     assert.ok(all.some(r => r.trail.join("/") === "Project/PLC_2/valves/OpenIt.scl"), "the library of one PLC");
 
     // the Monitor has its watch tables and trends, and TIA's own; a block has the ladder view and its values

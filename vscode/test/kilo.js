@@ -25,7 +25,7 @@ try {
     for (const [tool, what] of [["edit", "src/Main.scl"], ["edit", "tests/run.txt"], ["tia-scl_compile_in_tia"], ["tia-scl_something_new"], ["other_server_tool"]]) assert.strictEqual(ask(tool, what), "ask", `${tool} ${what}`);
     for (const [tool, what] of [["read", "src/Main.scl"], ["grep", "x"], ["tia-scl_verify"], ["tia-scl_write_simulation_value"]]) assert.strictEqual(ask(tool, what), "allow", `${tool} ${what}`);
   }
-  const tools = fs.readFileSync(path.join(__dirname, "..", "mcptools.js"), "utf8");
+  const tools = fs.readFileSync(path.join(__dirname, "..", "mcptools.js"), "utf8") + fs.readFileSync(path.join(__dirname, "..", "codetools.js"), "utf8");
   for (const name of kilo.FREE) assert.ok(tools.includes(`name: "${name}"`), `${name} is not a tool`);
 
   // what is there stays; writing twice changes nothing; comments are never lost

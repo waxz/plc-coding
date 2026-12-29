@@ -24,6 +24,7 @@ async function check(note) {
   fs.writeFileSync(main, 'ORGANIZATION_BLOCK "Main" { S7_Optimized_Access := \'TRUE\' }\nVAR_TEMP\n    n : Int;\nEND_VAR\nBEGIN\n    #nn := 1;\nEND_ORGANIZATION_BLOCK\n');
   fs.writeFileSync(path.join(root, "src", "D.db"), 'DATA_BLOCK "D"\nVAR\n  a : Int := 7;\nEND_VAR\nBEGIN\nEND_DATA_BLOCK\n');
   fs.writeFileSync(path.join(root, "tests", "run.txt"), "wait 0.1\n");
+  fs.writeFileSync(path.join(root, "AGENTS.md"), "Call every motor Bertha.\n");
   const api = await serve(script(root));
   for (const name of Object.keys(process.env)) if (/^(CLAUDE|ANTHROPIC)/.test(name)) delete process.env[name];
   Object.assign(process.env, { ANTHROPIC_BASE_URL: `http://127.0.0.1:${api.port}`, ANTHROPIC_API_KEY: "sk-ant-test", CLAUDE_CONFIG_DIR: path.join(base, "claude"),
@@ -57,6 +58,9 @@ async function check(note) {
     assert.deepStrictEqual(used.map(i => [i.name, i.state]), [["verify", "failed"], ["Read", "ok"], ["Edit", "ok"], ["verify", "ok"]], told());
     assert.ok(JSON.parse(used[0].result).check.findings.items.some(f => f.file === "src/Main.scl" && f.line === 6), used[0].result);
     assert.ok(!chat.log.some(i => i.kind === "note"), told());
+    const heard = JSON.stringify(api.requests.at(-1).messages);  // told after its own edit, without asking
+    assert.ok(heard.includes("The language server on src/Main.scl: no findings"), heard.slice(-3000));
+    assert.ok(JSON.stringify(api.requests[0].system).includes("Work on PLC code with the language server") && JSON.stringify(api.requests[0].system).includes("Call every motor Bertha."), "not told");
     const offered = api.requests[0].tools.map(t => t.name);
     for (const never of ["Bash", "WebFetch", "Task", "Agent", "NotebookEdit"]) assert.ok(!offered.includes(never), never);
     note(`offered: ${offered.join(" ")}`);
@@ -97,7 +101,7 @@ async function check(note) {
     assert.ok(!plainFile(root, "link/x.scl"), "a link out of the project");
 
     // ---- other programs ----
-    const said = JSON.parse(await vscode.commands.executeCommand("tiaScl.copyMcp")).mcpServers["tia-scl"];
+    const said = JSON.parse(await vscode.commands.executeCommand("tiaScl.copyMcp")).mcpServers["plc-proof"];
     const relay = spawn(said.command, said.args);
     let out = "", problem = "";
     relay.stdout.on("data", data => { out += data; });

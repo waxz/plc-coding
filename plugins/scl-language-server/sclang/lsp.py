@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
-from . import addresses, analyse, completion, ladder, navigate, online, references
+from . import addresses, analyse, completion, lad2scl, ladder, navigate, online, references
 from .symbols import Symbols
 from .project import Workspace
 
@@ -309,7 +309,11 @@ class Server:
     def dependents(self, changed, names):
         """Re-checks the workspace files that mention one of the names or something that holds it (holders), and
         publishes their findings (an empty list too, for a file whose findings went away)."""
-        skip = {path_of(uri).resolve() for uri in changed}
+        for uri, text in self.users({path_of(uri).resolve() for uri in changed}, names):
+            self._publish_one(uri, text, always=False)
+
+    def users(self, skip, names):
+        """(uri, text) of the files that mention one of the names or something that holds it, without those to skip."""
         opened = {path_of(u).resolve(): (u, t) for u, t in self.documents.items()}
         wanted = holders(self.workspace.contents(), {n.upper() for n in names if n})
         mention = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(n) for n in sorted(wanted, key=len, reverse=True)) + r")(?!\w)")
@@ -332,7 +336,7 @@ class Server:
             if not mention.search(upper):
                 continue
             count += 1
-            self._publish_one(uri, text, always=False)
+            yield uri, text
 
     def text_of(self, uri):
         if uri in self.documents:
@@ -491,7 +495,95 @@ class Server:
                 for callee_path, callee, places in references.outgoing(self.workspace, path, data.get("name") or
                                                                        params["item"]["name"], self.opened_texts())]
 
-    REQUESTS = {"textDocument/completion": completion, "textDocument/signatureHelp": signature_help,
+    # ---- the same for a program that asks by name, not by position: the editor's tools for an AI (vscode/codetools.js) ----
+    def look(self, params):
+        """The findings of one file as it is, and those of the files that use what it declares."""
+        uri = params["textDocument"]["uri"]
+        path, text = path_of(uri), self.text_of(uri)
+        found = diagnostics(text, self.workspace.symbols(path), path)
+        names, others, count = declared_names(interface(text, path)), [], 0
+        known = {}  # folder -> its symbols: the files of a folder see the same names, and the table is what takes the time
+        for other, content in self.users({path.resolve()}, names) if names else ():
+            count += 1
+            where = path_of(other)
+            if where.parent not in known:
+                known[where.parent] = self.workspace.symbols(where)
+            wrong = diagnostics(content, known[where.parent], where)
+            if wrong:
+                others.append({"uri": other, "findings": wrong})
+        return {"findings": found, "users": count, "others": others}
+
+    def find(self, params):
+        """A name ("Block", "DB".member, "Tag"; with a uri and a line also a local one): where it is declared and used,
+        and for a block who calls it and what it calls. {"none": like it}, {"several": where} when that isn't clear."""
+        parts = [a or b for a, b in re.findall(r'"([^"]+)"|([^\W\d]\w*)', re.sub(r"\[[^\]]*\]", "", params["name"]))]
+        if not parts:
+            return {"none": []}
+        near = params.get("textDocument") and path_of(params["textDocument"]["uri"])
+        if near and params.get("line"):
+            text = self.text_of(params["textDocument"]["uri"])
+            lines = split(text)
+            row = lines[params["line"] - 1] if params["line"] <= len(lines) else ""
+            hit = re.search(rf"(?<!\w){re.escape(parts[-1])}(?!\w)", row, re.I)
+            if not hit:
+                return {"none": []}
+            path, line, column = near, params["line"], hit.start() + 1
+        else:
+            like = references.symbols(self.workspace, parts[0])
+            same = [s for s in like if s["name"].upper() == parts[0].upper()]
+            seen = {p.resolve() for p in self.workspace.files(near)} if near else None
+            same = [s for s in same if seen is None or Path(s["path"]).resolve() in seen]
+            if not same:
+                return {"none": sorted({s["name"] for s in like})[:10]}
+            if len({str(s["path"]) for s in same}) > 1:
+                return {"several": sorted(Path(s["path"]).resolve().as_uri() for s in same)}
+            path, line, column = Path(same[0]["path"]), same[0]["line"], same[0]["column"]
+            if path.suffix.lower() == ".xml" or len(parts) > 1:  # as SCL next to it would name it
+                chain = f'"{parts[0]}"' + "".join(f".{p}" for p in parts[1:])
+                text = f'FUNCTION "__probe" : Void\nBEGIN\n   {chain};\nEND_FUNCTION\n'
+                path, line, column = path.parent / "__probe.scl", 3, 4 + chain.rindex(parts[-1])
+            else:
+                text = path.read_text(encoding="utf-8-sig", errors="replace")
+        index = navigate.Index(self.workspace, path, text)
+        target = index.definition(line, column) or references.declaration_at(index, line, column)
+        if target is None:
+            return {"none": []}
+        uses = [p for p in references.references(self.workspace, path, text, line, column, False, self.opened_texts())
+                if not (Path(p.path).resolve() == Path(target.path).resolve() and p.line == target.line)]
+        found = {"label": target.label, "at": self._line(target), "uses": [self._line(p) for p in uses if p.path != path or path == near or path.exists()]}
+        if len(parts) == 1:
+            block = next((b for b in self.workspace._read(Path(target.path))[1] if b.name.upper() == parts[0].upper()), None)
+            if block and block.kind in ("OB", "FB", "FC"):
+                found["calls"] = [b.name for _, b, _ in references.outgoing(self.workspace, Path(target.path), block.name, self.opened_texts())]
+                found["callers"] = [b.name for _, b, _ in references.incoming(self.workspace, block.name, self.opened_texts(), Path(target.path))]
+        return found
+
+    def _line(self, place):
+        return {"uri": Path(place.path).resolve().as_uri(), "line": place.line}
+
+    def as_scl(self, params):
+        """The LAD/FBD blocks of a SimaticML file as SCL: their interface, then each network."""
+        out = []
+        for block in ladder.read(self.text_of(params["textDocument"]["uri"]).encode("utf-8")):
+            out.append(f'// {block.kind} "{block.name}", {block.language or ""}')
+            section = None
+            for var in block.vars.values():
+                if var.section != section:
+                    section = var.section
+                    out.append(section or "VAR")
+                out.append(f"   {var.name} : {navigate.shown(var.type)};")
+            networks = block.networks
+            for network in networks:
+                block.networks = [network]
+                try:
+                    text = lad2scl.translate(block)[0]
+                except lad2scl.Untranslatable as error:
+                    text = f"// network {network.number}: not shown as SCL: {error}"
+                out.append(text or f"// network {network.number}: empty")
+            block.networks = networks
+        return "\n".join(out)
+
+    REQUESTS = {"textDocument/completion": completion, "sclang/look": look, "sclang/find": find, "sclang/scl": as_scl, "textDocument/signatureHelp": signature_help,
                 "sclang/monitor": monitor,
                 "textDocument/definition": definition, "textDocument/hover": hover,
                 "textDocument/documentSymbol": document_symbols, "sclang/outline": project_outline,

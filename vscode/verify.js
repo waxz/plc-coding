@@ -14,11 +14,12 @@ const counts = findings => {
 function register(context, deps) {
   const { results, soft, output } = deps;
 
-  async function check() {
+  // save: false for an AI's call: what a person has not saved stays so
+  async function check({ save = true } = {}) {
     if (!deps.root()) throw new Error("open a project folder first");
-    await vscode.workspace.saveAll(false);
+    if (save) await vscode.workspace.saveAll(false);
     const at = Date.now();
-    const files = await vscode.commands.executeCommand("tiaScl.audit", true);
+    const files = await vscode.commands.executeCommand("tiaScl.audit", true, save);
     if (!files || files.failed) throw new Error(files?.failed || "the files could not be checked");
     const { errors, warnings, text } = counts(files.findings);
     const program = errors ? { ok: false, text: "" } : await soft.checkAll();
@@ -28,9 +29,9 @@ function register(context, deps) {
   }
 
   // the check, then the tests when it passed
-  async function verify(report = () => { }) {
+  async function verify(report = () => { }, how) {
     report("checking the program\u2026");
-    const checked = await check();
+    const checked = await check(how);
     let tests;
     if (checked.ok && (await soft.tests()).length) {
       report("running the tests\u2026");

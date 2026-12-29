@@ -74,7 +74,7 @@ class SideBar {
     view.webview.html = `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; font-src ${csp}; style-src ${csp} 'unsafe-inline'; script-src 'nonce-${nonce}';">
 <style>@font-face { font-family: codicon; src: url("${at("codicon.ttf")}") format("truetype"); }</style><link rel="stylesheet" href="${at("side.css")}"></head>
-<body><div id="side"></div><script nonce="${nonce}">const ICONS = ${fs.readFileSync(path.join(__dirname, "media", "codicons.json"), "utf8")};</script>
+<body><button id="ask" type="button" hidden></button><div id="side"></div><script nonce="${nonce}">const ICONS = ${fs.readFileSync(path.join(__dirname, "media", "codicons.json"), "utf8")};</script>
 <script nonce="${nonce}" src="${at("side-page.js")}"></script></body></html>`;
   }
 
@@ -110,7 +110,7 @@ class SideBar {
     this.shown = new Set(stages.map(s => s.id));  // without a login: only that panel, whatever else has changed
     for (const id of [...this.rows.keys()]) if (!this.shown.has(id)) this.rows.delete(id);
     const list = (Array.isArray(changed) ? changed : changed ? [changed] : stages).filter(s => this.shown.has(s.id));
-    this.post({ stages: [...this.shown] });
+    this.post({ stages: [...this.shown], ask: this.shown.has("project") });
     await Promise.all(list.filter(s => s.provider).map(stage => this.stage(stage)));
   }
 
@@ -167,6 +167,7 @@ class SideBar {
 
   async heard(message) {
     if (message.ready) return this.draw();
+    if (message.ask) return vscode.commands.executeCommand("tiaScl.chatOpen");
     if (message.command && message.start) return vscode.commands.executeCommand(message.command);  // the start page's buttons
     if (message.dismiss) { failures.clearWhere(key => jobs.rowOf(key) === message.dismiss); return jobs.dismiss(message.dismiss); }
     if (message.details) return vscode.commands.executeCommand("tiaScl.showResult");

@@ -1,0 +1,112 @@
+# Tests on Ubuntu and Windows, then the files of a release (scripts/release.py): the extension for each, and the
+# bridge for Windows. Every push keeps them as artifacts of the run; a tag v<version> publishes them as a release.
+name: Build and release
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        part: [tools, engine, extension]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        if: matrix.part == 'extension'
+        with:
+          node-version: "24"
+      - run: python -m pip install --quiet asyncua python-snap7
+        if: matrix.part != 'extension'
+      - name: Python tools (stand-ins for TIA Portal and PLCs)
+        if: matrix.part == 'tools'
+        working-directory: workbench/python
+        run: python -m unittest discover -s . -p "test_*.py"
+      - name: PLC Proof engine
+        if: matrix.part == 'engine'
+        working-directory: softplc
+        run: python -m unittest discover -s tests
+      - name: Extension scripts and login server
+        if: matrix.part == 'extension'
+        shell: bash
+        run: |
+          for t in project livemonitor types blocks firstload mergediff license; do echo "== $t"; node vscode/test/$t.js; done
+          node --test login-server/test/
+
+  build:
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, what: extension --platform linux-x64, name: extension-linux-x64 }
+          - { os: windows-latest, what: extension --platform win32-x64, name: extension-win32-x64 }
+          - { os: windows-latest, what: bridge, name: bridge-windows }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: The scripts are valid PowerShell
+        if: matrix.name == 'bridge-windows'
+        shell: powershell
+        run: |
+          $bad = 0
+          foreach ($file in Get-ChildItem scripts, workbench -Recurse -Filter *.ps1) {
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$errors)
+            foreach ($e in $errors) { "$($file.Name):$($e.Extent.StartLineNumber): $($e.Message)"; $bad++ }
+          }
+          if ($bad) { exit 1 }
+      - run: python scripts/release.py ${{ matrix.what }}
+      - name: Try it, unpacked outside the repository
+        run: python scripts/check-release.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            dist/*.vsix
+            dist/*.zip
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(python3 -c "import json; print(json.load(open('vscode/package.json'))['version'])")
+          test "$TAG" = "v$version" || { echo "the tag $TAG is not v$version of vscode/package.json"; exit 1; }
+          cd dist && sha256sum *.vsix *.zip > SHA256SUMS.txt
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "PLC Proof $version" --generate-notes *.vsix *.zip SHA256SUMS.txt

@@ -4,6 +4,8 @@
 // real-time run whose tags are served over OPC UA as PLCSIM names them. No TIA, no PLC, nothing is written
 // anywhere but in the soft CPU.
 const vscode = require("vscode");
+const fs = require("fs");
+const net = require("net");
 const failures = require("./failures");
 const path = require("path");
 const readline = require("readline");
@@ -20,6 +22,16 @@ const isLadder = text => /<SW\.Blocks\.(FB|FC|OB)[\s>]/.test(text) && /<Programm
 function icon(name, color) {
   return color ? new vscode.ThemeIcon(name, new vscode.ThemeColor(color)) : new vscode.ThemeIcon(name);
 }
+
+// can a server be started at this port of this computer now?
+const portFree = port => new Promise(done => {
+  const probe = net.createServer();
+  probe.once("error", () => done(false));
+  probe.listen({ port, host: "127.0.0.1", exclusive: true }, () => probe.close(() => done(true)));
+});
+const portTaken = (name, port) => `the simulation of ${name} can't start: port ${port} is used by another program`;  // failures.js knows it
+// the file of a test's row, or what the Explorer and the editor give
+const fileOf = target => target instanceof vscode.Uri ? target : target?.resourceUri;
 
 class SoftPlc {
   // deps: {start(args, env) -> child process, bridge(args, report) -> result, output, memory: the workspace's state}
@@ -77,11 +89,26 @@ class SoftPlc {
 
   getChildren() { return []; }  // parts() gives the rows
 
-  testRows(row) {
-    return this.scripts.map(file => {
+  // the scripts, under the PLC each one is for when there are several
+  testRows(row, listed) {
+    if (listed.length < 2) return this.scriptRows(row, this.scripts);
+    const groups = listed.map(plc => [plc.name, []]), rest = [];
+    for (const file of this.scripts) (groups[listed.indexOf(this.owner(listed, file))]?.[1] || rest).push(file);
+    return [...groups, ["No PLC", rest]].filter(([, scripts]) => scripts.length).map(([name, scripts]) => {
+      const results = scripts.map(file => this.results.get(file)).filter(Boolean), good = results.filter(r => r.passed).length;
+      const mark = good < results.length ? icon("error", "testing.iconFailed") : results.length === scripts.length ? icon("pass", "testing.iconPassed") : icon("chip");
+      return row(name, mark, results.length ? `${good}/${results.length} passed${results.length < scripts.length ? `, ${scripts.length - results.length} not run` : ""}`
+        : `${scripts.length} script${scripts.length === 1 ? "" : "s"}`, undefined,
+      { id: `verify:tests:${name}`, collapsibleState: OPEN, children: async () => this.scriptRows(row, scripts), scripts, contextValue: name === "No PLC" ? undefined : "softplcTestsPlc",
+        tooltip: name === "No PLC" ? `They belong to no PLC and can't run: put them into the folder of one, or into tests/<PLC>/ (${listed.map(p => p.name).join(", ")})`
+          : `The test scripts of ${name}: those in its folder and in tests/${name}/` });
+    });
+  }
+  scriptRows(row, scripts) {
+    return scripts.map(file => {
       const result = this.results.get(file);
       const mark = !result ? icon("beaker") : result.passed ? icon("pass", "testing.iconPassed") : icon("error", "testing.iconFailed");
-      return row(path.basename(file), mark, result ? `${result.ok}/${result.total}` : path.relative(this.root() || "", path.dirname(file)),
+      return row(path.basename(file), mark, result ? `${result.ok}/${result.total}` : "not run",
         { command: "tiaScl.softplcTest", title: "Run", arguments: [vscode.Uri.file(file)] },
         { tooltip: `${file}\nclick: run it with PLC Proof`, contextValue: "softplcScript", resourceUri: vscode.Uri.file(file) });
     });
@@ -94,7 +121,7 @@ class SoftPlc {
     this.scripts = await this.tests();
     const listed = await this.instances().catch(() => this.plcs);
     const lead = this.profiled?.blocks[0];
-    return { tests: this.testRows(row), instances: listed.map(plc => this.instanceRow(row, plc)),
+    return { tests: this.testRows(row, listed), scripts: this.scripts.length, instances: listed.map(plc => this.instanceRow(row, plc)),
       running: [...this.runs.values()].filter(run => run.state === "run").length,
       profile: !this.profiled ? "heat map of the cycle" : lead ? `${lead.block} takes ${Math.round(lead.self * 100)}%` : "nothing ran" };
   }
@@ -105,7 +132,7 @@ class SoftPlc {
     const mark = { run: icon("debug-start", "testing.iconPassed"), stop: icon("debug-stop", "testing.iconFailed"),
       starting: icon("loading~spin"), off: icon("circle-outline") }[state];
     const note = plc.pending ? "deployed, not downloaded" : plc.changed ? "files changed" : !plc.loaded ? "nothing downloaded" : "";
-    const said = [{ run: `RUN :${run?.port}`, stop: `STOP ${run?.reason || ""}`, starting: "starting…", off: "off" }[state], note]
+    const said = [{ run: `RUN :${run?.port}`, stop: `STOP ${run?.reason || ""}`, starting: "starting…", off: `off :${plc.port}` }[state], note]
       .filter(Boolean).join(" · ");
     return row(plc.name, mark, said, undefined, { contextValue: `softplc-${state}${plc.changed || plc.pending ? "-changed" : ""}`, plc: plc.name, tooltip:
       `${plc.folder}\n${state === "run" ? this.url(run) : `OPC UA :${plc.port} when it runs`}\n${run?.reason || ""}\n` +
@@ -134,9 +161,9 @@ class SoftPlc {
   }
 
   // brings an instance up to the files: compiled, loaded, and restarted if it runs
-  async update(wanted) {
+  async update(wanted, save = true) {
     const plc = await this.plc(wanted);
-    if (plc && await this.deploy(plc.name, true)) return this.download(plc.name, true);
+    if (plc && await this.deploy(plc.name, true, save)) return this.download(plc.name, true);
   }
 
   async check(wanted) {
@@ -210,9 +237,9 @@ class SoftPlc {
   // where the cycle goes: every line's share as a colour behind it, blocks, variables and connections in the output
   async profile(uri, quiet) {
     this.need();
-    const file = uri instanceof vscode.Uri ? uri.fsPath : undefined;
+    const file = fileOf(uri)?.fsPath;
     const listed = await this.instances();
-    const plc = file ? listed.find(p => !path.relative(p.folder, file).startsWith("..")) : await this.plc(uri);
+    const plc = file ? this.owner(listed, file) : await this.plc(uri);
     if (!plc) return;
     const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "PLC Proof: profiling" },
       () => this.deps.bridge(["softplc", "profile", "--root", plc.folder, ...(file ? [file] : [])], () => {}));
@@ -278,10 +305,10 @@ class SoftPlc {
     this.need();
     const at = Date.now();
     const listed = await this.instances();
-    const scripts = Array.isArray(uri) ? uri.map(u => u.fsPath) : uri instanceof vscode.Uri ? [uri.fsPath] : await this.tests();
+    const scripts = Array.isArray(uri) ? uri.map(u => u.fsPath) : uri?.scripts || (fileOf(uri) ? [fileOf(uri).fsPath] : await this.tests());
     if (!scripts.length) throw new Error("no test scripts: put them under tests/ (.txt), or name them *_test.txt or *.plctest");
     for (const document of vscode.workspace.textDocuments)
-      if (document.isDirty && scripts.includes(document.uri.fsPath)) await document.save();
+      if (!quiet && document.isDirty && scripts.includes(document.uri.fsPath)) await document.save();
     // every script runs against the PLC whose folder holds it
     const groups = new Map();
     for (const script of scripts) {
@@ -340,20 +367,53 @@ class SoftPlc {
   }
 
   // powers the instance with what was downloaded to it, or takes it from STOP to RUN
-  async start(wanted) {
+  async start(wanted, save = true) {
     const plc = await this.plc(wanted);
     if (!plc) return;
     const run = this.runs.get(plc.name);
     if (run) return void run.child.stdin.write("start\n");
     if (!plc.loaded) {  // the first time: there is nothing in it yet
-      await this.deploy(plc.name, true);
+      await this.deploy(plc.name, true, save);
       await this.download(plc.name, true);
     }
-    this.power((await this.plc(plc.name)));
+    await this.power((await this.plc(plc.name)));
     return this.runs.get(plc.name);
   }
 
-  power(plc) {
+  // the port of a PLC's simulation: asked for, or given. It is kept in plc-project.json, without one in this workspace's settings
+  async setPort(wanted, given) {
+    const plc = await this.plc(wanted);
+    if (!plc) return;
+    const others = this.plcs.filter(p => p.name !== plc.name), running = this.runs.has(plc.name);
+    const wrong = async port => {
+      if (!/^\d+$/.test(String(port).trim()) || +port < 1024 || +port > 65535) return "a number from 1024 to 65535";
+      const other = others.find(p => p.port === +port);
+      if (other) return `${other.name} uses this port`;
+      if (!(running && +port === plc.port) && !await portFree(+port)) return "another program uses this port";
+    };
+    let port = given;
+    if (port === undefined) {
+      let free = plc.port;
+      while (free < 65535 && await wrong(free)) free++;
+      port = await vscode.window.showInputBox({ title: `OPC UA port of the simulation of ${plc.name}`, value: String(free), validateInput: wrong, ignoreFocusOut: true,
+        prompt: `${free === plc.port ? "" : `Port ${plc.port} is taken; ${free} is free. `}${running ? "The simulation restarts, and its values start afresh." : "On this computer only."}` });
+      if (port === undefined) return;
+    }
+    const why = await wrong(port);
+    if (why) throw new Error(`port ${port}: ${why}`);
+    if (+port !== plc.port) {
+      if (fs.existsSync(path.join(this.need(), "plc-project.json"))) await this.deps.bridge(["project", "--root", this.need(), "--plc", plc.name, "--port", String(+port)], () => {});
+      else await vscode.workspace.getConfiguration("tiaScl").update("softplcPort", +port - this.plcs.indexOf(plc), vscode.ConfigurationTarget.Workspace);
+      this.deps.moved?.();  // the monitors read the simulation there
+    }
+    if (running && +port !== plc.port) await this.restart(plc.name);
+    else if (wanted?.start && !running) await this.start(plc.name);
+    this.refresh();
+    return { plc: plc.name, port: +port };
+  }
+
+  async power(plc) {
+    if (!await portFree(plc.port)) throw new Error(portTaken(plc.name, plc.port));
     const child = this.deps.start(["softplc", "serve", "--root", plc.path, "--port", String(plc.port), "--control",
       ...(vscode.workspace.getConfiguration("tiaScl").get("softplcSanitizer") === false ? [] : ["--sanitize"])]);
     const run = { child, state: "starting", reason: "", endpoint: "", port: plc.port };
@@ -380,8 +440,8 @@ class SoftPlc {
       if (this.runs.get(plc.name) !== run) return;
       this.runs.delete(plc.name);
       if (code) {
-        const why = run.reason || `it ended (${code}); the log says more`;
-        vscode.window.showErrorMessage(`PLC Proof ${plc.name}: ${why}`);
+        const why = /address already in use|\b10048\b/i.test(run.reason) ? portTaken(plc.name, plc.port) : run.reason || `it ended (${code}); the log says more`;
+        offer(`PLC Proof ${plc.name}: ${failures.short(why)}`, failures.explain(why).fixes);
         failures.note("softplcStart", why, { title: `Simulation of ${plc.name}: ended` });
       }
       this.refresh();
@@ -402,13 +462,13 @@ class SoftPlc {
   }
 
   // off and on again with the downloaded program: every value starts afresh
-  async restart(wanted) {
+  async restart(wanted, save = true) {
     const plc = await this.plc(wanted);
     if (!plc) return;
-    if (!plc.loaded) return this.start(plc.name);
+    if (!plc.loaded) return this.start(plc.name, save);
     const was = this.runs.get(plc.name);
     if (was) await new Promise(done => { was.child.once?.("exit", done); this.shutdown(plc.name); setTimeout(done, 3000); });
-    this.power(plc);
+    await this.power(plc);
     return this.runs.get(plc.name);
   }
 
@@ -418,10 +478,10 @@ class SoftPlc {
     this.refresh();
   }
 
-  async deploy(wanted, quiet) {
+  async deploy(wanted, quiet, save = true) {
     const plc = await this.plc(wanted);
     if (!plc) return;
-    await vscode.workspace.saveAll(false);
+    if (save) await vscode.workspace.saveAll(false);
     const done = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `PLC Proof: deploying ${plc.name}` },
       () => this.deps.bridge(["softplc", "deploy", "--root", this.need(), "--plc", plc.name], () => {}));
     this.deps.output.appendLine(`PLC Proof ${plc.name}: deployed ${done.files} files (${done.hash})`);
@@ -455,14 +515,19 @@ class SoftPlc {
   dispose() { this.shutdownAll(); this.problems.dispose(); }
 }
 
+// an error, with what helps as its buttons
+const offer = (text, fixes) => vscode.window.showErrorMessage(text, ...fixes.map(f => f.label)).then(pick => {
+  const fix = fixes.find(f => f.label === pick);
+  if (fix) vscode.commands.executeCommand(fix.command, ...(fix.args || []));
+});
+
 function register(context, deps) {
   const soft = new SoftPlc(deps);
   const command = (name, run) => context.subscriptions.push(failures.command(name, async (...args) => {
     try { return await run(...args); } catch (error) {
       deps.output.appendLine(error.message);
-      const elsewhere = /declared twice|no blocks found/.test(error.message);  // the wrong folder
-      vscode.window.showErrorMessage(`PLC Proof: ${failures.short(error.message)}`,
-        ...(elsewhere ? ["Choose folder…"] : [])).then(pick => { if (pick) vscode.commands.executeCommand("tiaScl.setFolder"); });
+      const { text, fixes } = failures.explain(error.message), elsewhere = /declared twice|no blocks found/.test(error.message);  // the wrong folder
+      offer(`PLC Proof: ${text}`, elsewhere ? [{ label: "Choose folder…", command: "tiaScl.setFolder" }] : fixes);
       return { failed: error.message };
     }
   }));
@@ -470,6 +535,8 @@ function register(context, deps) {
   command("tiaScl.softplcCheck", () => soft.check());
   command("tiaScl.plcVerify", node => soft.verifyPlc(node));
   command("tiaScl.softplcTest", uri => soft.test(uri));
+  command("tiaScl.editTest", node => vscode.window.showTextDocument(fileOf(node)));
+  command("tiaScl.softplcPort", (node, port) => soft.setPort(node, port));
   command("tiaScl.softplcProfile", uri => soft.profile(uri));
   command("tiaScl.softplcProfileClear", () => soft.clearHeat());
   for (const [name, method] of [["Start", "start"], ["Stop", "stop"], ["Restart", "restart"], ["Off", "off"],

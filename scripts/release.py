@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Builds the files of a release into dist/:
+
+    python scripts/release.py                 everything
+    python scripts/release.py extension [--platform linux-x64 | win32-x64]
+    python scripts/release.py bridge
+
+plc-proof-<version>-linux-x64.vsix, plc-proof-<version>-win32-x64.vsix
+    The VS Code extension with its Python tools inside: no repository needed beside it, only Python 3.9 or newer.
+plc-proof-bridge-<version>-windows.zip
+    The bridge for the TIA PC, with install-bridge.ps1. tia.exe is in it only when it was built on this machine
+    (workbench\\build-windows.ps1, on a PC with TIA Portal): it is compiled against Siemens' Openness libraries, which
+    nobody else may pass on. Without it, install-bridge.ps1 compiles it on the TIA PC, which then needs the .NET SDK.
+SHA256SUMS.txt
+
+Only files that git knows go in. .github/workflows/release.yml runs this for every push, and publishes a release for a tag.
+"""
+import argparse
+import hashlib
+import json
+import re
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "vscode"))
+import package  # noqa: E402
+
+PLATFORMS = ("linux-x64", "win32-x64")
+# tests, stand-ins and demos: they need the repository
+LEFT_OUT = re.compile(r"(^|/)(test_[^/]*|fake_[^/]*|testdata/.*|tests/.*|workflow_[^/]*|agent_probe\.py|example\.py)$")
+BUILT = ("tia.exe", "tia.core.dll")
+VERSION = json.loads((ROOT / "vscode" / "package.json").read_text(encoding="utf-8"))["version"]
+
+
+def tracked(*folders):
+    """{path from the repository: file} of what git knows there, without tests."""
+    said = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "--", *folders], capture_output=True, check=True).stdout.decode("utf-8")
+    found = {name: ROOT / name for name in said.split("\0") if name and not LEFT_OUT.search(name) and (ROOT / name).is_file()}
+    if not found:
+        raise SystemExit(f"git knows no files in {', '.join(folders)}")
+    return found
+
+
+def extension(platform, folder, needs):
+    """The .vsix with the tools inside: tools/workbench and tools/softplc, beside each other as in the repository."""
+    bundle = {f"tools/{name}": file for name, file in tracked("workbench/python", "workbench/library", "softplc/softplc").items()}
+    made = package.build(folder, tools="tools/workbench", needs=needs, bundle=bundle, platform=platform)
+    return made.replace(folder / f"plc-proof-{VERSION}-{platform}.vsix")
+
+
+def bridge(folder):
+    files = tracked("workbench/python", "workbench/library", "workbench/remote", "workbench/powershell", "workbench/src", "workbench/launcher",
+                    "workbench/OpennessCli.csproj", "workbench/build-windows.ps1", "workbench/install.ps1", "workbench/README.md",
+                    "scripts/start-bridge.ps1", "scripts/bridge-user.ps1", "docs/design/deploy.md", "docs/design/siemens-adapter.md")
+    files["install-bridge.ps1"] = ROOT / "scripts" / "install-bridge.ps1"
+    output = ROOT / "workbench" / "bin" / "Release" / "net48"
+    built = all((output / name).is_file() for name in BUILT)
+    if built:
+        newest = max(f.stat().st_mtime for name, f in files.items() if name.startswith("workbench/src/"))
+        if (output / "tia.core.dll").stat().st_mtime < newest:
+            raise SystemExit("tia.core.dll is older than its source: run workbench\\build-windows.ps1 first")
+        files.update({f"workbench/bin/Release/net48/{name}": output / name for name in BUILT})
+    target = folder / f"plc-proof-bridge-{VERSION}-windows.zip"
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as out:
+        for name, file in sorted(files.items()):
+            out.write(file, f"plc-proof-bridge/{name}")
+    print(f"{target.name}: {'with tia.exe' if built else 'without tia.exe: install-bridge.ps1 compiles it on the TIA PC'}")
+    return target
+
+
+def main():
+    options = argparse.ArgumentParser(description="Builds the files of a release into dist/.")
+    options.add_argument("what", nargs="?", choices=("extension", "bridge", "all"), default="all")
+    options.add_argument("--platform", choices=PLATFORMS, action="append", help="of the extension; both when left out")
+    options.add_argument("--no-login-server", action="store_true", help="an extension without activation")
+    options.add_argument("--output", type=Path, default=ROOT / "dist")
+    given = options.parse_args()
+    given.output.mkdir(parents=True, exist_ok=True)
+    made = []
+    if given.what != "bridge":
+        # the server that is in the repository, whatever this machine used last
+        needs = None if given.no_login_server else package.activation(json.loads(package.SHIPPED.read_text(encoding="utf-8"))["server"])
+        made += [extension(platform, given.output, needs) for platform in given.platform or PLATFORMS]
+    if given.what != "extension":
+        made.append(bridge(given.output))
+    sums = "".join(f"{hashlib.sha256(file.read_bytes()).hexdigest()}  {file.name}\n" for file in made)
+    (given.output / "SHA256SUMS.txt").write_text(sums, encoding="ascii", newline="\n")
+    for file in made:
+        print(f"{file}  {file.stat().st_size // 1024} KB")
+
+
+if __name__ == "__main__":
+    main()

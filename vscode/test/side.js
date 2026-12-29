@@ -27,9 +27,9 @@ async function check() {
     const { url, token, home } = JSON.parse(await new Promise((done, no) => { fake.stdout.once("data", d => done(String(d))); fake.on("exit", () => no(new Error("no stand-in"))); }));
     process.env.PLC_BRIDGE_TOKEN = token;
     process.env.PLC_CODING_CREDENTIALS = path.join(home, "cfg", "credentials.json");
-    let side;
+    let side, chatSeen = false;
     const keep = w.registerWebviewViewProvider.bind(w), popups = [];
-    w.registerWebviewViewProvider = (id, provider, more) => { if (id === "tiaScl.main") side = provider; return keep(id, provider, more); };
+    w.registerWebviewViewProvider = (id, provider, more) => { if (id === "tiaScl.main") side = provider; if (id === "tiaScl.chat") { const shown = provider.resolveWebviewView.bind(provider); provider.resolveWebviewView = (...a) => { chatSeen = true; return shown(...a); }; } return keep(id, provider, more); };
     w.showErrorMessage = w.showWarningMessage = w.showInformationMessage = async text => { popups.push(text); };
     let answer;
     const job = viewer.job, sent = [];
@@ -50,7 +50,7 @@ async function check() {
 
     // a page that only notes what it is sent
     const stages = {}, page = { visible: true, onDidChangeVisibility: () => ({}), onDidDispose: () => ({}), webview: { cspSource: "x", asWebviewUri: u => u, onDidReceiveMessage: hear => { page.say = hear; return {}; },
-      postMessage: m => { if (m.stage) stages[m.stage.id] = m.stage; if (m.jobs) page.jobs = m.jobs; if (m.welcome) page.welcome = m.welcome; } } };
+      postMessage: m => { if (m.stage) stages[m.stage.id] = m.stage; if (m.jobs) page.jobs = m.jobs; if (m.welcome) page.welcome = m.welcome; if (m.ask !== undefined) page.ask = m.ask; } } };
     side.resolveWebviewView(page);
     await page.say({ ready: true });
     await until("the five panels", () => ["user", "project", "verify", "tia", "plc"].every(id => stages[id]));
@@ -62,6 +62,11 @@ async function check() {
     assert.deepStrictEqual(flat(stages.plc.rows).find(r => r.flow).flow.filter(p => p.node).map(p => p.node), ["Files", "TIA", "PLC"]);
 
     assert.deepStrictEqual(row("plc", "Hardware").rows.map(r => [r.label, r.job]), [["Compile the hardware", "compileHardware"], ["Download the hardware\u2026", "downloadHardware"], ["Deploy hardware from files\u2026", undefined]]);
+
+    // the bar at the top opens the chat
+    assert.strictEqual(page.ask, true);
+    await page.say({ ask: true });
+    await until("the chat", () => chatSeen);
 
     // folding is kept, and a stage that is closed sends no rows
     const group = row("plc", "Send to the PLC");

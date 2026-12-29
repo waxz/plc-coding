@@ -207,7 +207,7 @@ def _describe(root, device, cpu, modules, mine, new, numbers, say, more=None):
     entry = {"name": cpu["name"], "station": station, "type": cpu["type_identifier"],
              "address": address["address"], "mask": address["mask"], "modules": listed, "settings": changed,
              "blocks": dict(sorted(numbers.items())),  # their numbers: a source does not say them
-             # the full settings, and the commissioning data, in files of their own (docs/project-as-code.md)
+             # the full settings, and the commissioning data, in files of their own (docs/design/project-as-code.md)
              "hardware": f"{HARDWARE}/{safe_name(station)}.json",
              "commissioning": f"{COMMISSIONING}/{safe_name(cpu['name'])}.json"}
     full = {}

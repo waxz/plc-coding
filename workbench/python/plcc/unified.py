@@ -1,4 +1,4 @@
-"""plcc on the editor's layout (docs/project-as-code.md): one folder format for the VS Code extension and
+"""plcc on the editor's layout (docs/design/project-as-code.md): one folder format for the VS Code extension and
 for plcc, so a folder pulled by one can be pushed by the other.
 
     tia-project.json                 project, PLC, block numbers

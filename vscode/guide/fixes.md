@@ -9,7 +9,7 @@ Severity follows TIA V21 where it was measured (`tia_rules.json`): an **error** 
 | `= compares: write := to assign` | an assignment is `:=` |
 | `#x is not declared` | declare it in the right section (`VAR`, `VAR_TEMP`, `VAR_INPUT` …) or fix the name |
 | `write the local variable as #x` | locals carry `#`; globals (DBs, tags) are in quotes: `"DB".member` |
-| `#t has no member m` | check the UDT or FB; find the right name with the `LSP` tool's hover or definition |
+| `#t has no member m` | check the UDT or FB; find the right name with the `LSP` tool, or `list_variables` |
 | `x is an output: use =>` / `x is not an output: use :=` | outputs are read back with `=>`, inputs and in-outs are given with `:=` |
 | `the call of "F" needs p` | an FC needs every parameter; an FB only its in-outs of a struct, array or PLC data type |
 | `"F" is an FB: call it through an instance` | declare `#m : "F";` in `VAR` and call `#m(...)`, or call its instance DB `"F_DB"(...)` |

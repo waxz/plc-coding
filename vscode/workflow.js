@@ -125,9 +125,9 @@ function stages(deps) {
     return [
       row("Check the program", results.mark("check") || "checklist", results.text("check", "names, types, one cycle"), "tiaScl.check",
         { tooltip: "Every source file is checked without TIA Portal, then each PLC's program is loaded and runs one cycle. Findings are in Problems." }),
-      row("Tests", results.mark("tests") || "beaker", results.text("tests", found.tests.length ? `${found.tests.length} script${found.tests.length > 1 ? "s" : ""}` : "none yet: tests/*.txt"),
-        undefined, { id: "verify:tests", contextValue: found.tests.length ? "softplcTests" : undefined,
-          collapsibleState: found.tests.length ? found.tests.length < 9 ? OPEN : CLOSED : NONE, children: async () => of(soft, found.tests),
+      row("Tests", results.mark("tests") || "beaker", results.text("tests", found.scripts ? `${found.scripts} script${found.scripts > 1 ? "s" : ""}` : "none yet: tests/*.txt"),
+        undefined, { id: "verify:tests", contextValue: found.scripts ? "softplcTests" : undefined,
+          collapsibleState: found.scripts ? found.scripts < 13 ? OPEN : CLOSED : NONE, children: async () => of(soft, found.tests),
           tooltip: "Test scripts run in simulated time, with the sanitizer: index errors, overflows, values nothing wrote." }),
       row("Simulation", found.running ? "run" : "vm", found.running ? `${found.running} running` : "on this machine, no TIA or PLC", undefined,
         { id: "verify:simulation", collapsibleState: OPEN, children: async () => of(soft, found.instances),

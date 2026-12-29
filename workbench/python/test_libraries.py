@@ -146,6 +146,15 @@ class Libraries(unittest.TestCase):
         plcs.set_address(self.root, "PLC_2", "192.168.0.2")
         self.assertEqual({"address": "192.168.0.2"}, json.loads((self.root / plcs.PROJECT).read_text())["plcs"][1]["bridge"])
 
+    def test_port_of_a_simulation(self):
+        from softplc import instance
+        plcs.create(self.root)
+        plcs.set_port(self.root, "PLC_2", 4900)
+        self.assertEqual([4841, 4900], [p["port"] for p in instance.plcs(self.root)])
+        for name, port, why in (("PLC_1", 4900, "the one of PLC_2"), ("PLC_1", 80, "1024 to 65535"), ("PLC_9", 4901, "no PLC PLC_9")):
+            with self.assertRaisesRegex(ValueError, why):
+                plcs.set_port(self.root, name, port)
+
     def test_what_is_wrong_in_the_file_is_said(self):
         for text, why in (('{"plcs": [{"name": "A", "folder": "."}, {"name": "B"}]}', "only PLC"),
                           ('{"plcs": [{"name": "A"}], "libraries": "x"}', "list of folders")):

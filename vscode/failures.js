@@ -21,6 +21,8 @@ const LOGIN = { label: "Log in to the bridge…", icon: "key", command: "tiaScl.
 const CHECK = { label: "Check the bridge", icon: "plug", command: "tiaScl.bridgeCheck" };
 // known errors: [what they look like, what to say, what helps]
 const KNOWN = [
+  [/^the simulation of (.+) can't start: port (\d+) is used by another program/, m => `The simulation of ${m[1]} can't start: port ${m[2]} is used by another program, or by another editor window. Give it another port, or end that program.`,
+    m => ({ label: "Choose another port\u2026", icon: "plug", command: "tiaScl.softplcPort", args: [{ plc: m[1], start: true }] })],
   [/\bIsEmpty\b/, () => "The simulator is empty: it holds no hardware and no program, so it cannot go to RUN. It needs a first load: the steps are under First hardware download, in the PLC stage.",
     { label: "First load…", icon: "rocket", command: "tiaScl.download", args: ["first"] }],
   [/holds the lease: (.*?)(?:; last used|$)/, m => `TIA Portal is in use by ${m[1]}. Try again when that is done.`, CHECK],
@@ -42,7 +44,7 @@ function explain(message) {
   const whole = String(message || "it failed without saying why").trim();
   for (const [pattern, say, fix] of KNOWN) {
     const found = pattern.exec(whole);
-    if (found) return { text: say(found), fixes: fix ? [fix] : [] };
+    if (found) return { text: say(found), fixes: fix ? [typeof fix === "function" ? fix(found) : fix] : [] };
   }
   // the bridge first repeats where it sent it, tia.exe what it answered to TIA: neither is what went wrong. TIA's first
   // line only names the call that failed; the reason comes after it

@@ -108,4 +108,4 @@ The assistant sends the request and the files it reads to the AI provider the pe
 
 - Kilo Code: [repository](https://github.com/Kilo-Org/kilocode), [agent permissions](https://github.com/Kilo-Org/kilocode/blob/v7.11.3/packages/kilo-docs/pages/customize/agent-permissions.md), [how rules are combined](https://github.com/Kilo-Org/kilocode/blob/v7.11.3/packages/opencode/src/kilocode/session/prompt.ts), [auto-approve in VS Code](https://github.com/Kilo-Org/kilocode/blob/v7.11.3/packages/kilo-vscode/src/commands/toggle-auto-approve.ts)
 - [Cline](https://github.com/cline/cline), [Continue](https://github.com/continuedev/continue), [Roo Code](https://github.com/RooCodeInc/Roo-Code); releases on [Open VSX](https://open-vsx.org)
-- Our side: [system design](https://github.com/waxz/plc-coding/blob/main/workbench/docs/architecture.md), [the safety boundary](https://github.com/waxz/plc-coding#safety-boundary-what-only-a-person-may-do)
+- Our side: [system design](https://github.com/waxz/plc-coding/blob/main/docs/design/architecture.md), [the safety boundary](https://github.com/waxz/plc-coding/blob/main/docs/safety.md)

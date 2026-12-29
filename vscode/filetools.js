@@ -20,8 +20,8 @@ const MOST_FILES = 5000, MOST_BYTES = 4 * 1024 * 1024, MOST_TEXT = 60000;
 const text = description => ({ type: "string", description });
 const schema = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 
-// {root(), approve({tool_name, input}, signal) -> JSON {behavior, message}, unsaved(file) -> bool}
-function tools({ root, approve, unsaved }) {
+// {root(), approve({tool_name, input}, signal) -> JSON {behavior, message}, unsaved(file) -> bool, after(file) -> what the language server says of it}
+function tools({ root, approve, unsaved, after }) {
   const top = () => { const at = root(); if (!at) throw new Error("no project folder is open"); return at; };
   const named = file => path.relative(top(), file).split(path.sep).join("/");
   const at = file => {
@@ -63,7 +63,7 @@ function tools({ root, approve, unsaved }) {
     if ((fs.existsSync(where) ? load(file) : undefined) !== was || unsaved(where)) throw new Error(`${file} changed in the meantime: read it again`);
     fs.mkdirSync(path.dirname(at(file)), { recursive: true });
     fs.writeFileSync(where, now);
-    return `${file} is changed. Call verify.`;
+    return `${file} is changed. ${await after?.(file) || ""}`.trim();
   }
 
   return [

@@ -1,5 +1,5 @@
 """What the language server catches of the mistakes a coding agent makes: one mutation at a time on real code
-(docs/lsp-for-agents.md). Prints CAUGHT or missed per mistake.
+(docs/design/lsp-for-agents.md). Prints CAUGHT or missed per mistake.
 
     python agent_probe.py
 """

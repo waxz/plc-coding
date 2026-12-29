@@ -8,7 +8,7 @@ Without either it is the server in login-server.json, which holds its address an
 package has them. --no-login-server: a package without activation, for everybody who has it.
 
 The package remembers where the tools are (this repository), so the installed extension needs no
-setting. Install it with:  <editor>/bin/<editor>.cmd --install-extension tia-scl-<version>.vsix
+setting. A release has them inside instead: scripts/release.py. Install it with:  <editor>/bin/<editor>.cmd --install-extension tia-scl-<version>.vsix
 """
 import argparse
 import json
@@ -21,7 +21,7 @@ from xml.sax.saxutils import escape
 HERE = Path(__file__).resolve().parent
 # every script of the extension by itself: one left out of a list would keep the installed extension from starting
 FILES = [*sorted(f.name for f in HERE.glob("*.js")), *sorted(f"media/{f.name}" for f in (HERE / "media").iterdir() if f.is_file()),
-         "vendor/plotly-basic.min.js", "vendor/plotly-LICENSE.txt", "package.json", "plc-project.schema.json", "icon.svg",
+         *sorted(f"guide/{f.name}" for f in (HERE / "guide").glob("*.md")), "vendor/plotly-basic.min.js", "vendor/plotly-LICENSE.txt", "package.json", "plc-project.schema.json", "icon.svg",
          "language-configuration.json", "scl.tmLanguage.json", "README.md"]
 
 TYPES = """<?xml version="1.0" encoding="utf-8"?>
@@ -66,16 +66,25 @@ def activation(login_server, keys=KEYS, shipped=SHIPPED):
     return {"server": login_server.rstrip("/"), "key": key}
 
 
-def build(folder=HERE, tools=HERE.parent / "workbench", needs=None):
-    """needs: what activation() gave; None: no activation."""
+def build(folder=HERE, tools=HERE.parent / "workbench", needs=None, bundle=None, platform=""):
+    """needs: what activation() gave; None: no activation.
+    bundle: {path in the package: file}, the tools themselves; "tools" is then the place of theirs in the package.
+    platform: the only one it installs on, as VS Code names it (linux-x64, win32-x64)."""
     package = json.loads((HERE / "package.json").read_text(encoding="utf-8"))
     values = {"name": package["name"], "version": package["version"], "publisher": package["publisher"],
               "title": package["displayName"], "description": package["description"],
               "engine": package["engines"]["vscode"]}
     target = Path(folder) / f"{package['name']}-{package['version']}.vsix"
+    types, manifest = TYPES, MANIFEST.format(**{k: escape(v, {'"': "&quot;"}) for k, v in values.items()})
+    if platform:
+        manifest = manifest.replace('Language="en-US"', f'Language="en-US" TargetPlatform="{platform}"')
+    more = sorted({Path(name).suffix[1:] for name in bundle or {}} - set(re.findall(r'Extension="(\w+)"', TYPES)) - {""})
+    types = types.replace("</Types>", "".join(f'<Default Extension="{e}" ContentType="application/octet-stream"/>' for e in more) + "</Types>")
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as out:
-        out.writestr("[Content_Types].xml", TYPES)
-        out.writestr("extension.vsixmanifest", MANIFEST.format(**{k: escape(v, {'"': "&quot;"}) for k, v in values.items()}))
+        out.writestr("[Content_Types].xml", types)
+        out.writestr("extension.vsixmanifest", manifest)
+        for name, file in (bundle or {}).items():
+            out.write(file, f"extension/{name}")
         for name in FILES:
             if name == "license.js" and needs:
                 text = (HERE / name).read_text(encoding="utf-8")
@@ -84,7 +93,7 @@ def build(folder=HERE, tools=HERE.parent / "workbench", needs=None):
                 out.writestr(f"extension/{name}", text.replace("const BUILD = null;", f"const BUILD = {json.dumps(needs)};"))
                 continue
             out.write(HERE / name, f"extension/{name}")
-        out.writestr("extension/installed.json", json.dumps({"tools": str(tools)}))
+        out.writestr("extension/installed.json", json.dumps({"tools": Path(tools).as_posix() if bundle else str(tools)}))
     return target
 
 

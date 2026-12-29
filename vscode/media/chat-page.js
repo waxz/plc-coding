@@ -21,6 +21,15 @@
     svg.append(path);
     return svg;
   };
+  // the extension's own icon (icon.svg)
+  const brand = () => {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("class", "brand"); svg.setAttribute("aria-hidden", "true");
+    for (const d of ["M5.5 3h13A2.5 2.5 0 0 1 21 5.5v13a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 18.5v-13A2.5 2.5 0 0 1 5.5 3z", "M3 8h18M9 12l-2.5 2.5L9 17M15 12l2.5 2.5L15 17"]) {
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path"); path.setAttribute("d", d); svg.append(path);
+    }
+    return svg;
+  };
   const copier = text => el("button", { type: "button", className: "copier", title: "Copy", ariaLabel: "Copy", onclick: event => {
     host.postMessage({ copy: text });
     const button = event.currentTarget;
@@ -80,10 +89,11 @@
   const DOES = { check_program: ["Checking the program", "Checked the program"], compile_in_tia: ["Compiling in TIA Portal", "Compiled in TIA Portal"], edit_file: ["Editing", "Edited"],
     write_file: ["Writing", "Wrote"], list_files: ["Listing the files", "Listed the files"], profile_program: ["Measuring the cycle", "Measured the cycle"], project_status: ["Looking at the project", "Looked at the project"],
     read_file: ["Reading", "Read"], read_values: ["Reading values", "Read values"], run_tests: ["Running the tests", "Ran the tests"], search_files: ["Searching for", "Searched for"], show_in_editor: ["Opening", "Opened"],
-    simulation: ["Simulation", "Simulation"], verify: ["Verifying the program", "Verified the program"], write_simulation_value: ["Setting a value in the simulation", "Set a value in the simulation"],
+    simulation: ["Simulation", "Simulation"], code_outline: ["Reading the outline", "Read the outline"], find_symbol: ["Looking up", "Looked up"], check_file: ["Checking", "Checked"], read_ladder: ["Reading the ladder", "Read the ladder"],
+    list_variables: ["Listing the variables", "Listed the variables"], guide: ["Reading the guide", "Read the guide"], verify: ["Verifying the program", "Verified the program"], write_simulation_value: ["Setting a value in the simulation", "Set a value in the simulation"],
     Read: ["Reading", "Read"], Glob: ["Looking for files", "Looked for files"], Grep: ["Searching for", "Searched for"], Edit: ["Editing", "Edited"], Write: ["Writing", "Wrote"] };
   const HOW = { failed: "found problems", bad: "did not work", stopped: "stopped" };
-  const last = file => String(file).split(/[\\/]/).pop();
+  const last = file => String(file).split(/[\\/]/).filter(Boolean).pop() || "";
   const draw = {
     user: i => el("div", { className: "user" }, el("div", { className: "said", textContent: i.text }),
       i.refs?.length ? el("div", { className: "used" }, ...i.refs.map(r => el("span", { className: "chip", title: r }, icon("file"), last(r)))) : ""),
@@ -131,14 +141,17 @@
     const other = el("a", { textContent: "Use another AI", tabIndex: 0, onclick: () => choose() });
     const [title, text, ...more] = {
       choose: ["Ask about this PLC program", "Checks, tests and simulates the program with you, and asks before each change to a file. It can't save to TIA Portal or load a PLC.",
-        el("button", { type: "button", className: "primary", textContent: ai.providers.length || ai.claude === "ready" ? "Choose a model…" : "Set up an AI…", onclick: () => choose() }), el("p", { className: "small", textContent: "Your own API key, a model on your computer, Claude Code or Kilo Code. What you ask and the files it reads go to the one you choose." }),
+        el("button", { type: "button", className: "primary", textContent: ai.providers.length || ai.claude === "ready" || ai.codex.how === "ready" ? "Choose a model…" : "Set up an AI…", onclick: () => choose() }), el("p", { className: "small", textContent: "Your ChatGPT or Claude subscription, your own API key, a model on your computer, or Kilo Code. What you ask and the files it reads go to the one you choose." }),
         link("Connect another AI program over MCP", { connect: true })],
+      ...(state.from === "codex" ? { missing: ["OpenAI's Codex is needed", "The chat runs OpenAI's Codex program with your own ChatGPT account. Install OpenAI's extension or the Codex command line, or set tiaScl.codexPath.",
+        button("Find the Extension", { install: true }, "primary"), link("Check again", { check: true }), other],
+      login: ["Log in to ChatGPT", state.why || "The chat uses your own ChatGPT plan. The login opens in your browser, at OpenAI.", button("Log In", { login: true }, "primary"), link("Check again", { check: true }), other] } : {
       missing: ["Claude Code is needed", "The chat runs Claude Code with your own account. Install its extension, or set tiaScl.claudePath.",
         button("Find the Extension", { install: true }, "primary"), link("Check again", { check: true }), other],
       login: ["Log in to Claude", "The chat uses your own account. The login opens in a terminal and your browser. If the terminal asks for a code, open its link, log in, and paste the code there.",
-        button("Log In", { login: true }, "primary"), link("Check again", { check: true }), other],
+        button("Log In", { login: true }, "primary"), link("Check again", { check: true }), other] }),
     }[state.setup] || ["Ask about this PLC program", "Checks, tests and simulates the program with you, and asks before each change to a file. It can't save to TIA Portal or load a PLC."];
-    $("log").replaceChildren(el("div", { className: "welcome" }, icon("chat"), el("h2", { textContent: title }), el("p", { textContent: text }), ...more));
+    $("log").replaceChildren(el("div", { className: "welcome" }, brand(), el("h2", { textContent: title }), el("p", { textContent: text }), ...more));
   }
   function showSend() {
     $("send").replaceChildren(icon(state.busy ? "stop" : "send"));
@@ -151,7 +164,7 @@
     $("busy").hidden = !state.busy;
     $("busy").querySelector("span").textContent = state.doing || "";
     if (!ready && state.setup !== "checking" && items.size && !document.querySelector(".again")) {  // the login ran out in the middle
-      $("log").append(el("div", { className: "note bad again" }, icon("bad"), el("div", {}, state.setup === "login" ? "You are logged out. " : state.setup === "missing" ? "Claude Code was not found. " : "No AI is chosen. ",
+      $("log").append(el("div", { className: "note bad again" }, icon("bad"), el("div", {}, state.setup === "login" ? "You are logged out. " : state.setup === "missing" ? `${state.from === "codex" ? "Codex" : "Claude Code"} was not found. ` : "No AI is chosen. ",
         el("div", {}, el("button", { type: "button", textContent: state.setup === "login" ? "Log In" : "Choose an AI…", onclick: () => state.setup === "login" ? host.postMessage({ login: true }) : choose() })))));
     } else if (ready) document.querySelector(".again")?.remove();
     if (!items.size) welcome();
@@ -172,13 +185,13 @@
   }
 
   // ---- which AI: the list of models over the message box, and the settings page in place of the chat ----
-  const ai = { providers: [], lists: {}, now: {}, claude: "checking", kilo: false };
+  const ai = { providers: [], lists: {}, now: {}, claude: "checking", codex: { how: "checking" }, instructions: {}, kilo: false };
   const press = (label, run, className = "") => el("button", { type: "button", className, textContent: label, onclick: run });
   const link = (label, run, title = "") => el("a", { textContent: label, title, tabIndex: 0, role: "button", onclick: run });
   let only, at = 0;  // only: the address of one provider, when its models are asked for
-  const sources = () => [...ai.providers.map(p => ({ from: p.url, name: p.name })), ...(ai.claude === "ready" ? [{ from: "claude", name: "Claude Code" }] : [])];
+  const sources = () => [...ai.providers.map(p => ({ from: p.url, name: p.name })), ...(ai.codex.how === "ready" ? [{ from: "codex", name: "ChatGPT" }] : []), ...(ai.claude === "ready" ? [{ from: "claude", name: "Claude Code" }] : [])];
   function choose(from) {
-    if (!from && !ai.providers.length && ai.claude !== "ready" && ai.now.from !== "claude") return openSettings(true);
+    if (!from && !ai.providers.length && ai.claude !== "ready" && ai.codex.how !== "ready" && !["claude", "codex"].includes(ai.now.from)) return openSettings(true);
     only = from;
     $("settings").hidden = true;
     document.body.classList.remove("setting");
@@ -244,7 +257,7 @@
   }
   function closeSettings() {
     for (const input of fields.values()) input.value = "";  // no key is left lying in the page
-    fields.clear(); told.clear();
+    fields.clear(); told.clear(); kept = false;
     $("settings").hidden = true;
     document.body.classList.remove("setting");
     $("text").focus();
@@ -285,6 +298,24 @@
     box.querySelector("summary").onclick = event => { event.preventDefault(); opened = opened === name ? undefined : name; leaving = undefined; drawSettings(); };
     return box;
   };
+  // what the AI is told: our text, the person's own for all projects, the project's AGENTS.md
+  let kept = false;
+  function guidance() {
+    const { built = "", own = "", most = 8000, use, folder, agents } = ai.instructions, first = !fields.has("own");
+    if (first) fields.set("own", el("textarea", { className: "own", rows: 5, maxLength: most, placeholder: "For example: Answer in German. Comment every network. Name instance DBs Motor_DB.", ariaLabel: "Your instructions" }));
+    const text = fields.get("own");
+    if (first) { text.value = own; text.oninput = () => { kept = false; const at = $("settings").querySelector(".keep"); if (at) at.disabled = text.value.trim() === ai.instructions.own; $("settings").querySelector(".kept")?.remove(); }; }
+    const check = el("input", { type: "checkbox", checked: !!use, disabled: !agents, onchange: event => host.postMessage({ instructions: { use: event.target.checked } }) });
+    return [card("own", "System prompt", own ? "Yours added" : "Built in", own ? "good" : "", el("p", { textContent: "Your own instructions, for every project and every AI in this chat. They are added to the built-in ones and count from your next message." }), text,
+        el("div", { className: "buttons" }, el("button", { type: "button", className: "primary keep", textContent: "Save", disabled: text.value.trim() === own, onclick: () => host.postMessage({ instructions: { own: text.value } }) }), kept ? el("p", { className: "good kept", role: "status" }, icon("ok"), "Saved.") : ""),
+        el("details", { className: "built" }, el("summary", {}, icon("fold"), "The built-in instructions"), el("pre", { textContent: built })),
+        el("small", { textContent: "What the AI may do is not decided here: it still asks before each change, and can't save to TIA Portal or load a PLC." })),
+      card("agents", "AGENTS.md", !folder ? "No project" : !agents ? "None in this project" : use ? "In use" : "Not used", agents && use ? "good" : "",
+        el("p", { textContent: "Rules for AI agents in this project, in a file beside the program. Many other AI programs read it too." }),
+        folder ? el("div", { className: "buttons" }, press(agents ? "Open It" : "Create It from Our Template", () => host.postMessage({ agents: true }), "primary")) : el("small", { textContent: "Open a project folder first." }),
+        agents ? el("label", { className: "check" }, check, ` Use it in this chat (${agents.lines} lines)`) : "",
+        agents?.cut ? el("p", { className: "wrong", textContent: "It is long: only its first 16,000 characters are used." }) : "")];
+  }
   function drawSettings() {
     const focus = document.activeElement, top = $("settings").scrollTop;
     const mine = ai.providers.map(p => {
@@ -302,16 +333,30 @@
       return el("button", { type: "button", className: "offer", onclick: () => { opened = p.id; drawSettings(); (fields.get(`url ${p.id}`) || fields.get(`key ${p.id}`))?.focus(); } }, icon("plus"), el("span", { textContent: p.name }), about ? el("small", { textContent: about }) : "");
     };
     const free = (state.providers || []).filter(p => p.id === "custom" || !ai.providers.some(q => q.url === p.url));
-    const claude = { checking: ["Checking…", ""], missing: ["Not installed", "Install its extension, or set tiaScl.claudePath.", press("Find the Extension", () => host.postMessage({ install: true }), "primary")],
-      login: ["Not logged in", "The login opens in a terminal and your browser. If the terminal asks for a code, open its link, log in, and paste the code there.", press("Log In", () => host.postMessage({ login: true }), "primary")],
+    const claude = { checking: ["Checking…", ""], missing: ["Not installed", "Install its extension, or set tiaScl.claudePath.", press("Find the Extension", () => host.postMessage({ install: "claude" }), "primary")],
+      login: ["Not logged in", "The login opens in a terminal and your browser. If the terminal asks for a code, open its link, log in, and paste the code there.", press("Log In", () => host.postMessage({ login: "claude" }), "primary")],
       ready: [ai.now.from === "claude" ? `In use${ai.now.model ? ` · ${ai.now.model}` : ""}` : "Logged in", "Runs with your own Claude account.", press("Choose a Model…", () => { closeSettings(); choose("claude"); }, "primary")] }[ai.claude];
+    const plan = { free: "Free", go: "Go", plus: "Plus", pro: "Pro", team: "Team", business: "Business", enterprise: "Enterprise", edu: "Edu" }[ai.codex.plan], { how, url, code, error } = ai.codex;
+    const chatgpt = { checking: ["Checking…"], missing: ["Not installed", el("p", { textContent: "This runs OpenAI's own Codex program, which does the login. Install OpenAI's extension or the Codex command line, or set tiaScl.codexPath." }),
+        el("div", { className: "buttons" }, press("Find the Extension", () => host.postMessage({ install: "codex" }), "primary"), press("Check Again", () => host.postMessage({ settings: true })))],
+      login: ["Not logged in", el("p", { textContent: "Uses your ChatGPT plan instead of an API key. You log in at OpenAI, in your browser; OpenAI's Codex program keeps the login, this chat never sees it." }),
+        el("div", { className: "buttons" }, press("Log In", () => host.postMessage({ login: "codex" }), "primary"), press("Log In with a Code", () => host.postMessage({ login: "code" }))),
+        el("small", { textContent: "With a code: for when the browser can't reach this computer. ChatGPT's security settings have to allow it." })],
+      waiting: ["Waiting for the login", el("p", {}, code ? "Open the page, log in and type this code. Use it only if you started this login yourself." : "Log in on the page that opened in your browser. If none did, open it here."),
+        code ? el("div", { className: "code typed" }, el("strong", { textContent: code }), copier(code)) : "", el("p", {}, el("a", { textContent: "Open OpenAI's login page", href: url || "" })),
+        el("div", { className: "buttons" }, press("Cancel", () => host.postMessage({ cancel: true })), code ? "" : press("Use a Code Instead", () => host.postMessage({ login: "code" })))],
+      ready: [ai.now.from === "codex" ? `In use${ai.now.model ? ` · ${ai.now.model}` : ""}` : `Logged in${plan ? ` · ${plan}` : ""}`, el("p", { textContent: `Runs OpenAI's Codex with your ${plan ? `ChatGPT ${plan}` : "ChatGPT"} account, with the tools and limits of this chat.` }),
+        el("div", { className: "buttons" }, press("Choose a Model…", () => { closeSettings(); choose("codex"); }, "primary"), press("Log Out", () => host.postMessage({ logout: true })))] }[how] || [""];
     $("settings").replaceChildren(
       el("header", {}, el("button", { type: "button", className: "plain", title: "Back to the chat", ariaLabel: "Back to the chat", onclick: closeSettings }, icon("back")), el("h2", { textContent: "AI settings" })),
       mine.length ? el("h3", { textContent: "Your providers" }) : "", ...mine,
+      el("h3", { textContent: "With your subscription" }),
+      card("codex", "ChatGPT", chatgpt[0], how === "ready" && ai.now.from === "codex" ? "good" : "", error ? el("p", { className: "wrong", role: "alert", textContent: error }) : "", ...chatgpt.slice(1)),
+      card("claude", "Claude Code", claude[0], ai.claude === "ready" && ai.now.from === "claude" ? "good" : "", el("p", { textContent: claude[1] }), el("div", { className: "buttons" }, claude[2] || "", press("Check Again", () => host.postMessage({ settings: true })))),
+      el("h3", { textContent: "Instructions" }), ...guidance(),
       el("h3", { textContent: mine.length ? "Add another" : "Add a provider" }), mine.length ? "" : el("p", { textContent: "Add as many as you like. You switch between all their models at the bottom left of the chat." }),
       ...free.map(p => row(p, p.about || (p.local ? "on your own computer" : ""))),
       el("h3", { textContent: "Other programs" }),
-      card("claude", "Claude Code", claude[0], ai.claude === "ready" && ai.now.from === "claude" ? "good" : "", el("p", { textContent: claude[1] }), el("div", { className: "buttons" }, claude[2] || "", press("Check Again", () => host.postMessage({ settings: true })))),
       card("kilo", "Kilo Code", ai.kilo ? "In use" : "", ai.kilo ? "good" : "", el("p", { textContent: "An open-source chat by another publisher, in its own side bar with its own providers. Setting it up installs it, after asking, and writes our limits into the project's .kilo folder." }),
         el("div", { className: "buttons" }, press(ai.kilo ? "Open It" : "Set It Up", () => host.postMessage({ kilo: true })))),
       el("p", {}, link("Copy the MCP configuration", () => host.postMessage({ connect: true })), " to use the tools from any other AI program."));
@@ -342,12 +387,13 @@
   let pending = new Set();
   window.addEventListener("message", ({ data }) => {
     if (data.providers || data.lists) {
-      for (const name of ["providers", "claude", "kilo", "now", "lists"]) if (data[name] !== undefined) ai[name] = data[name];
+      for (const name of ["providers", "claude", "codex", "instructions", "kilo", "now", "lists"]) if (data[name] !== undefined) ai[name] = data[name];
       if (!$("settings").hidden) drawSettings();
       if (!$("menu").hidden) drawMenu();
       if (!items.size && data.providers) welcome();
     }
     if (data.saved) savedOne(data.saved);
+    if (data.kept) { kept = true; if (!$("settings").hidden) drawSettings(); }
     if (data.settings) openSettings(data.settings);
     if (data.menu) choose();
     if (data.state) { state = data.state; showState(); }
@@ -357,6 +403,7 @@
       const item = items.get(data.more.id);
       if (item) { item.text += data.more.text; if (!pending.size) requestAnimationFrame(() => { pending.forEach(show); pending = new Set(); }); pending.add(item); }
     }
+    if (data.focus) $("text")?.focus();
     if (data.files) {
       $("files").hidden = !data.files.length;
       $("files").replaceChildren(...data.files.map(file => el("button", { type: "button", className: "chip", title: `Leave out ${file}`, onclick: () => host.postMessage({ drop: file }) }, icon("file"), el("span", { textContent: last(file) }), icon("close"))));

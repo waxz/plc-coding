@@ -16,6 +16,19 @@ const same = (a, b) => {
   return crypto.timingSafeEqual(x, y);
 };
 
+// why a value does not fit its schema, in words a model can act on; undefined when it does
+function misfit(value, wanted, name) {
+  const kind = value === null ? "null" : Array.isArray(value) ? "array" : typeof value, types = [wanted.type || []].flat();
+  const is = type => type === kind || type === "integer" && Number.isInteger(value);
+  const example = { array: `a list, such as ["..."]`, string: "a text", integer: "a whole number", number: "a number", boolean: "true or false", object: "an object" };
+  if (types.length && !types.some(is)) return `${name}: ${types.map(t => example[t] || t).join(" or ")} is wanted, not ${JSON.stringify(value)?.slice(0, 80)}`;
+  if (wanted.enum && !wanted.enum.includes(value)) return `${name}: ${wanted.enum.join(", ")}; not ${JSON.stringify(value)}`;
+  if (wanted.minimum > value) return `${name}: ${wanted.minimum} or more`;
+  if (kind !== "array") return undefined;
+  if (value.length < (wanted.minItems || 0) || value.length > (wanted.maxItems ?? Infinity)) return `${name}: ${wanted.minItems || 0} to ${wanted.maxItems ?? "any number of"} entries, not ${value.length}`;
+  return wanted.items && value.map((v, n) => misfit(v, wanted.items, `${name}[${n}]`)).find(Boolean);
+}
+
 // the answer to one JSON-RPC request. toolset: {name, version, instructions, tools: [{name, description, inputSchema,
 // annotations, run(arguments, signal) -> anything JSON holds, or a string}]}
 async function answer(toolset, { method, params = {} }, signal) {
@@ -33,6 +46,7 @@ async function answer(toolset, { method, params = {} }, signal) {
       if (wrong.length) throw new Error(`unknown argument ${wrong.join(", ")}; it takes ${known.join(", ") || "none"}`);
       const missing = (tool.inputSchema.required || []).filter(name => given[name] === undefined);
       if (missing.length) throw new Error(`missing argument ${missing.join(", ")}`);
+      for (const [name, value] of Object.entries(given)) { const why = misfit(value, tool.inputSchema.properties[name], name); if (why) throw new Error(why); }
       const said = await tool.run(given, signal);
       return { content: [{ type: "text", text: typeof said === "string" ? said : JSON.stringify(said, null, 1) }] };
     } catch (error) { return { content: [{ type: "text", text: error.message || String(error) }], isError: true }; }
@@ -64,6 +78,7 @@ function serve(routes) {
       let message;
       try { message = JSON.parse(Buffer.concat(parts).toString("utf8")); } catch { }
       if (!message || typeof message !== "object" || Array.isArray(message)) return end(400);
+      if (route.hook) return route.hook(message).then(said => end(200, said), () => end(200, {}));  // Claude Code tells of a change (chat.js)
       if (message.id === undefined || !message.method) return end(202);  // a notification
       const gone = new AbortController();
       response.on("close", () => gone.abort());

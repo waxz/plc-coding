@@ -1,26 +1,36 @@
 "use strict";
 // The tools an AI may use on the open project (mcp.js serves them, to the chat and to other programs). They check,
-// run and read. None saves the TIA project, loads a PLC or changes a PLC's values: for those the AI opens the page
+// run and read; none saves a file for the person. None saves the TIA project, loads a PLC or changes a PLC's values: for those the AI opens the page
 // where the person looks and presses the button. Values are written to PLC Proof's simulation only.
 const vscode = require("vscode");
 const fs = require("fs");
 const path = require("path");
 const readline = require("readline");
+const codetools = require("./codetools");
 const projectFiles = require("./project");
 
-const INSTRUCTIONS = "Tools of the PLC Proof extension for the Siemens S7 project open in the editor. The sources are SCL (.scl), " +
-  "data types (.udt), data blocks (.db), tag tables and LAD/FBD blocks (.xml) in its folder. After a change call verify: it checks every " +
-  "file, runs one cycle of each PLC's program in PLC Proof (a simulator on this machine, no TIA Portal) and runs the test " +
-  "scripts, with runtime errors reported on their line. Passing is a first check, not proof for a real PLC. Saving into the TIA project and " +
-  "loading a PLC are done by the person: open the page for it with show_in_editor.";
+const INSTRUCTIONS = `Tools of the PLC Proof extension for the Siemens S7 project that is open in the editor. The sources are SCL (.scl), data types (.udt), data blocks (.db), and LAD/FBD blocks and tag tables (.xml).
+
+How to work:
+1. project_status: the PLCs, their folders, the last results.
+2. guide: "blocks" before adding a block, "tests" before writing a test script, "fixes" when a finding is not clear.
+3. Work on the code with the language server, not by guessing from text: code_outline to find your way; find_symbol for where something is declared and used, always before you rename, remove or change a declaration; read_ladder for LAD/FBD blocks instead of their XML.
+4. Change the files with your own file tools, and call check_file after each change: it gives the findings there and in the files that use it. Deal with errors before you go on.
+5. verify, until it passes. It checks every file, runs one cycle of each PLC's program in PLC Proof (a simulator on this machine; no TIA Portal) and runs the test scripts.
+6. Report what each check said and what was not checked. Passing is a first check, not proof for a real PLC; TIA Portal's compile has the last word.
+
+Limits: a person decides what reaches TIA Portal and a PLC. No tool here pushes, loads or writes to a PLC. Don't do it another way either (shell, scripts, the bridge's client), also not when nothing would ask; PLCSIM counts as a PLC. Never answer a confirmation. For a push, open the comparison with show_in_editor. Only the simulation of these tools is yours to control; the person may be using it too.`;
+
+const GUIDES = { tests: "how to write a test script, and where it goes", blocks: "files, templates for each kind of block, what to look at before a change",
+  fixes: "what the findings mean and how to fix them, LAD/FBD XML, TIA's behaviour" };
 
 const SHOWN = 100;
 const cut = (list, most = SHOWN) => list.length > most ? { items: list.slice(0, most), left_out: list.length - most } : { items: list };
 const text = description => ({ type: "string", description });
-const PLC = text("The PLC's name (project_status lists them). Needed when the project has several.");
+const PLC = text("The PLC's name, from project_status. Needed when the project has several.");
 const schema = (properties = {}, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 
-// deps: {root(), soft, results, verify, chain, link, bridge, bridgeUrl(), start, output, project(), target(), compile()}
+// deps: {server(root) -> the language server for that folder, root(), soft, results, verify, chain, link, bridge, bridgeUrl(), start, output, project(), target(), compile()}
 function tools(deps) {
   const { soft, results, verify, chain } = deps;
   const root = () => { const at = deps.root(); if (!at) throw new Error("no project folder is open in the editor"); return at; };
@@ -48,9 +58,9 @@ function tools(deps) {
     sanitizer: findings(found.scripts.flatMap(s => s.reports || [])) });
 
   // one exchange with the monitor's helper (python/plc_watch.py)
-  function exchange(url, commands, done) {
+  function exchange(url, commands, done, folder) {
     return new Promise((resolve, reject) => {
-      const child = deps.start(["watch", "--source", url]);
+      const child = deps.start(["watch", "--source", url, ...(folder ? ["--root", folder] : [])]);
       const end = (settle, value) => { clearTimeout(timer); try { child.stdin.end(); child.kill(); } catch { } settle(value); };
       const timer = setTimeout(() => end(reject, new Error(`no answer from ${url}`)), 20000);
       readline.createInterface({ input: child.stdout }).on("line", line => {
@@ -67,80 +77,105 @@ function tools(deps) {
       for (const command of commands) child.stdin.write(JSON.stringify(command) + "\n");
     });
   }
+  // what the person has typed and not saved: these tools read the saved files, and save nothing for the person
+  const unsaved = () => {
+    const files = vscode.workspace.textDocuments.filter(d => d.isDirty && d.uri.scheme === "file" && projectFiles.inside(root(), d.uri.fsPath)).map(d => short(d.uri.fsPath));
+    return files.length ? { unsaved_in_editor: files, note: "The person has unsaved changes in these files. The saved versions were used: ask the person to save." } : {};
+  };
+  // an OPC UA status in words
+  const plain = why => /BadNodeIdUnknown/.test(why) ? "there is no single variable of this name. list_variables gives the names. Of a data block, structure or array only the members can be used, and no %address"
+    : /Cannot pack|format requires/.test(why) ? `the value does not fit the variable's type: ${why.replace(/^.*?: /, "")}` : why;
   const running = async name => {
     const plc = await plcOf(name), run = soft.runs.get(plc.name);
-    if (!run || run.state === "starting") throw new Error(`the simulation of ${plc.name} is not running: start it with simulation`);
+    if (!run || run.state === "starting") throw new Error(`the simulation of ${plc.name} is not running: call simulation with action start`);
     return soft.url(run);
   };
 
+  const code = codetools.make({ root: () => deps.root(), server: deps.server, unsaved });
+
   const list = [
     { name: "project_status", description: "What is open and where it stands: folder, PLCs, what the last check and tests said and whether files " +
-      "changed since, running simulations, the TIA project, files not yet pushed to it. Start here.", inputSchema: schema(), readOnly: true,
+      "changed since, running simulations, the TIA project, files not yet pushed to it. Start here. files_changed_since: that result is out of date. " +
+      "behind_the_files: the simulation runs an older program than the files.", inputSchema: schema(), readOnly: true,
       run: async () => {
         const { sourceFolder, plcs } = projectFiles.read(root());
         const instances = await soft.instances();
         const last = name => { const r = results.get(name); return r ? { passed: r.ok, summary: r.text, files_changed_since: r.old } : "not run"; };
         return { folder: root(), source_folder: sourceFolder, plcs: (plcs.length ? plcs : instances).map(p => ({ name: p.name, sources: short(p.folder) || ".", address: p.address })),
           check: last("check"), tests: last("tests"), tia_compile: last("compile"), test_scripts: (await soft.tests()).map(short),
-          simulations: instances.map(p => ({ plc: p.name, state: soft.runs.get(p.name)?.state || "off", behind_the_files: !!(p.changed || p.pending) })),
+          ...unsaved(), simulations: instances.map(p => ({ plc: p.name, state: soft.runs.get(p.name)?.state || "off", behind_the_files: !!(p.changed || p.pending) })),
           tia_project: deps.project() || "none chosen", files_not_pushed: chain.waiting || 0, target_plc: deps.target() || "none chosen",
           tia_connection: deps.bridgeUrl() ? deps.link.state?.connected ? "connected" : "not connected" : process.platform === "win32" ? "this machine" : "none" };
       } },
     { name: "check_program", description: "Check every source file (names, types, tags, addresses), then load each PLC's program in PLC Proof and run " +
-      "one cycle. Works on the saved files. No TIA Portal.", inputSchema: schema(), readOnly: true, run: async () => checked(await verify.check()) },
-    { name: "run_tests", description: "Run test scripts in simulated time, with the sanitizer (index errors, overflows, values nothing wrote). A script is a " +
-      ".txt file under a tests/ folder with lines like: set \"DB\".start = TRUE / wait 0.5 / expect \"DB\".speed > 10",
-      inputSchema: schema({ scripts: { type: "array", items: { type: "string" }, description: "Paths in the project folder; all scripts when left out" } }), readOnly: true,
-      run: async ({ scripts }) => tested(await soft.test(scripts?.length ? scripts.map(s => vscode.Uri.file(inside(s))) : undefined, true)) },
-    { name: "verify", description: "check_program, then run_tests when it passed. Call it after changing sources.", inputSchema: schema(), readOnly: true,
+      "one cycle. No TIA Portal. Reads the saved files. verify does this and the tests.", inputSchema: schema(), readOnly: true,
+      run: async () => ({ ...checked(await verify.check({ save: false })), ...unsaved() }) },
+    { name: "run_tests", description: "Run test scripts in simulated time, with the sanitizer (index errors, overflows, values nothing wrote). A script is a .txt file " +
+      "in tests/, or with several PLCs in tests/<PLC>/. One step on each line: set \"DB\".start = true | wait 0.5 (seconds) | expect \"DB\".speed > 10 | expect \"DB\".speed ~ 600 +- 5 within 10 | " +
+      "# comment. Operators: == != > >= < <=. An expect without \"within\" waits up to 1 s for it to become true; \"within 0\" checks at once. guide \"tests\" has more.",
+      inputSchema: schema({ scripts: { type: "array", items: { type: "string" }, description: "Paths in the project folder, such as [\"tests/start.txt\"]; all scripts when left out" } }), readOnly: true,
+      run: async ({ scripts }) => ({ ...tested(await soft.test(scripts?.length ? scripts.map(s => vscode.Uri.file(inside(s))) : undefined, true)), ...unsaved() }) },
+    { name: "verify", description: "check_program, then run_tests when it passed. Call it after each change of the sources. Reads the saved files. " +
+      "passed is true with warnings too: read them. No test scripts means that the behaviour was not tested.", inputSchema: schema(), readOnly: true,
       run: async () => {
-        const found = await verify.verify();
-        return { passed: found.ok, check: checked(found.check), tests: found.tests ? tested(found.tests) : found.check.ok ? "there are no test scripts" : "not run: the check failed" };
+        const found = await verify.verify(undefined, { save: false });
+        return { passed: found.ok, check: checked(found.check), tests: found.tests ? tested(found.tests) : found.check.ok ? "there are no test scripts" : "not run: the check failed", ...unsaved() };
       } },
     { name: "profile_program", description: "Where the cycle time goes: the share of each block and line, the most used variables, TCP traffic. The editor colours the " +
       "lines. Shares count, not milliseconds: they are this PC's.", inputSchema: schema({ plc: PLC }), readOnly: true,
       run: async ({ plc }) => {
         const found = await soft.profile({ plc: (await plcOf(plc)).name }, true);
-        return { state: found.state, cycles: found.cycles, cycle_ms: found.cycleMs, problems: found.problems, blocks: found.blocks.slice(0, 15),
+        return { state: found.state, cycles: found.cycles, cycle_ms: found.cycleMs, problems: found.problems, blocks: found.blocks.slice(0, 15).map(b => ({ ...b, ...(b.file ? { file: short(b.file) } : {}) })),
           lines: found.lines.slice(0, 20).map(l => ({ ...l, file: short(l.file) })), variables: found.memory.slice(0, 15), network: found.network };
       } },
-    { name: "simulation", description: "Control the simulated PLC on this machine (PLC Proof), in real time. It runs what was loaded, not the files being edited: " +
-      "load_changes brings it up to date and resets its values. It is never a real PLC.",
+    { name: "simulation", description: "Control the simulated PLC on this machine (PLC Proof), in real time. Never a real PLC or PLCSIM. " +
+      "start: switches it on; the first time it loads the files. It then keeps that program: after you changed files, call load_changes, which loads them and resets all values, but does not switch it on. " +
+      "stop: STOP, values stay; restart: values start afresh; off: ends it. run_tests and verify don't need it. The person may be using it: look at project_status first.",
       inputSchema: schema({ action: { type: "string", enum: ["start", "stop", "restart", "load_changes", "off"] }, plc: PLC }, ["action"]),
       run: async ({ action, plc }) => {
-        const method = { start: "start", stop: "stop", restart: "restart", load_changes: "update", off: "off" }[action];
-        if (!method) throw new Error("action: start, stop, restart, load_changes or off");
         const { name } = await plcOf(plc);
-        await soft[method](name);
+        await soft[{ load_changes: "update" }[action] || action](name, false);
         const settled = () => { const s = soft.runs.get(name)?.state || "off"; return action === "stop" ? s !== "run" : s !== "starting"; };
         for (let n = 0; n < 150 && !settled(); n++) await new Promise(done => setTimeout(done, 100));
-        const run = soft.runs.get(name);
-        return { plc: name, state: run?.state || "off", reason: run?.reason || undefined };
+        const run = soft.runs.get(name), now = (await soft.instances()).find(p => p.name === name), state = run?.state || "off", behind = !!(now?.changed || now?.pending);
+        const next = action === "load_changes" && state === "off" ? "the files are loaded; call start to run them" : behind && state !== "off" ? "it runs an older program than the files: load_changes brings it up to date" : undefined;
+        return { plc: name, state, reason: run?.reason || undefined, behind_the_files: behind, next, ...unsaved() };
       } },
-    { name: "read_values", description: "Read variables now, from the running simulation or from the chosen real PLC (reading only, over OPC UA). Names as in SCL: \"DB\".member, \"Tag\".",
+    { name: "list_variables", description: "The names of the variables, as read_values, write_simulation_value and the test scripts take them: members of data blocks and tags, with type and address. From the saved files; " +
+      "nothing has to run. Array elements count from 0 here, whatever bounds the array declares.",
+      inputSchema: schema({ plc: PLC, contains: text("Only names that contain this text, such as Motor") }), readOnly: true,
+      run: async ({ plc, contains = "" }) => {
+        const { name, folder } = await plcOf(plc);
+        const { names } = await exchange("opc.tcp://127.0.0.1:1", [], said => said.names && said, folder);  // the names come before it connects
+        if (!names.length) throw new Error(`${name}: no variables were found. Either it has none, or its program does not load: check_program says why`);
+        const small = contains.toLowerCase(), found = names.filter(v => v.name.toLowerCase().includes(small) || v.name.replaceAll('"', "").toLowerCase().includes(small));
+        return { plc: name, ...cut(found.map(v => ({ name: v.name, type: v.type || undefined, address: v.address || undefined })), 200), ...(found.length > 200 ? { note: "narrow it with contains" } : {}) };
+      } },
+    { name: "read_values", description: "Read single variables now, from the running simulation or from a PLC (reading only, over OPC UA). Names as list_variables gives them: \"DB\".member, \"Tag\". " +
+      "The answer's read_from says where the values come from: name it when you report them.",
       inputSchema: schema({ names: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 200 }, plc: PLC,
-        source: { type: "string", enum: ["simulation", "plc"], description: "simulation unless said otherwise" } }, ["names"]), readOnly: true,
+        source: { type: "string", enum: ["simulation", "plc"], description: "simulation (when left out): PLC Proof on this machine. plc: the real PLC or PLCSIM at the PLC's address" } }, ["names"]), readOnly: true,
       run: async ({ names, plc, source = "simulation" }) => {
-        if (!Array.isArray(names) || !names.length || names.length > 200) throw new Error("names: a list of 1 to 200 names");
         let url;
         if (source === "plc") {
           const { plcs } = projectFiles.read(root());
           const ip = plcs.length > 1 ? plcs.find(p => p.name === plc)?.address : deps.target() || plcs[0]?.address;
-          if (!ip) throw new Error(plcs.length > 1 ? `say which PLC, one with an address: ${plcs.map(p => p.name).join(", ")}` : "no target PLC is chosen in the side bar");
+          if (!ip) throw new Error(plcs.length > 1 ? plcs.some(p => p.name === plc) ? `${plc} has no address: the person sets it in the side bar` : `say which PLC: ${plcs.map(p => p.name).join(", ")}` : "no target PLC is chosen in the side bar");
           url = deps.bridgeUrl() ? `bridge:${ip}` : `opc.tcp://${ip}:4840`;
         } else url = await running(plc);
         const found = await exchange(url, [{ watch: names }], said => said.values && names.every(n => n in said.values || n in (said.errors || {})) && said);
-        return { source: url, values: found.values, ...(Object.keys(found.errors || {}).length ? { errors: found.errors } : {}) };
+        const wrong = Object.entries(found.errors || {}).map(([name, why]) => [name, plain(why)]);
+        return { read_from: source === "plc" ? "the real PLC or PLCSIM" : "the simulation on this machine", source: url, values: found.values, ...(wrong.length ? { errors: Object.fromEntries(wrong) } : {}) };
       } },
-    { name: "write_simulation_value", description: "Write one variable of the running simulation, e.g. to press a button. Simulation only: a real PLC's values can't be written from here.",
-      inputSchema: schema({ name: text("\"DB\".member or \"Tag\""), value: { type: ["number", "boolean", "string"] }, plc: PLC }, ["name", "value"]),
+    { name: "write_simulation_value", description: "Write one variable of the running simulation, e.g. to press a button. Simulation only: a real PLC's values can't be written from here. A variable that the program writes each cycle does not keep the value.",
+      inputSchema: schema({ name: text("One variable, as list_variables gives it: \"DB\".member or \"Tag\""), value: { type: ["number", "boolean", "string"] }, plc: PLC }, ["name", "value"]),
       run: async ({ name, value, plc }) => {
         const { written } = await exchange(await running(plc), [{ write: { name, value } }], said => said.written && said);
-        if (written.error) throw new Error(written.error);
+        if (written.error) throw new Error(plain(written.error));
         return { written: name, value };
       } },
-    { name: "compile_in_tia", description: "Let TIA Portal compile the TIA project as it is, and give its messages. Nothing is saved or loaded. The files edited here are only in it after " +
-      "the person pushed them. Takes minutes.", inputSchema: schema(), readOnly: true,
+    { name: "compile_in_tia", description: "Let TIA Portal compile the TIA project as it is, and give its messages. It does NOT compile the files you edited here: they are only in it after the person pushed them. " +
+      "It changes the project that is open in TIA Portal (not saved, nothing loaded), keeps TIA Portal from others and takes minutes: call it only when the person wants it.", inputSchema: schema(),
       run: async () => {
         if (!deps.project()) throw new Error("no TIA project is chosen: the person chooses it under TIA Portal in the side bar");
         if (!deps.bridgeUrl() && process.platform !== "win32") throw new Error("TIA Portal can't be reached: no bridge is set");
@@ -149,26 +184,36 @@ function tools(deps) {
         const errors = found.findings.filter(f => f.severity === "error").length;
         return { passed: !errors, errors, findings: cut(found.findings.map(f => ({ ...f, file: f.file ? short(f.file) : undefined }))) };
       } },
-    { name: "show_in_editor", description: "Open something for the person: a source file at a line, the ladder view of a LAD block, Problems, the monitor, or the page where the person " +
-      "compares the files with the TIA project and decides what to push.",
-      inputSchema: schema({ what: { type: "string", enum: ["file", "ladder", "problems", "monitor", "compare_with_tia"] }, file: text("For file and ladder: path in the project folder"),
+    { name: "show_in_editor", description: "Open something for the person: file (a source file at a line), ladder (the drawing of a LAD/FBD .xml), problems, monitor (values of a PLC), or compare_with_tia (the page where the person " +
+      "compares the files with the TIA project and decides what to push; comparing may take minutes).",
+      inputSchema: schema({ what: { type: "string", enum: ["file", "ladder", "problems", "monitor", "compare_with_tia"] }, file: text("For file and ladder: path in the project folder, such as north/Main.scl"),
         line: { type: "integer", minimum: 1 }, plc: PLC }, ["what"]), readOnly: true,
       run: async ({ what, file, line, plc }) => {
         if ((what === "file" || what === "ladder") && !file) throw new Error("file: which one?");
-        const run = (name, ...args) => { vscode.commands.executeCommand(name, ...args).then(undefined, error => deps.output.appendLine(error.message)); };
+        // waits for it, but not for as long as the person looks at it or TIA Portal works
+        const run = async (name, ...args) => {
+          const said = await Promise.race([vscode.commands.executeCommand(name, ...args).then(r => ({ r }), error => ({ r: { failed: error.message } })), new Promise(done => setTimeout(done, 8000))]);
+          if (said?.r?.failed) throw new Error(said.r.failed);
+          return said ? "is open in the editor" : "is being opened in the editor; it is not there yet";
+        };
+        let how = "is open in the editor";
         if (what === "file") {
           const document = await vscode.workspace.openTextDocument(inside(file));
           const at = new vscode.Position(Math.min(line || 1, document.lineCount) - 1, 0);
           await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.One, selection: new vscode.Range(at, at) });
-        } else if (what === "ladder") run("tiaScl.showLadder", vscode.Uri.file(inside(file)));
-        else if (what === "problems") run("workbench.actions.view.problems");
-        else if (what === "monitor") run("tiaScl.openMonitor", plc);
-        else if (what !== "compare_with_tia") throw new Error("what: file, ladder, problems, monitor or compare_with_tia");
+        } else if (what === "ladder") {
+          if (!/\.xml$/i.test(inside(file))) throw new Error(`${file} is not a LAD/FBD block (.xml): open it with what: file`);
+          how = await run("tiaScl.showLadder", vscode.Uri.file(inside(file)));
+        } else if (what === "problems") how = await run("workbench.actions.view.problems");
+        else if (what === "monitor") how = await run("tiaScl.openMonitor", projectFiles.read(root()).plcs.length ? (await plcOf(plc)).name : undefined);
         else if (!deps.project()) throw new Error("no TIA project is chosen: the person chooses it under TIA Portal in the side bar");
-        else run("tiaScl.compare");
-        return `${file || what} is open in the editor`;
-      } }];
-  return { name: "tia-scl", version: require("./package.json").version, instructions: INSTRUCTIONS,
+        else how = await run("tiaScl.compare");
+        return `${file || what} ${how}`;
+      } },
+    { name: "guide", description: `How things are done here. ${Object.entries(GUIDES).map(([k, v]) => `${k}: ${v}`).join(". ")}.`,
+      inputSchema: schema({ topic: { type: "string", enum: Object.keys(GUIDES) } }, ["topic"]), readOnly: true,
+      run: async ({ topic }) => fs.readFileSync(path.join(__dirname, "guide", `${topic}.md`), "utf8") }, ...code.tools];
+  return { code, name: "plc-proof", version: require("./package.json").version, instructions: INSTRUCTIONS,
     tools: list.map(({ readOnly, ...tool }) => ({ ...tool, annotations: { readOnlyHint: !!readOnly, destructiveHint: false, openWorldHint: false } })) };
 }
 

@@ -2,6 +2,7 @@
 // The packaged extension in an editor window without a folder: it starts, and the start page's buttons work.
 //   python package.py; unpack the .vsix into <dir>, copy this file to <dir>/extension/start-test.js (from anywhere else
 //   it would get an editor API of its own, and its answers to the dialogs would not reach the extension)
+//   a release: build it with scripts/release.py extension --no-login-server; it has no stand-ins inside: SCL_TEST_TOOLS=<repository>/workbench
 //   SCL_TEST_REPORT=<file> code --extensionDevelopmentPath=<dir>/extension --extensionTestsPath=<that copy>     (no folder)
 const assert = require("assert");
 const { spawn } = require("child_process");
@@ -13,7 +14,7 @@ const vscode = require("vscode");
 async function check() {
   const python = process.platform === "win32" ? "python" : "python3", w = vscode.window;
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "start-"));
-  const fake = spawn(python, [path.join(require("./installed.json").tools, "python", "fake_bridge.py")], { stdio: ["pipe", "pipe", "ignore"] });
+  const fake = spawn(python, [path.join(process.env.SCL_TEST_TOOLS || require("./installed.json").tools, "python", "fake_bridge.py")], { stdio: ["pipe", "pipe", "ignore"] });
   const settings = () => vscode.workspace.getConfiguration("tiaScl");
   try {
     const { url, home } = JSON.parse(await new Promise((done, no) => { fake.stdout.once("data", d => done(String(d))); fake.on("exit", () => no(new Error("no stand-in"))); }));

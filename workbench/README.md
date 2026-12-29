@@ -3,7 +3,7 @@
 A single .NET Framework 4.8 executable over the installed TIA Portal V21 Openness API.
 
 **Scope:** programming the software and verifying it; people configure and commission the hardware in TIA Portal.
-[Scope, known issues, fallbacks and plan](docs/architecture.md#scope) · [what works in TIA, and how far it was tested](docs/tia-coverage.md)
+[Scope, known issues, fallbacks and plan](../docs/design/architecture.md#scope) · [what works in TIA, and how far it was tested](../docs/design/tia-coverage.md)
 
 ## Bridge token and login
 
@@ -25,7 +25,7 @@ py -m bridge login http://localhost:8765
 
 ## Build
 
-The full update and start, from the repository root (or `.\scripts\update.ps1`, which stops at a failure; see [the top-level README](../README.md#update-and-run-tia-pc)):
+The full update and start, from the repository root (or `.\scripts\update.ps1`, which stops at a failure; see [the TIA PC](../docs/design/tia-pc.md)):
 
 ```powershell
 git pull; cd workbench; .\build-windows.ps1 -SkipTests; .\remote\start-bridge.ps1 -Downloads -RemoteApproval totp -Confirm all
@@ -38,7 +38,7 @@ dotnet build -c Release
 ```
 
 Or all in one: check the prerequisites, build, run the C# and Python tests, install to `C:\Tools\tia`,
-and prepare the HTTP bridge's folders and token (see [docs/deploy.md](docs/deploy.md)):
+and prepare the HTTP bridge's folders and token (see [docs/design/deploy.md](../docs/design/deploy.md)):
 
 ```powershell
 .\build-windows.ps1                      # options: -Destination, -Root, -TiaVersion, -SkipTests
@@ -174,7 +174,7 @@ does not check statements; `compile` does.
 | `python/example.py <dir>` | new project from `samples/motor-source`, compile, export |
 | `python/workflow_scl_roundtrip.py <dir>` | new project with CPU, input module and IP address; then export a block as SCL, add a function, import, compile |
 
-See [docs/scl-tooling.md](docs/scl-tooling.md) for language server and compile-check options.
+See [docs/design/scl-tooling.md](../docs/design/scl-tooling.md) for language server and compile-check options.
 
 ## Running unattended
 

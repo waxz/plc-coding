@@ -51,7 +51,7 @@ summary em { font-style: normal; white-space: nowrap; color: var(--soft); } .too
 
 /* nothing said yet */
 .welcome { margin: auto; max-width: 300px; display: flex; flex-direction: column; gap: 11px; align-items: center; text-align: center; }
-.welcome .icon.chat { width: 40px; height: 40px; stroke-width: .8; opacity: .8; } .welcome h2 { margin: 0; font-size: 1.55em; font-weight: 400; line-height: 1.25; }
+.brand { width: 44px; height: 44px; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linejoin: round; stroke-linecap: round; opacity: .85; } .welcome h2 { margin: 0; font-size: 1.55em; font-weight: 400; line-height: 1.25; }
 .welcome p { margin: 0; line-height: 1.5; color: var(--soft); } .welcome .small { font-size: .92em; } .welcome button { padding: 6px 16px; margin: 4px 0; }
 #ideas { padding: 0 12px 10px; display: flex; flex-wrap: wrap; gap: 6px; } #ideas small { flex-basis: 100%; color: var(--soft); text-transform: uppercase; font-size: .82em; letter-spacing: .03em; }
 #ideas button { background: none; color: inherit; border: 1px solid var(--line); text-align: left; padding: 3px 9px; } #ideas button:hover { background: var(--hover); }
@@ -103,3 +103,7 @@ input::placeholder { color: var(--vscode-input-placeholderForeground, #888); } i
 .fields { display: flex; flex-direction: column; gap: 7px; margin: 0; } .buttons, .sure { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; } button:disabled { opacity: .6; cursor: default; }
 #settings .wrong, #models .wrong { color: var(--vscode-errorForeground, #c22); } .wrong button { display: block; margin-top: 7px; } #settings .good { color: var(--vscode-testing-iconPassed, #2a2); } p.good { display: flex; gap: 5px; align-items: center; }
 .offer { display: flex; align-items: center; gap: 8px; text-align: left; background: none; color: inherit; border: 1px solid transparent; padding: 5px 9px; flex: none; } .offer:hover { background: var(--hover); } .offer span { white-space: nowrap; } .offer small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#settings textarea.own { min-height: 6.5em; max-height: 40vh; padding: 6px 8px; border-radius: 4px; resize: vertical; border: 1px solid var(--vscode-input-border, var(--line)); background: var(--vscode-input-background, #fff); color: var(--vscode-input-foreground, inherit); }
+#settings textarea.own:focus { outline: 1px solid var(--vscode-focusBorder, #0a66c2); outline-offset: -1px; }
+.built > summary { color: var(--soft); padding: 2px 0; } .built pre { white-space: pre-wrap; margin: 4px 0 0; max-height: 16em; overflow-y: auto; font-size: .92em; }
+.check { display: flex; gap: 6px; align-items: center; } .check input { width: auto; margin: 0; flex: none; } .typed { display: flex; align-items: center; gap: 8px; } .typed strong { font-family: var(--vscode-editor-font-family, monospace); font-size: 1.3em; letter-spacing: .08em; padding: 4px 8px; user-select: all; }

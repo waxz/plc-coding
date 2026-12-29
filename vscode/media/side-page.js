@@ -6,6 +6,18 @@
   const held = new Map();  // stage -> what it shows
   const el = (tag, set, ...children) => { const made = Object.assign(document.createElement(tag), set); made.append(...children.filter(c => c !== undefined && c !== null)); return made; };
   const icon = (name, color, more = "") => { const made = el("span", { className: `icon ${name === "loading" ? "spin" : ""} ${more}`, textContent: ICONS[name] ? String.fromCodePoint(parseInt(ICONS[name], 16)) : "" }); made.setAttribute("aria-hidden", "true"); if (color) made.style.color = color; return made; };
+  // the extension's own icon (icon.svg)
+  const brand = () => {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("class", "brand"); svg.setAttribute("aria-hidden", "true");
+    for (const d of ["M5.5 3h13A2.5 2.5 0 0 1 21 5.5v13a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 18.5v-13A2.5 2.5 0 0 1 5.5 3z", "M3 8h18M9 12l-2.5 2.5L9 17M15 12l2.5 2.5L15 17"]) {
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path"); path.setAttribute("d", d); svg.append(path);
+    }
+    return svg;
+  };
+  const ask = document.getElementById("ask");
+  ask.append(brand(), el("span", {}, el("b", { textContent: "Ask the AI Assistant" }), el("small", { textContent: "reads, edits and checks code" })), icon("arrow-right"));
+  ask.onclick = () => host.postMessage({ ask: true });
   const MARK = { ok: "pass", bad: "error", now: "loading", todo: "circle-large-outline", run: "loading", wait: "bell-dot", off: "circle-slash" };
 
   const time = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`; };
@@ -154,7 +166,9 @@
   addEventListener("blur", closeMenu);
 
   addEventListener("message", ({ data }) => {
+    if (data.ask !== undefined) ask.hidden = !data.ask;
     if (data.welcome) {
+      ask.hidden = true;
       stages = []; held.clear();
       side.replaceChildren(el("div", { className: "start" }, ...data.welcome.map(part => part.command
         ? el("button", { textContent: part.label, onclick: () => host.postMessage({ start: true, command: part.command }) }) : el("div", { textContent: part.text }))));
