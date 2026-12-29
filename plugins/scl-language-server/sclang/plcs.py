@@ -1,7 +1,7 @@
 """One project, several PLCs: the project file, and which PLC a file belongs to.
 
     <root>/plc-project.json   {"version": 1, "sourceFolder": "tia-source", "libraries": ["library:tcpstd", "../shared/pumps"],
-                               "plcs": [{"name", "folder", "libraries"}]}
+                               "plcs": [{"name", "folder", "libraries", "tia": its name in the TIA project, when that is another}]}
     <root>/<sourceFolder>/<folder>/...   one PLC's blocks, data types and tag tables
 
 The file is optional: tia-source/<PLC>/ is read as one PLC without it. Keys this version does not know are
@@ -166,6 +166,23 @@ def set_address(root, name, address):
     return _write(root, data)
 
 
+def set_station(root, name, station):
+    """Which PLC of the TIA project this one is, when it has another name there."""
+    data = _editable(root)
+    entry = _entry(data, name)
+    if station and station != name:
+        entry["tia"] = station
+    else:
+        entry.pop("tia", None)
+    return _write(root, data)
+
+
+def station_of(root, name):
+    """The name of a PLC in the TIA project, as far as the project file says it."""
+    listed = (read(root) or {"plcs": []})["plcs"]
+    return next((p.get("tia") for p in listed if p["name"] == name), None) or name
+
+
 def reference_to(root, folder):
     """How a library folder is written down: so that the project file works on another PC too, where it can."""
     folder, root = Path(folder).resolve(), Path(root).resolve()
@@ -326,6 +343,13 @@ class Owners:
 
     def __init__(self):
         self._projects = {}  # folder -> [PLC folders] of its project file, or None
+        self._real = {}  # folder -> where it leads: an editor may know one folder by two paths (a link)
+
+    def real(self, folder):
+        folder = Path(folder)
+        if folder not in self._real:
+            self._real[folder] = folder.resolve()
+        return self._real[folder]
 
     def _folders(self, folder):
         if folder not in self._projects:
@@ -337,7 +361,7 @@ class Owners:
         return self._projects[folder]
 
     def of(self, path):
-        """The parts of the PLC folder that holds the file, or None: it is shared."""
+        """The parts of the PLC folder that holds the file, links followed, or None: it is shared."""
         parts = Path(path).parts
         for parent in Path(path).parents:
             folders = self._folders(parent)
@@ -345,34 +369,37 @@ class Owners:
                 lower = [p.lower() for p in parts]
                 for found in folders:
                     if len(found) < len(parts) and lower[:len(found)] == [p.lower() for p in found]:
-                        return parts[:len(found)]
+                        return self.real(Path(*parts[:len(found)])).parts
                 break
         lower = [p.lower() for p in parts]
         if SOURCE in lower[:-2]:
-            return parts[:lower.index(SOURCE) + 2]
+            return self.real(Path(*parts[:lower.index(SOURCE) + 2])).parts
         return None
 
 
-def _not_its(near, mine):
-    """The libraries of the project that are listed at other PLCs only."""
+def _bounds(near, mine):
+    """(the folders a PLC's program can come from: its project's and its libraries, or None when no project file says so;
+    the libraries of the project that are listed at other PLCs only)."""
     found = project_of(near) if mine else None
     if not found:
-        return []
+        return None, []
     try:
-        listed = libraries(*found)
-        its = {f["path"] for f in libraries_of(Path(*mine)) or []}
+        # resolved: one is found from a path as it was given, the other from the folder it leads to
+        listed = {f["path"].resolve() for f in libraries(*found)}
+        its = {f["path"].resolve() for f in libraries_of(Path(*mine)) or []}
     except ValueError:
-        return []
-    return [path.resolve() for path in {f["path"] for f in listed} - its]
+        return None, []
+    return [Path(found[0]).resolve(), *its], list(listed - its)
 
 
 def visible(paths, near):
     """Of these files, those that a file at "near" may use: its own PLC's and the shared ones."""
     owners = Owners()
     mine = owners.of(near)
-    others = _not_its(near, mine)
-    if others:
-        paths = [p for p in paths if not any(folder in Path(p).resolve().parents for folder in others)]
+    within, others = _bounds(near, mine)
+    if within:  # not what else is open in the editor: another project, a folder of examples
+        inside = lambda path, folders: any(f == at or f in at.parents for at in [owners.real(Path(path).parent)] for f in folders)  # noqa: E731
+        paths = [p for p in paths if inside(p, within) and not inside(p, others)]
     held = [(path, owners.of(path)) for path in paths]
     if mine is None and len({o for _, o in held if o}) < 2:
         return [path for path, _ in held]  # one PLC: nothing to keep apart

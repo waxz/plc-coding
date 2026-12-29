@@ -31,7 +31,7 @@ async function check() {
   fs.symlinkSync(real, link, "junction");  // opened through a link: the tools answer with the real names
   const root = path.join(link, "line"), log = [], said = [], downloads = [];
   const write = (name, text) => { const to = path.join(link, name); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to, text); };
-  const main = call => `ORGANIZATION_BLOCK "Main"\nVAR_TEMP\n    n : Int;\nEND_VAR\nBEGIN\n    #n := "${call}"(x := 1);\nEND_ORGANIZATION_BLOCK\n`;
+  const main = call => `ORGANIZATION_BLOCK "Main" { S7_Optimized_Access := \'TRUE\' }\nVAR_TEMP\n    n : Int;\nEND_VAR\nBEGIN\n    #n := "${call}"(x := 1);\nEND_ORGANIZATION_BLOCK\n`;
   const fc = name => `FUNCTION "${name}" : Int\nVAR_INPUT\n    x : Int;\nEND_VAR\nBEGIN\n    #${name} := #x + 1;\nEND_FUNCTION\n`;
   const python = process.platform === "win32" ? "python" : "python3";
   const fake = spawn(python, [path.join(__dirname, "..", "..", "workbench", "python", "fake_bridge.py")], { stdio: ["pipe", "pipe", "ignore"] });
@@ -51,8 +51,8 @@ async function check() {
     // what the person would see and answer
     const w = vscode.window;
     let tree;
-    const keep = w.registerTreeDataProvider.bind(w);
-    w.registerTreeDataProvider = (id, provider) => { if (id === "tiaScl.main") tree = provider; return keep(id, provider); };
+    const keep = w.registerWebviewViewProvider.bind(w);
+    w.registerWebviewViewProvider = (id, provider, more) => { if (id === "tiaScl.main") tree = provider.tree; return keep(id, provider, more); };
     w.showErrorMessage = async text => { said.push(`error: ${text}`); };
     w.showWarningMessage = async text => { said.push(`warning: ${text}`); };
     w.showInformationMessage = async text => { said.push(`says: ${text}`); };
@@ -68,6 +68,7 @@ async function check() {
 
     // before the extension starts: its helpers get the bridge when they start
     await settings().update("bridge", url, true);
+    await settings().update("softplcPort", 14941, true);  // a person's simulations may run on this machine
     if (process.env.SCL_TEST_PYTHON) await settings().update("python", process.env.SCL_TEST_PYTHON, true);  // one with asyncua: the simulation serves OPC UA
     await vscode.extensions.all.find(e => e.packageJSON.contributes?.commands?.some(c => c.command === "tiaScl.verify")).activate();
     const run = (name, ...args) => vscode.commands.executeCommand(name, ...args);
@@ -112,6 +113,36 @@ async function check() {
     assert.ok(all.some(r => r.trail.join("/") === "Project/Shared libraries/pumps/AddOne.scl"), "the shared library's file");
     assert.ok(all.some(r => r.trail.join("/") === "Project/PLC_2/valves/OpenIt.scl"), "the library of one PLC");
 
+    // the Monitor has its watch tables and trends, and TIA's own; a block has the ladder view and its values
+    const under = async () => (await rows()).filter(r => r.trail.join("/").startsWith("Project/PLC_1/Monitor/")).map(r => r.label);
+    assert.deepStrictEqual((await under()).slice(0, 2), ["Watch tables", "Trends"]);
+    const monitorFile = path.join(root, "tia-source", "PLC_1", "monitor", "watch.monitor.json");
+    fs.mkdirSync(path.dirname(monitorFile), { recursive: true });
+    fs.writeFileSync(monitorFile, JSON.stringify({ version: 1, span: 60, tables: [{ name: "Pump", rows: [{ name: "#a" }] }], trends: [{ name: "Level", variables: ["#a", "#b"] }] }));
+    assert.deepStrictEqual((await under()).slice(0, 3), ["Pump", "Level", "TIA's watch tables"]);
+    const lad = path.join(root, "tia-source", "PLC_1", "blocks", "Lad.xml");
+    fs.writeFileSync(lad, require("../blocks").source({ kind: "FC", name: "Lad", language: "LAD" }));
+    const drawn = (await rows()).find(r => r.trail[1] === "PLC_1" && r.label === "Lad.xml");
+    assert.deepStrictEqual([drawn.item.contextValue, drawn.item.command.command, drawn.item.command.arguments[1]], ["source-lad", "tiaScl.showLadder", true]);
+    await good("tiaScl.showLadder", ...drawn.item.command.arguments);
+    assert.strictEqual(w.tabGroups.activeTabGroup.activeTab.label, "Ladder: Lad");
+    await good("tiaScl.monitorBlock", drawn.node);
+    await good("tiaScl.openXml", drawn.node);
+    assert.ok(w.activeTextEditor.document.fileName.endsWith("Lad.xml"));
+    const block = (await rows()).find(r => r.trail[1] === "PLC_1" && r.label === "Motor.scl");
+    assert.strictEqual(block.item.contextValue, "source-scl");
+    await good("tiaScl.monitorBlock", block.node);
+    assert.ok(w.activeTextEditor.document.fileName.endsWith("Motor.scl"));
+
+    // several PLCs and none chosen: the job asks which one, and does it
+    for (const job of ["compare", "compileProject", "pullSettings"]) {
+      await settings().update("device", undefined, vscode.ConfigurationTarget.Workspace);
+      const from = said.length;
+      await good(`tiaScl.${job}`);
+      assert.ok(said.slice(from).includes("asks: Which PLC?"), `${job}: ${said.slice(from).join(" | ")}`);
+      assert.strictEqual(settings().get("device"), "PLC_1");
+    }
+
     // the state of the (stand-in) simulator comes from a helper: its Start, STOP and restart show then
     await good("tiaScl.plcTarget", { plc: "PLC_1" });
     for (let n = 0; n < 40 && !(await rows()).some(r => r.item.contextValue === "target-plcsim"); n++) await wait(300);
@@ -121,7 +152,9 @@ async function check() {
     const order = name => LAST.findIndex(l => name === `tiaScl.${l}`);
     const pressed = new Set(), wrong = [];
     // what a button rightly refuses in this project
-    const EXPECTED = [/Push to TIA: .*shared library|Send to TIA Source: .*shared library/];
+    const EXPECTED = [/Push to TIA: .*shared library|Send to TIA Source: .*shared library/,
+      /needs a person to confirm at the PC, and the bridge has no desktop to ask on/,  // OPC UA writes without asking: this bridge has nobody
+      /"AddOne" is not a block of the project/];  // its library was taken away by a button: TIA would refuse it too
     const sources = () => fs.readdirSync(path.join(root, "tia-source"), { recursive: true }).map(f => path.join(root, "tia-source", f)).filter(f => fs.statSync(f).isFile());
     const press = async (name, args, where) => {
       const from = said.length, at = Date.now(), before = new Set(sources());
@@ -144,7 +177,7 @@ async function check() {
         for (const entry of [...menus["view/item/context"], ...menus["view/item/context"].some(e => e.submenu && applies(e.when, kind)) ? menus["tiaScl.downloadMenu"].map(e => ({ ...e, when: `viewItem == ${kind}` })) : []])
           if (entry.command && kind && applies(entry.when, kind)) todo.set(`${entry.command} ${kind}`, [entry.command, [node], at]);
       }
-      if (!round) for (const entry of menus["view/title"]) if (applies(entry.when, "")) todo.set(`${entry.command} title`, [entry.command, [], "title bar"]);
+      if (!round) for (const entry of menus["view/title"]) if (applies(entry.when.replace(/ && tiaScl\.active/g, ""), "")) todo.set(`${entry.command} title`, [entry.command, [], "title bar"]);
       const next = [...todo].filter(([key]) => !pressed.has(key)).sort((a, b) => order(a[1][0]) - order(b[1][0]));
       log.push(`-- round ${round}: ${[...new Set((await rows()).map(r => r.item.contextValue).filter(Boolean))].join(" ")}`);
       if (!next.length) break;
@@ -155,7 +188,7 @@ async function check() {
         await vscode.commands.executeCommand("workbench.action.closeAllEditors");
       }
     }
-    const late = said.filter(t => t.startsWith("error") && !log.some(l => l.includes(t.slice(7, 90))));  // said after the press had ended
+    const late = said.filter(t => t.startsWith("error") && !log.some(l => l.includes(t.slice(7, 90))) && !EXPECTED.some(e => e.test(t)));  // said after the press had ended
     wrong.push(...late.map(t => `✗ later: ${t}`));
     for (const terminal of w.terminals) terminal.dispose();
     // what was sent to a PLC names the one PLC whose button it was
@@ -172,7 +205,7 @@ async function check() {
     return `${log.join("\n")}\nFAILED: ${error.stack}`;
   } finally {
     await vscode.commands.executeCommand("tiaScl.release").then(() => { }, () => { });
-    for (const key of ["bridge", "project", "python"]) await settings().update(key, undefined, true);
+    for (const key of ["bridge", "project", "python", "softplcPort"]) await settings().update(key, undefined, true);
     fake.stdin.end();
     fs.unlinkSync(link);
     fs.rmSync(real, { recursive: true, force: true });

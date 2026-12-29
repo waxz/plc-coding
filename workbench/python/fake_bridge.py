@@ -28,6 +28,10 @@ def main():
     case.bridge.users.set_password("anna", "only for the test", "engineer")
     case.bridge.users.set_password("vera", "only for the test", "viewer")
     case.bridge.activity = Activity(case.here / "users" / "activity")
+    if os.environ.get("FAKE_EMPTY"):  # simulators without a program, as PLCSIM Advanced says it
+        def empty(action, name):
+            raise ValueError('Exception calling "Run" with "0" argument(s): "Error Code: -52, IsEmpty"\nAt C:\\x\\plcsim.ps1:22 char:13\n+ $plc.Run()')
+        case.service._plcsim = empty
     try:
         print(json.dumps({"url": case.url, "token": case.token, "home": str(case.here)}), flush=True)
         with contextlib.redirect_stderr(io.StringIO()):

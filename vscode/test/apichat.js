@@ -17,7 +17,7 @@ const wait = async (ready, what, ms = 25000) => {
 async function check(note) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apichat-"))), main = path.join(root, "src", "Main.scl");
   fs.mkdirSync(path.join(root, "src")); fs.mkdirSync(path.join(root, "tests"));
-  fs.writeFileSync(main, 'ORGANIZATION_BLOCK "Main"\r\nVAR_TEMP\r\n    n : Int;\r\nEND_VAR\r\nBEGIN\r\n    #nn := 1;\r\nEND_ORGANIZATION_BLOCK\r\n');
+  fs.writeFileSync(main, 'ORGANIZATION_BLOCK "Main" { S7_Optimized_Access := \'TRUE\' }\r\nVAR_TEMP\r\n    n : Int;\r\nEND_VAR\r\nBEGIN\r\n    #nn := 1;\r\nEND_ORGANIZATION_BLOCK\r\n');
   fs.writeFileSync(path.join(root, "tests", "run.txt"), "wait 0.1\n");
   const edit = ["edit_file", { file: "src/Main.scl", old_text: "#nn := 1;", new_text: "#n := 1;" }];
   const api = await serve([{ text: "I'll check first.", calls: [["verify", {}]] }, { calls: [["read_file", { file: "src/Main.scl" }]] }, { calls: [edit] }, { calls: [["verify", {}]] }, { text: "Fixed." },

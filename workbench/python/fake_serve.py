@@ -66,7 +66,25 @@ def positional(words):
     return out
 
 
+OWN = {}  # the project's blocks and sources, while an upload is open
+
+
+def opened(name):
+    """An upload whose PLC runs something else than the project has, while the file "plc-differs" is in the root."""
+    if OWN:
+        BLOCKS[:], TAKEN = OWN.pop("blocks"), OWN.pop("sources")
+        SOURCES.clear()
+        SOURCES.update(TAKEN)
+    if "Upload_" in name and os.path.exists(os.path.join(root, "plc-differs")):
+        OWN.update(blocks=list(BLOCKS), sources=dict(SOURCES))
+        SOURCES["Motor"] = SOURCES["Motor"].replace("start : Bool", "go : Bool")
+        SOURCES["Extra"] = 'FUNCTION "Extra" : Void\nVERSION : 0.1\nBEGIN\nEND_FUNCTION\n'
+        BLOCKS[:] = [b for b in BLOCKS if b["name"] != "Conveyor"] + [{**BLOCKS[0], "name": "Extra", "type": "FC", "number": 3}]
+
+
 def handle(words):
+    if words[0] == "project" and words[1] in ("use", "close"):
+        opened(" ".join(words[2:]))
     if words[0] == "download" and "--allow-download" not in argv:
         raise ValueError("download is not available in a remote session: a person downloads at this machine")
     if words[0] == "download":
@@ -154,6 +172,9 @@ def handle(words):
                 file.write(f"<Document><!-- {words[0]} {item['name']} --></Document>")
             written.append(out)
         return written
+    if words[0] in LISTS and words[1] == "delete":
+        LISTS[words[0]][:] = [o for o in LISTS[words[0]] if o["name"] != plain[2]]
+        return None
     if words[0] in LISTS and words[1] == "import":
         return {"imported": [os.path.basename(inside(w)) for w in plain[2:]], "failed": []}
     if words[:2] == ["source", "export"]:

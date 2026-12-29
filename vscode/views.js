@@ -6,6 +6,9 @@ const path = require("path");
 
 const projectFiles = require("./project");
 const { icon } = require("./workflow");
+const failures = require("./failures");
+const blocks = require("./blocks");
+const monitorConfig = folder => require("./monitor").kept(folder);
 const SOURCE = projectFiles.SOURCE;
 const CODE = /\.(scl|udt|db|awl)$/i;
 const SKIP = new Set(["node_modules", "backups", "__pycache__", SOURCE]);
@@ -17,7 +20,8 @@ function list(folder, keep, skip) {
   return entries.filter(e => !e.name.startsWith(".") && !(e.isDirectory() && skip?.has(e.name)))
     .map(e => ({ path: path.join(folder, e.name), folder: e.isDirectory(), name: e.name }))
     .filter(e => e.folder ? list(e.path, keep, skip).length : keep.test(e.name))
-    .sort((a, b) => (b.folder - a.folder) || a.name.localeCompare(b.name));
+    .map(e => e.folder ? e : { ...e, block: blocks.about(e.path) })
+    .sort(blocks.inOrder);
 }
 
 // Every source file at or below a node of one of the trees.
@@ -50,18 +54,24 @@ class Files {
     item.contextValue = this.context === "library" && node.folder ? "library-folder" : this.context;
     // an own icon and a highlighted name: git's colours would otherwise hide the change
     const mark = this.marks.get(node.path.toLowerCase());
+    const block = node.folder ? undefined : node.block || blocks.about(node.path);
+    if (block) Object.assign(item, { iconPath: new vscode.ThemeIcon(block.icon), description: block.text });
     if (mark) {
       const [icon, color, word] = { M: ["diff-modified", "charts.orange", "changed here"], T: ["cloud-download", "charts.blue", "changed in TIA"],
         C: ["warning", "charts.red", "conflict"] }[mark];
       const name = path.basename(node.path);
       item.label = { label: name, highlights: [[0, name.length]] };
       item.iconPath = new vscode.ThemeIcon(icon, new vscode.ThemeColor(color));
-      item.description = word;
+      item.description = [word, block?.text].filter(Boolean).join(" · ");
     } else if (node.folder) {
       const inside = [...this.marks.keys()].filter(file => file.startsWith(node.path.toLowerCase() + path.sep)).length;
       if (inside) item.description = `${inside} changed`;
     }
-    if (!node.folder) item.command = { command: "vscode.open", title: "Open", arguments: [item.resourceUri] };
+    if (node.folder) return item;
+    // a ladder block opens as its drawing; its XML is one right-click away
+    const ladder = /\.xml$/i.test(node.path) && !!block;
+    if (this.context !== "library" && (ladder || /\.scl$/i.test(node.path))) item.contextValue += ladder ? "-lad" : "-scl";
+    item.command = ladder ? { command: "tiaScl.showLadder", title: "Ladder View", arguments: [item.resourceUri, true] } : { command: "vscode.open", title: "Open", arguments: [item.resourceUri] };
     return item;
   }
 }
@@ -83,6 +93,7 @@ function turnOf(holder, mine) {
 class Bridge {
   // url: () => the bridge's URL or ""; probe: async () => {token, connected, detail, user, holder}; mine: this window's id
   constructor(url, probe, confirmations = () => [], mine = "") {
+    this.switching = false;  // the form is shown though somebody is logged in
     this.mine = mine;
     this.confirmations = confirmations;  // () => rows: who confirms a download or write
     this.url = url;
@@ -93,16 +104,19 @@ class Bridge {
   }
 
   async refresh() {
-    if (this.asking) return;
-    this.asking = true;
+    if (this.asking) return this.next ||= this.asking.then(() => { this.next = undefined; return this.refresh(); });  // what is asked now may be from before a login
+    let answered;
+    this.asking = new Promise(done => { answered = done; });
     let state;
     try { state = this.url() ? await this.probe() : undefined; }
     catch (error) { state = { token: "untested", connected: false, detail: error.message.split("\n")[0] }; }
-    finally { this.asking = false; }
+    finally { this.asking = undefined; answered(); }
     // no flicker while nothing changes: the seconds, and which of one window's programs it was, are no change
     const steady = s => JSON.stringify(s, (key, value) => ["idle", "free_in", "pid"].includes(key) ? undefined : value);
-    const same = steady(state) === steady(this.state);
+    const same = steady(state) === steady(this.state), who = s => s && s.token !== "untested" ? `${s.token} ${s.user || ""} ${s.role || ""}` : undefined;
+    const other = who(state) && who(this.state) && who(state) !== who(this.state);
     this.state = state;
+    if (other) this.userChanged?.();  // here, or in another editor of this machine
     if (same) return;
     this.changed.fire();
   }
@@ -113,34 +127,50 @@ class Bridge {
     if (node) return [];
     const row = (label, iconName, color, description, command, tooltip) => Object.assign(new vscode.TreeItem(label), {
       iconPath: new vscode.ThemeIcon(iconName, color && new vscode.ThemeColor(color)), description,
-      command: { command, title: label }, tooltip });
+      command: command && { command, title: label }, tooltip });
     const url = this.url();
-    if (!url) {
-      return [row("TIA Portal on this machine", "vm", undefined, "set a bridge…", "tiaScl.setBridge",
-        "Working from another machine (Linux, macOS, over SSH)? Set the URL of the bridge on the TIA PC.")];
-    }
+    if (!url) return [this.form()];
     const good = ["pass-filled", "testing.iconPassed"], bad = ["error", "testing.iconFailed"],
       unknown = ["question", "problemsWarningIcon.foreground"];
     const s = this.state;
-    const [tokenIcon, tokenSays] = !s ? [unknown, "checking…"] : { ok: [good, `${s.user || "with the bridge's token"}${s.role ? ` \u00b7 ${s.role}` : ""}`], missing: [bad, "not logged in"],
+    const [loginIcon, loginSays] = !s ? [unknown, "checking\u2026"] : { ok: [good, `${s.user || "with the bridge's token"}${s.role ? ` \u00b7 ${s.role}` : ""}`], missing: [bad, "not logged in"],
       wrong: [bad, "refused: log in again"], untested: [unknown, `${s.user || "token"}, not tested`] }[s.token];
+    const inside = s && ["ok", "untested"].includes(s.token);
+    const login = [row("Bridge login", ...loginIcon, loginSays, undefined, `${ROLES[s?.role] ? `${s.role}: ${ROLES[s.role]}\n` : ""}Every editor and program of yours on this machine uses this login: logging in here changes it for all of them.`),
+      ...(inside && !this.switching ? [
+        row("Change the login or the keys\u2026", "key", undefined, "", "tiaScl.bridgeSwitchUser", "Another user, another token, or other Cloudflare Access keys. The login of now ends when the new one is there."),
+        ...(s.user ? [row("Log out of the bridge", "sign-out", undefined, "", "tiaScl.bridgeLogout", "Ends this login, for every editor of yours on this machine.")] : [])] : s ? [this.form(s),
+        ...(this.switching && inside ? [row("Keep this login", "close", undefined, s.user || "the bridge's token", "tiaScl.bridgeSwitchUser")] : [])] : []),
+      ...(["engineer", "commissioner"].includes(s?.role) ? [row("Activity", "history", undefined, "who did what", "tiaScl.bridgeActivity",
+        "The bridge's log of logins, changes, confirmations and refusals, checked for later changes.")] : []),
+      ...(inside ? this.confirmations() : []),
+      ...(inside && s.connected && ["engineer", "commissioner"].includes(s.role) ? [row("OPC UA writes", ...(s.opcua_auto ? ["unlock", "problemsWarningIcon.foreground"] : ["lock", undefined]),
+        s.opcua_auto ? "confirmed automatically" : "a person confirms each", "tiaScl.opcuaAuto", s.opcua_auto
+          ? "Every OPC UA write with this login is done without asking, by scripts and AI agents that use it too. Click to have each one confirmed again."
+          : "Click to have every OPC UA write with this login done without asking. That is confirmed once. Reading never asks.")] : [])];
     const [blocked, turn] = turnOf(s?.holder, this.mine);
-    const [linkIcon, linkSays] = !s ? [unknown, "checking…"] : s.connected ? [good, "connected"] : [bad, "not connected"];
+    const [linkIcon, linkSays] = !s ? [unknown, "checking…"] : s.connected ? [good, "connected"] : [bad, `not connected${s.detail ? `: ${failures.short(s.detail)}` : ""}`];
     return [
       row(`Bridge ${url.replace(/^https?:\/\//, "")}`, "cloud", undefined, "TIA PC", "tiaScl.setBridge",
         "TIA Portal, PLCSIM and the network are those of the bridge's Windows PC. Click to change."),
-      row("Login", ...tokenIcon, tokenSays, "tiaScl.bridgeLogin", (ROLES[s?.role] ? `${s.role}: ${ROLES[s.role]}\n` : "")
-        + "Click to log in with a user name and password or the bridge's token, or to log out."),
       row("Connection", ...linkIcon, linkSays, "tiaScl.bridgeCheck", s && !s.connected
         ? `${s.detail}\nIs the bridge running? On the TIA PC: .\\scripts\\start-bridge.ps1. Click to check.`
         : "Asked every few seconds. Click to check now."),
       ...(s?.holder === undefined ? [] : [row("TIA turn", blocked ? "lock" : s.holder ? "account" : "unlock", blocked ? "problemsWarningIcon.foreground" : undefined,
         turn, "tiaScl.bridgeCheck", `TIA Portal serves one program at a time. Now: ${turn}.\n` + (blocked
           ? "It is free again when that program is done with it, or after a time without use. Click to see how long."
-          : "Click to check now."))]),
-      ...(["engineer", "commissioner"].includes(s?.role) ? [row("Activity", "history", undefined, "who did what", "tiaScl.bridgeActivity",
-        "The bridge's log of logins, changes, confirmations and refusals, checked for later changes.")] : []),
-      ...this.confirmations()];
+          : "Click to check now."))]), ...login];
+  }
+
+  // where the bridge is, and what it and Cloudflare Access want to see. All of it stays on this machine
+  form(s) {
+    const had = s && s.token !== "missing";
+    return Object.assign(new vscode.TreeItem("Connect to the bridge"), { form: { id: "bridge", button: "Connect", fields: [
+      { name: "address", label: "Bridge address", hint: "https://\u2026", value: this.url(), required: true },
+      { name: "user", label: "Bridge user", hint: "empty: log in with the bridge's token", value: s?.user || "", fill: "username" },
+      { name: "secret", label: "Password, or the bridge's token", secret: true, hint: had && s.token === "ok" ? "empty: keep the login, change only the keys" : "" },
+      { name: "access_id", label: "Cloudflare Access client ID", hint: s?.access ? "stored; empty keeps it" : "only behind Cloudflare Access" },
+      { name: "access_secret", label: "Cloudflare Access client secret", secret: true, hint: s?.access ? "stored; empty keeps it" : "" }] } });
   }
 }
 
@@ -185,45 +215,56 @@ class BridgeProjects {
 
 // The Monitor row of each PLC: its watch tables and trends, and under it its LAD/FBD blocks as ladder.
 class Monitoring {
-  // blocks: async () => [.xml files of LAD/FBD blocks in the working folder]; about(plc) -> {kind, address, bridge}
-  constructor(blocks, about) {
-    this.blocks = blocks;
-    this.about = about;
-  }
+  // about(plc) -> {kind, address, bridge}
+  constructor(about) { this.about = about; }
 
   // plc: undefined for a folder that names no PLC
   row(plc) {
-    const { kind, address, bridge } = this.about(plc);
-    return Object.assign(new vscode.TreeItem("Monitor", vscode.TreeItemCollapsibleState.Collapsed), { id: `monitor:${plc?.name || ""}`, monitored: plc || {},
-      iconPath: new vscode.ThemeIcon("pulse"), description: kind === "simulation" ? "simulation" : `${bridge ? "bridge" : "PLC"} · ${address || "no address yet"}`,
+    const { kind, address } = this.about(plc);
+    return Object.assign(new vscode.TreeItem("Monitor", vscode.TreeItemCollapsibleState.Collapsed), { id: `monitor:${plc?.name || ""}`, monitored: plc || {}, contextValue: "plcMonitor",
+      iconPath: new vscode.ThemeIcon("pulse"), description: kind === "simulation" ? "simulation" : `${kind === "bridge" ? "over bridge" : "direct"} · ${address || "no address yet"}`,
       tooltip: `Watch tables and trends${plc ? ` of ${plc.name}` : ""}, kept in its folder (monitor/). The SCL editors and the ladder view read the same source.`,
       command: { command: "tiaScl.openMonitor", title: "Open", arguments: [plc?.name || ""] } });
   }
 
-  async ladders(plc) {
-    const found = (await this.blocks().catch(() => [])).filter(file => !plc.folder || projectFiles.inside(plc.folder, file));
-    return found.length ? found.map(file => Object.assign(new vscode.TreeItem(path.basename(file, ".xml")), {
-      iconPath: new vscode.ThemeIcon("type-hierarchy"), resourceUri: vscode.Uri.file(file), tooltip: `${file}\nclick: the ladder view`, description: "ladder view",
-      command: { command: "tiaScl.showLadder", title: "Show Ladder", arguments: [vscode.Uri.file(file)] } }))
-      : [Object.assign(new vscode.TreeItem("No LAD/FBD blocks"), { iconPath: new vscode.ThemeIcon("info") })];
+  // its watch tables and trends, each opened by a click; tables: TIA's own watch tables, a row or undefined
+  children(plc, folder, tables) {
+    const kept = monitorConfig(folder), name = plc.name || "";
+    const one = (what, icon) => (entry, n) => Object.assign(new vscode.TreeItem(entry.name || `${what} ${n + 1}`), { id: `monitor:${name}:${what}:${n}`, iconPath: new vscode.ThemeIcon(icon),
+      description: String((entry.rows || entry.variables || []).length || "empty"), tooltip: `${(entry.rows?.map(r => r.name) || entry.variables || []).filter(Boolean).slice(0, 20).join("\n") || "no variables yet"}`,
+      command: { command: "tiaScl.openMonitor", title: "Open", arguments: [name, { [what]: n }] } });
+    const add = (what, label, icon) => Object.assign(new vscode.TreeItem(label), { id: `monitor:${name}:add:${what}`, iconPath: new vscode.ThemeIcon(icon), description: "none: click to make one",
+      command: { command: "tiaScl.openMonitor", title: "New", arguments: [name, { add: what }] } });
+    const watched = kept.tables.map(one("table", "eye")), trends = kept.trends.map(one("trend", "graph-line"));
+    return [...(watched.length ? watched : [add("table", "Watch tables", "eye")]), ...(trends.length ? trends : [add("trend", "Trends", "graph-line")]), ...(tables ? [tables] : [])];
   }
 }
 
 // The sections in one tree: separate views would leave their closed headers at the bottom of the side bar.
 class Sections {
-  // sections: [{id, label, icon, open, provider, context}]
-  constructor(sections) {
+  // sections: [{id, label, icon, open, provider, context}]; locked: () => whether only the first, the login, may be shown
+  constructor(sections, locked = () => false) {
     this.sections = sections;
+    this.locked = locked;
     this.changed = new vscode.EventEmitter();
     this.onDidChangeTreeData = this.changed.event;
     let timer;  // one change is often told by several parts: the tree is drawn once
-    const later = () => { clearTimeout(timer); timer = setTimeout(() => this.changed.fire(), 80); };
-    for (const section of sections) section.provider.onDidChangeTreeData?.(later);
+    const due = new Set();
+    // only what changed: a row that is drawn anew does not know what it stands for until that is done, and a click
+    // in between is lost. The project's files and PLCs concern every stage, as an error may.
+    const later = some => {
+      some.forEach(section => due.add(section));
+      clearTimeout(timer);
+      timer = setTimeout(() => { this.changed.fire(projectFiles.folder() && due.size < sections.length ? [...due] : undefined); due.clear(); }, 80);
+    };
+    for (const section of sections) section.provider.onDidChangeTreeData?.(() => later(["project", "user"].includes(section.id) ? sections : [section]));
+    failures.onDidChange(() => later(sections));
   }
 
   getTreeItem(element) {
-    if (!element.provider) return element.tree.getTreeItem(element);
-    const said = projectFiles.folder() ? element.provider.summary?.() : undefined;  // where the stage stands
+    if (!element.provider) return element.tree ? element.tree.getTreeItem(element) : element;
+    const said = { ...projectFiles.folder() || this.locked() ? element.provider.summary?.() : undefined };  // where the stage stands
+    if (failures.of(element.id).length) Object.assign(said, { mark: "bad", text: said.text || "failed" });
     return Object.assign(new vscode.TreeItem(element.label,
       element.open ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.Collapsed),
       { id: `section:${element.id}`, iconPath: icon(said?.mark || element.icon),
@@ -232,10 +273,21 @@ class Sections {
 
   // the rows stay what their provider made, so that a row's buttons get what the provider expects
   async getChildren(element) {
-    if (!element) return projectFiles.folder() ? this.sections : [];  // none: package.json's viewsWelcome
+    if (!element && this.locked()) return this.sections.slice(0, 1);
+    if (!element) return projectFiles.folder() ? this.sections : this.noFolder();
+    if (element.contextValue === "failure") return element.children();
+    if (!element.provider && !element.tree) return [];
     const provider = element.provider || element.tree;
     const rows = await provider.getChildren(element.provider ? undefined : element) || [];
-    return rows.map(row => Object.assign(row, { tree: provider }));
+    return [...element.provider ? failures.rows(element.id) : [], ...rows.map(row => Object.assign(row, { tree: provider }))];
+  }
+
+  // nothing: the start page (package.json's viewsWelcome). A failure there needs rows, which take the page's place
+  noFolder() {
+    const failed = failures.rows();
+    const row = (label, image, command) => Object.assign(new vscode.TreeItem(label), { iconPath: new vscode.ThemeIcon(image), command: { command, title: label } });
+    return failed.length ? [...failed, row("Choose a project folder…", "folder-opened", "tiaScl.setFolder"), row("Log in to the bridge…", "key", "tiaScl.bridgeLogin"),
+      row("Set the bridge's address…", "cloud", "tiaScl.setBridge")] : [];
   }
 }
 

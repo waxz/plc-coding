@@ -20,7 +20,7 @@ class Case(unittest.TestCase):
         folder = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, folder)
         (folder / "D.db").write_text(f'DATA_BLOCK "D"\nVAR\n{DATA}\nEND_VAR\nBEGIN\nEND_DATA_BLOCK\n', encoding="utf-8")
-        (folder / "Main.scl").write_text(f'ORGANIZATION_BLOCK "Main"\nVAR_TEMP {temps} END_VAR BEGIN\n{main}\n'
+        (folder / "Main.scl").write_text(f'ORGANIZATION_BLOCK "Main" {{ S7_Optimized_Access := \'TRUE\' }}\nVAR_TEMP {temps} END_VAR BEGIN\n{main}\n'
                                          "END_ORGANIZATION_BLOCK\n", encoding="utf-8")
         if blocks:
             (folder / "Blocks.scl").write_text(blocks, encoding="utf-8")

@@ -159,5 +159,16 @@
     return /^[\w.-]+$/.test(host) ? { host } : { error: "type only the PLC's address, for example 192.168.0.1 (the bridge's own address is set in the side bar)" };
   }
 
-  Object.assign(exports, { typeOf, formats, show, parse, address });
+  // one variable, written "DB".member or "DB"."member"
+  const parts = name => (name.match(/"[^"]*"|[^."]+/g) || []).map(p => p.replace(/"/g, "")).join("\n");
+  const same = (a, b) => a === b || parts(a) === parts(b);
+
+  // a server reached directly, as typed: an address, perhaps with a port and opc.tcp://: {text, url} or {error}
+  function endpoint(typed) {
+    const [, host, port] = /^(?:opc\.tcp:\/\/)?([\w.-]+)(?::(\d{1,5}))?\/?$/i.exec(String(typed || "").trim()) || [];
+    if (!host || port > 65535) return { error: "type an address, for example 192.168.0.1 or 127.0.0.1:4841" };
+    return { text: port && +port !== 4840 ? `${host}:${port}` : host, url: `opc.tcp://${host}:${port || 4840}` };
+  }
+
+  Object.assign(exports, { endpoint, same, typeOf, formats, show, parse, address });
 })(typeof module === "object" ? module.exports : (window.types = {}));

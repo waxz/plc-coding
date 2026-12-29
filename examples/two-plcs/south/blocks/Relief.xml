@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Hand-written in the shape of a TIA V21 SimaticML export (LAD). -->
+<Document>
+  <Engineering version="V21" />
+  <SW.Blocks.FC ID="0">
+    <AttributeList>
+      <Interface><Sections xmlns="http://www.siemens.com/automation/Openness/SW/Interface/v5">
+  <Section Name="Input" />
+  <Section Name="Output" />
+  <Section Name="InOut" />
+  <Section Name="Temp" />
+  <Section Name="Constant" />
+  <Section Name="Return">
+    <Member Name="Ret_Val" Datatype="Void" />
+  </Section>
+</Sections></Interface>
+      <MemoryLayout>Optimized</MemoryLayout>
+      <Name>Relief</Name>
+      <Namespace />
+      <ProgrammingLanguage>LAD</ProgrammingLanguage>
+    </AttributeList>
+    <ObjectList>
+      <SW.Blocks.CompileUnit ID="3" CompositionName="CompileUnits">
+        <AttributeList>
+          <NetworkSource><FlgNet xmlns="http://www.siemens.com/automation/Openness/SW/NetworkSource/FlgNet/v5">
+  <Parts>
+    <Access Scope="GlobalVariable" UId="23"><Symbol><Component Name="Level" /><Component Name="value" /></Symbol></Access>
+    <Access Scope="LiteralConstant" UId="24"><Constant><ConstantType>Real</ConstantType><ConstantValue>12.0</ConstantValue></Constant></Access>
+    <Access Scope="GlobalVariable" UId="25"><Symbol><Component Name="Status" /><Component Name="relief" /></Symbol></Access>
+    <Part Name="Ge" UId="21"><TemplateValue Name="SrcType" Type="Type">Real</TemplateValue></Part>
+    <Part Name="SCoil" UId="22" />
+  </Parts>
+  <Wires>
+    <Wire UId="26"><Powerrail /><NameCon UId="21" Name="pre" /></Wire>
+    <Wire UId="27"><IdentCon UId="23" /><NameCon UId="21" Name="in1" /></Wire>
+    <Wire UId="28"><IdentCon UId="24" /><NameCon UId="21" Name="in2" /></Wire>
+    <Wire UId="29"><NameCon UId="21" Name="out" /><NameCon UId="22" Name="in" /></Wire>
+    <Wire UId="30"><IdentCon UId="25" /><NameCon UId="22" Name="operand" /></Wire>
+  </Wires>
+</FlgNet></NetworkSource>
+          <ProgrammingLanguage>LAD</ProgrammingLanguage>
+        </AttributeList>
+        <ObjectList>
+          <MultilingualText ID="4" CompositionName="Title"><ObjectList>
+            <MultilingualTextItem ID="5" CompositionName="Items"><AttributeList><Culture>en-US</Culture><Text>Opens at 12 bar</Text></AttributeList></MultilingualTextItem>
+          </ObjectList></MultilingualText>
+        </ObjectList>
+      </SW.Blocks.CompileUnit>
+      <SW.Blocks.CompileUnit ID="6" CompositionName="CompileUnits">
+        <AttributeList>
+          <NetworkSource><FlgNet xmlns="http://www.siemens.com/automation/Openness/SW/NetworkSource/FlgNet/v5">
+  <Parts>
+    <Access Scope="GlobalVariable" UId="23"><Symbol><Component Name="Level" /><Component Name="value" /></Symbol></Access>
+    <Access Scope="LiteralConstant" UId="24"><Constant><ConstantType>Real</ConstantType><ConstantValue>8.0</ConstantValue></Constant></Access>
+    <Access Scope="GlobalVariable" UId="25"><Symbol><Component Name="Status" /><Component Name="relief" /></Symbol></Access>
+    <Part Name="Le" UId="21"><TemplateValue Name="SrcType" Type="Type">Real</TemplateValue></Part>
+    <Part Name="RCoil" UId="22" />
+  </Parts>
+  <Wires>
+    <Wire UId="26"><Powerrail /><NameCon UId="21" Name="pre" /></Wire>
+    <Wire UId="27"><IdentCon UId="23" /><NameCon UId="21" Name="in1" /></Wire>
+    <Wire UId="28"><IdentCon UId="24" /><NameCon UId="21" Name="in2" /></Wire>
+    <Wire UId="29"><NameCon UId="21" Name="out" /><NameCon UId="22" Name="in" /></Wire>
+    <Wire UId="30"><IdentCon UId="25" /><NameCon UId="22" Name="operand" /></Wire>
+  </Wires>
+</FlgNet></NetworkSource>
+          <ProgrammingLanguage>LAD</ProgrammingLanguage>
+        </AttributeList>
+        <ObjectList>
+          <MultilingualText ID="7" CompositionName="Title"><ObjectList>
+            <MultilingualTextItem ID="8" CompositionName="Items"><AttributeList><Culture>en-US</Culture><Text>Closes at 8 bar</Text></AttributeList></MultilingualTextItem>
+          </ObjectList></MultilingualText>
+        </ObjectList>
+      </SW.Blocks.CompileUnit>
+      <SW.Blocks.CompileUnit ID="9" CompositionName="CompileUnits">
+        <AttributeList>
+          <NetworkSource><FlgNet xmlns="http://www.siemens.com/automation/Openness/SW/NetworkSource/FlgNet/v5">
+  <Parts>
+    <Access Scope="GlobalVariable" UId="22"><Symbol><Component Name="Status" /><Component Name="relief" /></Symbol></Access>
+    <Access Scope="GlobalVariable" UId="24"><Symbol><Component Name="ReliefLamp" /></Symbol></Access>
+    <Part Name="Contact" UId="21" />
+    <Part Name="Coil" UId="23" />
+  </Parts>
+  <Wires>
+    <Wire UId="25"><Powerrail /><NameCon UId="21" Name="in" /></Wire>
+    <Wire UId="26"><IdentCon UId="22" /><NameCon UId="21" Name="operand" /></Wire>
+    <Wire UId="27"><NameCon UId="21" Name="out" /><NameCon UId="23" Name="in" /></Wire>
+    <Wire UId="28"><IdentCon UId="24" /><NameCon UId="23" Name="operand" /></Wire>
+  </Wires>
+</FlgNet></NetworkSource>
+          <ProgrammingLanguage>LAD</ProgrammingLanguage>
+        </AttributeList>
+        <ObjectList>
+          <MultilingualText ID="10" CompositionName="Title"><ObjectList>
+            <MultilingualTextItem ID="11" CompositionName="Items"><AttributeList><Culture>en-US</Culture><Text>The lamp shows the valve</Text></AttributeList></MultilingualTextItem>
+          </ObjectList></MultilingualText>
+        </ObjectList>
+      </SW.Blocks.CompileUnit>
+    </ObjectList>
+  </SW.Blocks.FC>
+</Document>

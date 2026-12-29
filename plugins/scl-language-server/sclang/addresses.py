@@ -89,6 +89,23 @@ def fits(type_name, address):
     return f"{type_name} is {'a bit' if wanted == 1 else f'{wanted} bits'} wide, but the address is {shown}"
 
 
+def type_problem(type_name, symbols):
+    """(severity, message) when a tag's data type is a PLC data type that is not there, or one without its quotes."""
+    text = (type_name or "").strip()
+    if len(text) > 2 and text[0] == text[-1] == '"':
+        return None if text[1:-1].upper() in symbols.types else ("warning", f"no PLC data type {text} in this PLC")
+    known = symbols.types.get(text.upper())
+    return ("error", f'{text} is a PLC data type: write it in quotes, "{known.name}"') if known else None
+
+
+def misplaced(type_name, address):
+    """What is wrong with where a tag of a PLC data type lies, or None. Measured in TIA V21: it takes such a tag in M,
+    and then refuses to compile any block that uses it ("The entered address does not match the data type Bool")."""
+    if (type_name or "").strip().startswith('"') and address is not None and address.area == "M":
+        return "TIA compiles a tag of a PLC data type only in %I or %Q, not in %M: make a data block of that type instead"
+    return None
+
+
 def table(data):
     """[(name, data type, address, line)] of the tags of a tag table's XML (bytes or text)."""
     from . import xmltree
@@ -104,17 +121,21 @@ def table(data):
     return found
 
 
-def table_findings(data):
-    """Malformed addresses, data types that do not fit, and overlaps within one tag table."""
+def table_findings(data, symbols=None):
+    """Malformed addresses, data types that do not fit, and overlaps within one tag table; with the PLC's symbols its
+    PLC data types too."""
     findings, taken = [], []
     for name, type_name, written, line in table(data):
+        unknown = symbols and type_problem(type_name, symbols)
+        if unknown:
+            findings.append({"line": line, "column": 1, "severity": unknown[0], "message": f'"{name}": {unknown[1]}'})
         where, problem = read(written)
         if problem:
             findings.append({"line": line, "column": 1, "severity": "error", "message": f'"{name}": {problem}'})
             continue
         if where is None:
             continue
-        wrong = fits(type_name, where)
+        wrong = fits(type_name, where) or misplaced(type_name, where)
         if wrong:
             findings.append({"line": line, "column": 1, "severity": "error", "message": f'"{name}" ({written}): {wrong}'})
         where = span(type_name, where)

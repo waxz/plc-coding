@@ -20,10 +20,11 @@ exports.run = async function () {
     return result;
   };
   try {
+    fs.rmSync(path.join(root, ".softplc"), { recursive: true, force: true });  // what an earlier run loaded
     fs.mkdirSync(path.join(root, "tests"), { recursive: true });
     fs.writeFileSync(path.join(root, "D.db"), 'DATA_BLOCK "D"\nVAR\n  n : Int := 300;\n  u : USInt;\n  i : Int;\n  go : Bool;\nEND_VAR\nBEGIN\nEND_DATA_BLOCK\n');
     const main = path.join(root, "Main.scl");
-    fs.writeFileSync(main, 'ORGANIZATION_BLOCK "Main"\nBEGIN\n  "D".i := "D".i MOD 100 + 1;\n  IF "D".go THEN\n    "D".u := "D".n;\n  END_IF;\nEND_ORGANIZATION_BLOCK\n');
+    fs.writeFileSync(main, 'ORGANIZATION_BLOCK "Main" { S7_Optimized_Access := \'TRUE\' }\nBEGIN\n  "D".i := "D".i MOD 100 + 1;\n  IF "D".go THEN\n    "D".u := "D".n;\n  END_IF;\nEND_ORGANIZATION_BLOCK\n');
     const script = path.join(root, "tests", "go.txt");
     fs.writeFileSync(script, 'set "D".go = TRUE\nwait 0.1\nexpect "D".u == 44\n');
     await vscode.extensions.getExtension("local.tia-scl").activate();

@@ -1,0 +1,9 @@
+# the level drains, and the pump fills the tank again
+set "Cmd".auto = true
+expect "Pump_DB".run == true within 1
+expect "Status".high == true within 10
+expect "Pump_DB".run == false within 1
+expect "Status".low == true within 15
+expect "Pump_DB".run == true within 1
+set "Cmd".stop = true
+expect "Pump_DB".run == false within 1

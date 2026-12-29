@@ -7,6 +7,7 @@ import json
 import re
 from pathlib import Path
 
+from . import organization
 from .flow import LEAVES, check_flow, literal
 from .parser import ELEMENTARY, Block, parse
 
@@ -102,6 +103,7 @@ KNOWN |= set(FIXED) | set(ONE_NUMBER) | set(NAMED)
 
 
 def check_types(text, symbols):
+    from .writes import mark_optimized  # here: writes needs this module while it loads
     """[{line, column, severity, message}] for the blocks in text, knowing what symbols knows."""
     blocks = parse(text)
     checker = Checker(symbols.with_blocks(blocks))
@@ -110,6 +112,9 @@ def check_types(text, symbols):
     for block in blocks:
         checker.block_of(block)
     check_flow(checker, blocks, text)
+    mark_optimized(blocks, text)
+    for block in blocks:
+        checker.found += organization.findings(block)
     return list({(d["line"], d["column"], d["message"]): d for d in checker.found}.values())
 
 
@@ -396,7 +401,20 @@ class Checker:
                 result = self.binary(("bin", operator[0], target, value, position(value)))
                 self.assignable(declared, result, position(value))
 
+    def whole(self, a, b):
+        """What to say when one side is a whole structure and the other a single value; else None."""
+        for one, other in ((a, b), (b, a)):
+            single = other and (other[0] == "lit" or other[0] == "elem" and other[1] in INTEGERS + REALS + BITS + ["Bool"])
+            if one and one[0] == "struct" and single:
+                fields = [v.name for v in one[1].values()]
+                return "a whole structure and a single value do not go together" + \
+                    (f": write one of its members (.{', .'.join(fields[:4])}{' …' if len(fields) > 4 else ''})" if fields else "")
+        return None
+
     def assignable(self, target, source, pos):
+        wrong = self.whole(target, source)
+        if wrong:
+            return self.report(pos, wrong)
         if not target or not source or target[0] != "elem":
             return
         wanted = target[1]
@@ -447,6 +465,10 @@ class Checker:
         compares = table in ("=", "<")
         result = ("elem", "Bool") if compares else None
         if not a or not b:
+            return result
+        wrong = self.whole(a, b)
+        if wrong:
+            self.report(pos, wrong)
             return result
         # a constant takes the type of the other side
         for first, second in ((a, b), (b, a)):
@@ -550,7 +572,9 @@ class Checker:
                 meaning = "is a data type" if key in TYPE_NAMES else "means something else to TIA"
                 hint = f'write the tag as "{name}"' if key in self.symbols.tags else "quote a tag, or write # before a local variable"
                 self.report(pos, f"{name} without quotes {meaning}, not a variable: {hint}")
-            return None
+            if key not in self.symbols.tags or key in TYPE_NAMES or key in NOT_ALONE:
+                return None
+            found = self.resolve(self.symbols.tags[key])  # TIA puts the quotes there itself
         for n, step in enumerate(rest):
             if found and found[0] == "instance" and step[0] == "member" and step[1].upper() in INSTANCES \
                     and n + 1 < len(rest) and rest[n + 1][0] == "call":

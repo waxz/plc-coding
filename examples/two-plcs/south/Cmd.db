@@ -1,0 +1,8 @@
+DATA_BLOCK "Cmd"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR
+      run : Bool;        // the compressor builds pressure, the relief valve lets it off
+   END_VAR
+BEGIN
+END_DATA_BLOCK

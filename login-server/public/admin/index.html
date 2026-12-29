@@ -1,0 +1,8 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>PLC Proof users</title>
+<link rel="stylesheet" href="/style.css">
+<main hidden><header><h1>PLC Proof users</h1><button id="leave">Log out</button></header>
+<form id="add" class="card"><h2>Add a user</h2><div class="fields"><label>User name<input id="name" required maxlength="60" autocomplete="off" spellcheck="false"></label><label>License until<input id="until" type="date" required></label><label class="wide">Note<input id="note" maxlength="200" autocomplete="off"></label><button class="main">Add</button></div></form>
+<div id="secret" class="card" role="status" hidden><h2 id="whose"></h2><p><code id="shown"></code> <button id="copy">Copy</button> <button id="done">Done</button></p>It is shown only now. Give it to the user; if it is lost, make a new one.</div>
+<p id="said" role="alert"></p>
+<div class="scroll"><table><thead><tr><th>User</th><th>License until</th><th>Logged in</th><th></th></tr></thead><tbody id="rows"></tbody></table></div></main>
+<script src="/admin/admin.js"></script></html>

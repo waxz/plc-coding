@@ -12,7 +12,7 @@ async function check() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "workflow-"));
   try {
     const write = (name, text) => { fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true }); fs.writeFileSync(path.join(root, name), text); };
-    const main = line => `ORGANIZATION_BLOCK "Main"\nVAR_TEMP\n    n : Int;\nEND_VAR\nBEGIN\n    ${line}\nEND_ORGANIZATION_BLOCK\n`;
+    const main = line => `ORGANIZATION_BLOCK "Main" { S7_Optimized_Access := \'TRUE\' }\nVAR_TEMP\n    n : Int;\nEND_VAR\nBEGIN\n    ${line}\nEND_ORGANIZATION_BLOCK\n`;
     write("src/Main.scl", main("#n := 1;"));
     write("tests/run.txt", "wait 0.1\n");
     await vscode.extensions.all.find(e => e.packageJSON.name && e.packageJSON.contributes?.commands?.some(c => c.command === "tiaScl.verify")).activate();
@@ -34,14 +34,14 @@ async function check() {
     assert.strictEqual(results.mark("check"), "old");
 
     const part = rows => ({ getChildren: () => rows || [], getTreeItem: x => x });
-    const made = stages({ results, tree: { ...part(), monitor: () => ({ label: "Monitor" }) }, files: part(), loose: part(), library: part(), projects: part(),
+    const made = stages({ license: { needed: false }, results, tree: { ...part(), monitor: () => ({ label: "Monitor" }) }, files: part(), loose: part(), library: part(), projects: part(),
       soft: { ...part(), parts: async () => ({ tests: [], instances: [], running: 0, profile: "" }) },
       link: { ...part(), state: { connected: false, token: "missing" } }, plcStatus: part(), connection: { ...part(), parts: () => [[], 0] },
       chain: { waiting: 2 }, bridgeUrl: () => "http://bridge", projectFile: () => "C:\\p\\p.ap21", target: () => "" });
-    assert.deepStrictEqual(made.map(s => s.id), ["project", "verify", "tia", "plc"]);
+    assert.deepStrictEqual(made.map(s => s.id), ["user", "project", "verify", "tia", "plc"]);
     for (const stage of made) for (const row of await stage.provider.getChildren()) assert.ok(row.label, stage.id);
-    assert.strictEqual(made[1].provider.summary().mark, "old");
-    assert.strictEqual(made[2].provider.summary().text, "log in");
+    assert.strictEqual(made[2].provider.summary().mark, "old");
+    assert.strictEqual(made[3].provider.summary().text, "log in");
     const names = new Set(await vscode.commands.getCommands(true));
     for (const { command } of require("../package.json").contributes.commands) assert.ok(names.has(command), `${command} is not registered`);
     return "PASSED";

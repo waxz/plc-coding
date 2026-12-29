@@ -6,6 +6,7 @@ const vscode = require("vscode");
 const fs = require("fs");
 const path = require("path");
 const projectFiles = require("./project");
+const { firstLoad } = require("./firstload");
 
 const NONE = vscode.TreeItemCollapsibleState.None, OPEN = vscode.TreeItemCollapsibleState.Expanded,
   CLOSED = vscode.TreeItemCollapsibleState.Collapsed;
@@ -56,18 +57,41 @@ class Results {
     let when = Date.now();
     try { when = fs.statSync(file).mtimeMs; } catch { }  // deleted: now
     let any = false;
-    for (const result of this.held.values()) if (!result.old && when > result.at) any = result.old = true;
+    for (const [name, result] of this.held) if (name !== "compileHardware" && !result.old && when > result.at) any = result.old = true;
     if (any) this.changed.fire();
   }
   mark(name) { const r = this.get(name); return !r ? undefined : r.old ? "old" : r.ok ? "ok" : "bad"; }
   text(name, otherwise) { const r = this.get(name); return !r ? otherwise : r.old ? `${r.text} · files changed since` : r.text; }
 }
 
-// deps: {results, soft, tree, files, loose, library, link, projects, plcStatus, connection, projectFile, bridgeUrl, chain}
+// Where a change stands on its way: your files, the TIA project, the PLC. "flow" is how the side bar draws it.
+function flow(deps) {
+  const { waiting, plc } = deps.chain, last = deps.loads?.()[deps.target()];
+  const push = waiting ? { mark: "wait", text: `${waiting} to push` } : { text: "nothing to push" };
+  const load = plc === true ? { mark: "good", text: "same" } : plc === false ? { mark: "wait", text: "differs" } : last && !last.ok ? { mark: "bad", text: "download failed" }
+    : last ? { text: "loaded, not compared" } : { text: "not compared" };
+  const said = `Your files: ${push.text}. TIA project and PLC: ${load.text}.`;
+  return row("Files \u2192 TIA project \u2192 PLC", undefined, said, undefined, { id: "plc:flow", iconPath: undefined, tooltip: said, flow: [{ node: "Files" }, push, { node: "TIA" }, load, { node: "PLC" }] });
+}
+
+// deps: {license, results, soft, tree, files, loose, library, link, projects, plcStatus, connection, projectFile, bridgeUrl, chain}
 function stages(deps) {
   const { turnOf } = require("./views");  // here: views.js needs this file while it loads
   const { results, soft, tree, loose, library, link, projects, plcStatus, connection } = deps;
   const root = () => projectFiles.folder();
+
+  const lic = deps.license, day = () => new Date(lic.expires).toISOString().slice(0, 10), left = () => Math.ceil((lic.expires - Date.now()) / 86400000);
+  const soon = () => left() <= 30;
+  const user = new Stage(async () => {
+    if (!lic.needed) return [row("No login needed", "unlock", "this build has no activation", undefined,
+      { tooltip: "This extension was packed without a login server (login-server/README.md): everything works, for everybody who has it." })];
+    const out = row("Log out", "sign-out", "to log in in another editor", "tiaScl.logout", { tooltip: "You can be logged in in one editor at a time. The extension stops working here until you log in again." });
+    if (lic.active()) return [row(lic.user, soon() ? "warn" : "ok", `license until ${day()}${soon() ? ` \u00b7 ${left()} day${left() === 1 ? "" : "s"} left` : ""}`), out];
+    return [Object.assign(new vscode.TreeItem("Log in"), { form: { id: "login", button: "Log in", note: lic.why, fields: [
+      { name: "user", label: "User name", value: lic.user, required: true, fill: "username" }, { name: "password", label: "Password", secret: true, required: true, fill: "current-password" }] } }),
+    ...(lic.held?.session ? [row("Check again", "refresh", "after the administrator changed something", "tiaScl.renewLicense"), out] : [])];
+  }, () => !lic.needed ? { text: "" } : lic.active() ? { mark: soon() ? "warn" : "ok", text: lic.user } : { mark: "bad", text: "log in" }, []);
+  lic.onDidChange?.(() => user.refresh());
 
   const setUp = () => fs.existsSync(path.join(root(), "plc-project.json"));
   const project = new Stage(async () => {
@@ -80,7 +104,7 @@ function stages(deps) {
       rows.push(...of(tree, [tree.monitor()]));
       const files = of(loose, loose.getChildren());
       if (files.length) rows.push(row("Sources", "files", "blocks, types, tags", undefined, { id: "project:files", collapsibleState: CLOSED, children: async () => files }));
-      rows.push(row("Import a TIA project…", "desktop-download", files.length ? "" : "into this folder", "tiaScl.importProject"));
+      rows.push(row("Import a TIA project…", "desktop-download", files.length ? "" : "into this folder", "tiaScl.importProject", { job: "importProject" }));
     }
     if (setUp()) {
       const shared = tree.libraries?.() || [];
@@ -120,24 +144,25 @@ function stages(deps) {
     const state = link.state, login = state && ["missing", "wrong"].includes(state.token);
     const [blocked, turn] = turnOf(state?.holder, link.mine);
     const rows = [url ? row("TIA PC", !state ? "sync" : login || !state.connected ? "bad" : blocked ? "warn" : "ok",
-      !state ? "checking…" : login ? "log in" : !state.connected ? "not connected" : blocked ? `in use by ${turn}` : "connected",
-      login ? "tiaScl.bridgeLogin" : "tiaScl.bridgeCheck",
-      { id: "tia:pc", collapsibleState: state && (login || !state.connected) ? OPEN : CLOSED,
-        tooltip: blocked ? `Connected; TIA Portal is in use by ${turn}` : "Where TIA Portal runs, who is logged in, who has the turn, and who confirms downloads",
+      !state ? "checking…" : login ? "log in below" : !state.connected ? "not connected" : blocked ? `in use by ${turn}` : "connected",
+      login ? undefined : "tiaScl.bridgeCheck",
+      { id: "tia:pc", collapsibleState: state && (login || link.switching || !state.connected) ? OPEN : CLOSED,
+        tooltip: blocked ? `Connected; TIA Portal is in use by ${turn}` : "Where TIA Portal runs, and who has the turn",
         children: async () => of(link, link.getChildren()) })
-      : row(process.platform === "win32" ? "On this machine" : "Connect to the TIA PC…", "vm", process.platform === "win32" ? "or set a bridge…" : "needs a bridge", "tiaScl.setBridge",
-        { tooltip: "TIA Portal on another PC? Set the URL of the bridge that runs there." })];
+      : row(process.platform === "win32" ? "On this machine" : "Connect to the TIA PC…", "vm", process.platform === "win32" ? "or set a bridge…" : "needs a bridge", undefined,
+        { id: "tia:pc", collapsibleState: process.platform === "win32" ? CLOSED : OPEN, children: async () => of(link, link.getChildren()),
+          tooltip: "TIA Portal on another PC? Fill in the address of the bridge that runs there, and your login." })];
     rows.push(row(file ? path.win32.basename(file) : "Select a TIA project…", "server-environment", file ? "" : "to sync with", "tiaScl.selectProject",
       { tooltip: file, contextValue: file ? "tiaProject" : undefined }));
     if (url) rows.push(row("Projects on the TIA PC", "list-tree", "", undefined, { id: "tia:projects", contextValue: "projectsSection",
       collapsibleState: CLOSED, children: async () => of(projects, await projects.getChildren()) }));
-    if (!file) return [...rows, row("Make a TIA project…", "package", "from the sources", "tiaScl.buildProject")];
+    if (!file) return [...rows, row("Make a TIA project…", "package", "from the sources", "tiaScl.buildProject", { job: "buildProject" })];
     const waiting = deps.chain.waiting;
     return [...rows,
       row("Compare and sync", waiting ? "warn" : "git-compare", waiting ? `${waiting} file${waiting > 1 ? "s" : ""} to push` : "files and project",
-        "tiaScl.compare", { tooltip: "Shows what differs between your files and the TIA project; you choose what to push or pull." }),
+        "tiaScl.compare", { job: "compare", tooltip: "Shows what differs between your files and the TIA project; you choose what to push or pull." }),
       row("Compile", results.mark("compile") || "tools", results.text("compile", "in TIA Portal"), "tiaScl.compileProject",
-        { tooltip: "TIA Portal compiles the project as it is. Nothing is saved, nothing is downloaded." }),
+        { job: "compileProject", tooltip: "TIA Portal compiles the program of the project as it is. Nothing is saved, nothing is downloaded. The hardware has its own button in the PLC stage." }),
       row("Project viewer", "window", "devices, hardware, code", "tiaScl.openViewer")];
   }, () => {
     const login = ["missing", "wrong"].includes(link.state?.token);
@@ -150,18 +175,50 @@ function stages(deps) {
   const plc = new Stage(async () => {
     const target = plcStatus.getChildren(), [found, devices] = connection.parts();
     const rows = of(plcStatus, target);
-    if (deps.target()) rows.push(
-      row("Deploy…", "rocket", "compare, push, download", "tiaScl.deploy", { tooltip: "Your files into the TIA project, then into the PLC. You see what changes and confirm before the download." }),
-      row("Compare with the project", deps.chain.plc === true ? "ok" : deps.chain.plc === false ? "warn" : "git-compare",
-        deps.chain.plc === true ? "the PLC runs this version" : deps.chain.plc === false ? "differs" : "", "tiaScl.comparePlc"),
-      row("Upload from the PLC…", "arrow-up", "", "tiaScl.upload"));
+    const here = projectFiles.read(root()).plcs.filter(p => deps.target() && p.address === deps.target()), from = here.length === 1 ? here[0] : undefined;
+    const first = firstLoad({ target: deps.target(), state: plcStatus.state, project: deps.projectFile(), compiled: results.mark("compile"),
+      many: projectFiles.read(root()).plcs.length > 1 });
+    // the id says how it stands: the editor keeps a row open or closed by its id, and it opens when the PLC is in STOP
+    const help = row("First hardware download", "question", first.description, undefined, { id: `plc:first:${first.open}`, tooltip: first.tooltip,
+      collapsibleState: first.open ? OPEN : CLOSED, children: async () => first.steps.map((step, n) => row(n < 5 ? `${n + 1}. ${step.label}` : step.label,
+        { next: "arrow-right", todo: "circle-large-outline" }[step.mark] || step.mark, step.description, undefined,
+        { tooltip: step.tooltip, command: step.command && { command: step.command, title: step.label, arguments: step.args || [] } })) });
+    help.job = "first";
+    if (deps.target() && first.open) rows.push(help);
+    // a heading and what belongs to it. "head": the side bar draws it as one
+    const group = (id, label, mark, description, inside) => row(label, mark, description, undefined, { id: `plc:${id}`, head: true, collapsibleState: OPEN, children: async () => inside, jobs: inside.map(r => r.job) });
+    const job = (key, made) => Object.assign(made, { job: key });
+    if (deps.target() || deps.projectFile()) {
+      rows.push(flow(deps));
+      rows.push(group("send", "Send to the PLC", "arrow-down", "the PLC's program is replaced", [
+        ...(deps.target() ? [job("deploy", row("Deploy my files\u2026", "rocket", "files \u2192 TIA project \u2192 PLC", "tiaScl.deploy", { tooltip: "The usual way. Everything in one go: your changed files go into the TIA project, it compiles, and the changes are loaded into the PLC. You see what changes, and nothing is loaded before you say so." }))] : []),
+        job("downloadSoftware", row("Download the TIA project\u2026", "arrow-down", "TIA project \u2192 PLC", "tiaScl.downloadSoftware", { contextValue: "plcSoftware",
+          tooltip: `Only the second half of Deploy: the TIA project as it is goes to the PLC, the changed blocks only. ${deps.chain.waiting ? `${deps.chain.waiting} changed file(s) of yours are not in it.` : "Files you have not pushed are not in it."} It asks first. Right-click for all blocks.` }))]));
+      rows.push(group("hardware", "Hardware", "circuit-board", "the device configuration, made in TIA Portal", [
+        job("compileHardware", row("Compile the hardware", results.mark("compileHardware") || "tools", results.text("compileHardware", "in TIA Portal"), "tiaScl.compileHardware",
+          { tooltip: "TIA Portal compiles the PLC's device configuration. It does so only when something in it changed: \"not compiled, up to date\" means that it is ready to be downloaded." })),
+        ...(deps.target() ? [job("downloadHardware", row("Download the hardware\u2026", "arrow-down", "TIA project \u2192 PLC", "tiaScl.plcDownloadHardware",
+          { tooltip: "Loads the device configuration of the TIA project into the PLC, and the program with it, so that both fit. Needed after a change of a module, an address or a CPU setting such as OPC UA. The CPU stops and is started again. It asks first." }))] : []),
+        row("Deploy hardware from files\u2026", "circle-slash", "not available yet", "tiaScl.deployHardware",
+          { tooltip: "Files \u2192 TIA project \u2192 PLC, for the device configuration. Planned: for now it only says what to do instead." })]));
+      rows.push(group("read", "Read from the PLC", "arrow-up", "the PLC is not changed", [
+        job("upload", row("Upload the PLC into TIA\u2026", "arrow-up", "PLC \u2192 TIA project", "tiaScl.upload",
+          { tooltip: "Reads the PLC into the TIA project you work on, into another one, or into a new one. In a project that exists you see what changes before it is written, and a backup is made." })),
+        job("pullSoftware", row("Get the code from TIA", "cloud-download", from ? `TIA ${from.station || from.name} \u2192 ${from.name}` : "TIA project \u2192 files", "tiaScl.pullSoftware",
+          { tooltip: "The second half: brings what changed in the TIA project into your files. The PLC is not asked. A file you changed is kept; one changed on both sides is shown for a merge." }))]));
+    }
+    if (deps.target()) rows.push(job("compareMerge", row("Compare and merge\u2026", deps.chain.plc === true ? "ok" : deps.chain.plc === false ? "warn" : "git-compare",
+      deps.chain.plc === true ? "the PLC runs this version" : deps.chain.plc === false ? "the PLC differs" : "files, TIA project, PLC", "tiaScl.compareMerge",
+      { tooltip: "Object by object and line by line: your files, the TIA project, the PLC's own code, or another project." })));
+    if (!first.open || !deps.target()) rows.push(help);
     return [...rows, row("Scan the network…", "search", devices ? `${devices} found` : "", "tiaScl.scan"), ...of(connection, found)];
   }, () => {
     const state = plcStatus.state?.state;
     return !deps.target() ? { text: "none chosen" } : { mark: { RUN: "run", STOP: "bad" }[state], text: [state, deps.target()].filter(Boolean).join(" · ") };
-  }, [plcStatus, connection, tree]);
+  }, [plcStatus, connection, tree, results]);
 
   return [
+    { id: "user", label: "User", icon: "account", open: true, provider: user },
     { id: "project", label: "Project", icon: "folder-opened", open: true, provider: project },
     { id: "verify", label: "Verify with PLC Proof", icon: "checklist", open: true, provider: verify, context: "stageVerify" },
     { id: "tia", label: "TIA Portal", icon: "server-environment", open: true, provider: tia, context: "stageTia" },

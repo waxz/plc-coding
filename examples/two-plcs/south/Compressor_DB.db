@@ -1,0 +1,6 @@
+DATA_BLOCK "Compressor_DB"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+"Compressor"
+BEGIN
+END_DATA_BLOCK

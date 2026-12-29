@@ -303,7 +303,7 @@ class FakeTia:
 class BareTypeNameTests(unittest.TestCase):
     def found(self, body):
         import sclang
-        text = f'ORGANIZATION_BLOCK "Main"\nVAR_TEMP\n  clock : Int;\nEND_VAR\nBEGIN\n{body}\nEND_ORGANIZATION_BLOCK\n'
+        text = f'ORGANIZATION_BLOCK "Main" {{ S7_Optimized_Access := \'TRUE\' }}\nVAR_TEMP\n  clock : Int;\nEND_VAR\nBEGIN\n{body}\nEND_ORGANIZATION_BLOCK\n'
         return [d["message"] for d in sclang.analyse(text) if "data type, not a variable" in d["message"]]
 
     def test_a_tag_named_like_a_type_needs_quotes(self):

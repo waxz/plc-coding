@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "span": 60,
+  "tables": [
+    {
+      "name": "Watch table_2",
+      "rows": [
+        {
+          "name": "\"Cmd\".\"start\"",
+          "format": "Auto"
+        },
+        {
+          "name": "\"Cmd\".\"stop\"",
+          "format": "Auto"
+        },
+        {
+          "name": "\"Motor_speed\".\"enable\"",
+          "format": "Bool",
+          "modify": "0",
+          "apply": true
+        },
+        {
+          "name": "\"Motor_speed\".\"speed\"",
+          "format": "Auto"
+        }
+      ]
+    }
+  ],
+  "trends": [
+    {
+      "name": "Level",
+      "variables": [
+        "\"Cmd\".\"start\"",
+        "\"Cmd\".\"stop\""
+      ]
+    },
+    {
+      "name": "Pump",
+      "variables": [
+        "\"Pump_DB\".run",
+        "\"PumpLamp\""
+      ]
+    }
+  ]
+}

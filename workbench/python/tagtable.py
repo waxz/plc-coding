@@ -23,7 +23,7 @@ from dataclasses import replace
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from sclang import addresses
+from sclang import addresses, plcs
 from sclang.parser import ELEMENTARY, Parser
 from sclang.semantics import NOT_ALONE, REFUSED_TAG
 
@@ -274,22 +274,52 @@ TAG_TYPES = ("Bool Byte Word DWord LWord SInt Int DInt LInt USInt UInt UDInt ULI
 NOT_FOR_TAGS = ("STRING", "WSTRING", "DTL", "DATE_AND_TIME")
 
 
+def to_block(path, rows, tag):
+    """A data block of a tag's PLC data type, under the tag's name, beside the PLC's other sources: "tag".member in the
+    code stays as it is. For tags TIA does not compile in bit memory. Returns the file."""
+    row = next((r for r in rows if not r.get("constant") and r["name"] == tag), None)
+    if row is None or not re.fullmatch(r'"[^"\n]+"', row["type"] or ""):
+        raise ValueError(f"{tag} is not a tag of a PLC data type")
+    folder = udt_folder(path)
+    taken = next((f for f in sorted(folder.rglob("*")) if f.suffix.lower() in (".scl", ".db", ".awl", ".udt")
+                  and re.search(rf'^\s*(?:FUNCTION_BLOCK|FUNCTION|ORGANIZATION_BLOCK|DATA_BLOCK|TYPE)\s+"{re.escape(tag)}"',
+                                f.read_text(encoding="utf-8-sig", errors="replace"), re.M | re.I)), None)
+    if taken:
+        raise ValueError(f'"{tag}" is in {taken.name} already')
+    blocks = folder / "blocks"
+    into = blocks if blocks.is_dir() and any(f.suffix.lower() in (".scl", ".db") for f in blocks.iterdir()) else folder
+    file = into / f"{safe_file_name(tag)}.db"
+    if file.exists():
+        raise ValueError(f"{file.name} is there already")
+    file.write_text(f'DATA_BLOCK "{tag}"\n{{ S7_Optimized_Access := \'TRUE\' }}\nVERSION : 0.1\n{row["type"]}\nBEGIN\nEND_DATA_BLOCK\n',
+                    encoding="utf-8", newline="\n")
+    return file
+
+
 def udt_folder(table_path):
     """Where a tag table's PLC data types are: the folder above tags/, else the table's own."""
     parent = Path(table_path).parent
     return parent.parent if parent.name.lower() == "tags" else parent
 
 
-def udts(folder):
+def quoted(rows, types):
+    """The rows with a PLC data type that was written without its quotes as TIA writes it."""
+    return [{**r, "type": f'"{types[str(r.get("type", "")).strip().upper()]["name"]}"'}
+            if str(r.get("type", "")).strip().upper() in types else r for r in rows]
+
+
+def udts(folder, unsaved=None):
     """{NAME: {name, bits, members: [{name, type, offset, bits}]}} of the .udt and .scl sources under the folder,
     laid out as a tag of that type lies in I, Q or M (standard access). A UDT with a member whose size is not
-    known has bits None."""
-    blocks = {}
-    for path in sorted(Path(folder).rglob("*")) if folder and Path(folder).is_dir() else []:
+    known has bits None. The libraries that the PLC uses count too. unsaved: {path: text} of files open in an editor."""
+    blocks, unsaved = {}, {Path(p).resolve(): text for p, text in (unsaved or {}).items()}
+    folders = [Path(folder), *plcs.libraries_under(folder)] if folder and Path(folder).is_dir() else []
+    for path in [p for f in folders for p in sorted(Path(f).rglob("*"))]:
         if path.suffix.lower() not in (".udt", ".scl") or {"bin", "obj", "node_modules"} & set(path.parts):
             continue
         try:
-            for block in Parser(path.read_text(encoding="utf-8-sig", errors="replace")).blocks():
+            text = unsaved.get(path.resolve()) if unsaved else None
+            for block in Parser(path.read_text(encoding="utf-8-sig", errors="replace") if text is None else text).blocks():
                 if block.kind == "UDT" and getattr(block, "type", None):
                     blocks.setdefault(block.name.upper(), block)
         except (OSError, RecursionError):
@@ -445,6 +475,8 @@ def check(rows, others=(), types=None):
         kind = str(row.get("type", "")).strip()
         if not kind:
             say(n, "type", "a data type is needed")
+        elif kind.upper() in (types or {}):
+            say(n, "type", f'{kind} is a PLC data type: write it in quotes, "{types[kind.upper()]["name"]}"')
         elif kind.upper() not in ELEMENTARY and not kind.startswith('"'):
             say(n, "type", f"{kind} is not an elementary data type (a PLC data type is written in quotes)", "warning")
         elif kind.upper() in NOT_FOR_TAGS and not row.get("constant"):
@@ -472,7 +504,7 @@ def check(rows, others=(), types=None):
             continue
         if kind.startswith('"') and (where.bits != 1 or where.first % 8):
             say(n, "address", f"a PLC data type starts at a byte: write %{where.area}{where.first // 8}.0")
-        wrong = addresses.fits(kind, where)
+        wrong = addresses.fits(kind, where) or addresses.misplaced(kind, where)
         if wrong:
             say(n, "address", wrong)
         taken.append((occupied(kind, address, types)[1], n, f'"{name}" ({address})'))

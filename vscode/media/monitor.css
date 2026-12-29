@@ -7,7 +7,7 @@ button { cursor: pointer; }
 button.primary, button.on { background: var(--vscode-button-background, #0a66c2); color: var(--vscode-button-foreground, #fff); }
 header { display: flex; gap: 6px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--vscode-panel-border, #8884); flex-wrap: wrap; }
 #address { flex: 1; min-width: 220px; }
-#kind { display: flex; } #kind button:first-child { border-radius: 2px 0 0 2px; border-right: 0; } #kind button:last-child { border-radius: 0 2px 2px 0; } .gap { width: 12px; }
+#kind { display: flex; } #kind button:first-child { border-radius: 2px 0 0 2px; border-right: 0; } #kind button:last-child { border-radius: 0 2px 2px 0; } .gap { width: 12px; } #where { display: flex; flex: 1; min-width: 120px; } #where input { flex: 1; min-width: 0; } #found { padding: 0 8px; border-left: 0; }
 .dot { width: 11px; height: 11px; border-radius: 50%; background: #888; flex: none; }
 .dot.good { background: var(--vscode-testing-iconPassed, #2a2); } .dot.bad { background: var(--vscode-testing-iconFailed, #c22); }
 .dot.busy { background: var(--vscode-problemsWarningIcon-foreground, #c90); }
@@ -48,6 +48,7 @@ td.value.error { color: var(--vscode-errorForeground, #c22); }
 td button { border: 0; background: transparent; color: inherit; }
 td.modify { min-width: 130px; }
 td.modify div { color: var(--vscode-errorForeground, #c22); font-size: 0.85em; white-space: normal; max-width: 230px; }
+td.modify.waits div { color: inherit; opacity: 0.75; }
 td.modify div:empty { display: none; }
 td.modify.wrong { outline: 1px solid var(--vscode-inputValidation-errorBorder, #c22); outline-offset: -2px; }
 #charts { flex: 1; display: flex; min-height: 220px; }
@@ -57,3 +58,11 @@ td.modify.wrong { outline: 1px solid var(--vscode-inputValidation-errorBorder, #
 .chip { border: 1px solid var(--vscode-panel-border, #8886); border-radius: 10px; padding: 0 3px 0 8px; display: inline-flex; align-items: center; gap: 2px; }
 .chip button { border: 0; background: transparent; color: inherit; padding: 0 4px; }
 .plot { flex: 1; min-height: 180px; }
+/* each part has a ground of its own */
+:root { --blue: var(--vscode-charts-blue, #1a85ff); --green: var(--vscode-charts-green, #388a34); --violet: var(--vscode-charts-purple, #652d90); --ground: var(--vscode-editor-background, #fff); }
+header { background: color-mix(in srgb, var(--blue) 14%, var(--ground)); }
+aside { background: color-mix(in srgb, var(--blue) 6%, var(--ground)); }
+#watch { background: color-mix(in srgb, var(--green) 7%, var(--ground)); } #trends { background: color-mix(in srgb, var(--violet) 8%, var(--ground)); }
+#watch td { background-color: var(--ground); } #watch td.value.live { background-color: color-mix(in srgb, var(--vscode-problemsWarningIcon-foreground, #c90) 18%, var(--ground)); } #watch td.value.true { background-color: color-mix(in srgb, var(--vscode-testing-iconPassed, #2a2) 30%, var(--ground)); }
+#missing { display: flex; gap: 8px; align-items: center; padding: 6px 10px; background: color-mix(in srgb, var(--vscode-problemsWarningIcon-foreground, #c90) 16%, var(--ground)); border-bottom: 1px solid var(--vscode-problemsWarningIcon-foreground, #c90); }
+#missing span { flex: 1; } #missing b { color: var(--vscode-problemsWarningIcon-foreground, #c90); font-size: 16px; }

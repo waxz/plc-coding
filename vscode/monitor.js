@@ -15,14 +15,15 @@ const PAGE = (nonce, uri, csp) => `<!doctype html><html><head><meta charset="utf
 </head><body>
 <header>
   <span id="dot" class="dot"></span><span id="status">not connected</span>
-  <span id="kind"><button data-kind="simulation" title="this PLC's simulation, on this machine">Simulation</button><button data-kind="bridge" title="the PLC or PLCSIM at this PLC's address, read through the bridge">Bridge</button></span>
-  <input id="address" spellcheck="false" autocomplete="off">
-  <button id="find" title="PLCSIM instances on the bridge's PC">Find</button>
+  <span id="kind"><button data-kind="direct" title="An address that this machine reaches by itself: this PLC's simulation, or a PLC in the same network (read only)">Direct IP</button><button data-kind="bridge" title="The PLC or PLCSIM at this PLC's address, reached by the TIA PC">Over Bridge</button></span>
+  <span id="where"><input id="address" spellcheck="false" autocomplete="off"><button id="found" title="what the last scan found" aria-label="Results of the scan">\u25be</button></span>
+  <button id="scan" title="Look for PLCs and simulators">Scan</button>
   <button id="connect" class="primary">Connect</button>
   <span class="gap"></span>
   <button id="load">Load…</button><button id="save">Save…</button>
 </header>
 <div id="message" hidden></div>
+<div id="missing" hidden><b>\u26a0</b><span></span><button id="deploy" class="primary">Deploy\u2026</button></div>
 <main>
   <aside>
     <div class="side-head"><b>Variables</b><button id="browse" title="read the list from the server">↻</button></div>
@@ -70,9 +71,20 @@ const empty = config => !config.tables.some(t => t.rows?.length) && !config.tren
 
 // plc: {name, folder}; a folder that names no PLC: {name: "", folder}.
 // deps: {start(args) -> child process, output, memory: the workspace's state, sources: a Sources, plc: undefined for no PLC,
-//        setAddress: async (address), instances: async () => [PLCSIM addresses]}
-function open(context, plc, deps) {
-  if (panels.has(plc.name)) return panels.get(plc.name).reveal();
+//        setAddress: async (address), scan: async ("direct" | "bridge") => {found: [{address, label}], note}, bridgeUrl}
+// what a PLC's Monitor has, for the side bar
+function kept(folder) {
+  try { return parse(fs.readFileSync(path.join(folder, FILE), "utf8")); } catch { return { tables: [], trends: [] }; }
+}
+
+// show: {table: n}, {trend: n} or {add: "table" | "trend"}: what the page has in front, or gets
+function open(context, plc, deps, show) {
+  const there = panels.get(plc.name);
+  if (there) {
+    there.reveal();
+    if (show) there.webview.postMessage({ show });
+    return;
+  }
   const here = vscode.Uri.file(context.extensionPath);
   const panel = vscode.window.createWebviewPanel("tiaScl.monitor", plc.name ? `Monitor: ${plc.name}` : "Monitor", vscode.ViewColumn.Active, {
     enableScripts: true, retainContextWhenHidden: true,
@@ -80,6 +92,8 @@ function open(context, plc, deps) {
   panels.set(plc.name, panel);
   let closed = false, child, watched = [], url;  // url: what the helper reads, undefined when disconnected
   const post = message => closed || panel.webview.postMessage(message);
+  // how the last download to this PLC ended: why the PLC may lack what the files have
+  panel.tellLoaded = () => post({ loaded: deps.loads?.()[deps.sources.address(deps.plc)] || null });
   const file = path.join(plc.folder, FILE);
 
   function config() {
@@ -97,6 +111,7 @@ function open(context, plc, deps) {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, JSON.stringify({ version: 1, ...found }, null, 2) + "\n");
       if (deps.memory.get("monitorConfig")) deps.memory.update("monitorConfig", undefined);
+      deps.saved?.();
     } catch (error) { post({ message: `not saved: ${error.message}` }); }
   }
 
@@ -110,7 +125,7 @@ function open(context, plc, deps) {
     stop();
     url = from;
     post({ connecting: true });
-    const run = child = deps.start(["watch", "--source", url, "--root", plc.folder]);
+    const run = child = deps.start(["watch", "--source", url, "--root", plc.folder, "--write"]);
     readline.createInterface({ input: run.stdout }).on("line", line => {
       if (child !== run) return;  // a source left behind has nothing to say
       try { post(JSON.parse(line)); } catch { deps.output.appendLine(line); }
@@ -133,6 +148,8 @@ function open(context, plc, deps) {
     }
     if (connect ? child === undefined || now.url !== url : url && now.url !== url) start(now.url);
   }
+  panel.again = () => url && start(url);  // somebody else logged in: what may be changed here is asked anew
+  const declared = require("./sources").onChange(batch => batch.some(c => c.type && require("./project").inside(plc.folder, c.uri.fsPath)) && send({ names: true }));
   const heard = deps.sources.onChange(name => { if (name === undefined || name === plc.name) follow(name !== undefined); });
 
   const folder = () => vscode.Uri.file(path.dirname(file));
@@ -141,18 +158,27 @@ function open(context, plc, deps) {
   panel.webview.onDidReceiveMessage(async message => {
     if (message.ready) {
       post({ setup: { config: config() } });
+      panel.tellLoaded();
+      if (show) post({ show });
+      show = undefined;
       await follow(true);
     } else if (message.connect) {
-      if (message.address && message.address !== deps.sources.address(deps.plc)) {
+      if ("direct" in message) {
+        try { await deps.sources.useDirect(deps.plc, message.direct); } catch (error) { return post({ message: error.message }); }
+      } else if (message.address && message.address !== deps.sources.address(deps.plc)) {
         try { await deps.setAddress(message.address); } catch (error) { return post({ message: error.message }); }
       }
       await follow(true);
+    } else if (message.deploy) {
+      await vscode.commands.executeCommand("tiaScl.plcDeploy", deps.plc ? { plc: deps.plc.name } : undefined);  // it compares, and asks before it loads
     } else if (message.disconnect) {
       stop();
       post({ disconnected: true });
     } else if (message.kind) {
-      if (deps.sources.chosen(deps.plc) === message.kind) await follow(true);
-      else await deps.sources.choose(deps.plc, message.kind);  // every view of this PLC follows, this one too
+      if (message.kind === "bridge" && !deps.bridgeUrl()) return post({ message: "No bridge is set: TIA Portal panel, TIA PC, in the side bar." });
+      const kind = message.kind === "direct" && !deps.sources.direct(deps.plc) ? "simulation" : message.kind;
+      if (deps.sources.chosen(deps.plc) === kind) await follow(true);
+      else await deps.sources.choose(deps.plc, kind);  // every view of this PLC follows, this one too
     } else if (message.watch) {
       watched = message.watch;
       send({ watch: watched });
@@ -160,8 +186,9 @@ function open(context, plc, deps) {
       send({ write: message.write });
     } else if (message.browse) {
       send({ browse: true });
-    } else if (message.find) {
-      post({ found: (await deps.instances()).map(ip => ({ address: ip, label: "PLCSIM" })) });
+    } else if (message.scan) {
+      try { post({ found: await deps.scan(message.scan), of: message.scan }); }
+      catch (error) { post({ found: { found: [], note: error.message.split("\n")[0] }, of: message.scan }); }
     } else if (message.config) {
       keep(message.config);
     } else if (message.save) {
@@ -179,10 +206,12 @@ function open(context, plc, deps) {
       catch (error) { post({ message: `not loaded: ${error.message}` }); }
     }
   });
-  panel.onDidDispose(() => { closed = true; panels.delete(plc.name); heard.dispose(); stop(); });
+  panel.onDidDispose(() => { closed = true; panels.delete(plc.name); heard.dispose(); declared.dispose(); stop(); });
   panel.webview.html = PAGE(require("crypto").randomBytes(16).toString("base64"),
     name => panel.webview.asWebviewUri(vscode.Uri.joinPath(here, ...name.split("/"))).toString(), panel.webview.cspSource);
 }
+const loaded = () => [...panels.values()].forEach(panel => panel.tellLoaded());
+const again = () => [...panels.values()].forEach(panel => panel.again());
 const closeAll = () => [...panels.values()].forEach(panel => panel.dispose());
 
-module.exports = { open, closeAll, PAGE };
+module.exports = { open, kept, loaded, again, closeAll, PAGE };

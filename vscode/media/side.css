@@ -1,0 +1,44 @@
+:root { --ground: var(--vscode-sideBar-background, #f3f3f3); --good: var(--vscode-testing-iconPassed, #2a2); --bad: var(--vscode-testing-iconFailed, #c22); --wait: var(--vscode-problemsWarningIcon-foreground, #c90); }
+body { margin: 0; padding: 6px 6px 16px; font: var(--vscode-font-size, 13px) var(--vscode-font-family); color: var(--vscode-sideBar-foreground, var(--vscode-foreground)); background: var(--ground); user-select: none; }
+.panel { --tone: var(--vscode-charts-blue, #1a85ff); margin-bottom: 8px; border-radius: 5px; border: 1px solid color-mix(in srgb, var(--tone) 38%, transparent); background: color-mix(in srgb, var(--tone) 8%, var(--ground)); overflow: hidden; }
+.panel.verify { --tone: var(--vscode-charts-green, #388a34); } .panel.tia { --tone: var(--vscode-charts-purple, #652d90); } .panel.user { --tone: var(--vscode-terminal-ansiCyan, #0598bc); } .panel.plc { --tone: var(--vscode-charts-orange, #d18616); }
+.head { display: flex; align-items: center; min-height: 28px; padding: 0 6px 0 2px; font-weight: 600; background: color-mix(in srgb, var(--tone) 22%, var(--ground)); cursor: pointer; }
+.head .text { font-weight: 400; opacity: 1; }
+.row { display: flex; align-items: center; min-height: 23px; padding-right: 6px; cursor: pointer; }
+.row:hover { background: color-mix(in srgb, var(--tone) 18%, transparent); }
+.row:focus-visible, .head:focus-visible, .job button:focus-visible { outline: 1px solid var(--vscode-focusBorder, #06c); outline-offset: -1px; }
+.row.group { margin-top: 5px; border-top: 1px solid color-mix(in srgb, var(--tone) 30%, transparent); font-weight: 600; }
+.icon { font: 16px/1 codicon; width: 16px; margin-right: 5px; flex: none; text-align: center; }
+.fold { font: 14px/1 codicon; width: 16px; flex: none; opacity: .8; }
+.label { flex: none; max-width: 75%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .strong { font-weight: 600; }
+.text { margin-left: 7px; opacity: .72; font-size: .92em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.problems { font-size: .85em; margin-left: 6px; color: var(--wait); } .problems.bad { color: var(--bad); }
+.acts { display: none; flex: none; } .row:hover .acts, .row:focus-within .acts, .head:hover .acts, .head:focus-within .acts { display: flex; }
+.acts button, .menu button { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 3px; border-radius: 4px; }
+.acts button { font: 16px/1 codicon; } .acts button:hover { background: var(--vscode-toolbar-hoverBackground, #8883); }
+.flow { display: flex; align-items: stretch; gap: 3px; margin: 6px; font-size: .92em; text-align: center; }
+.flow b { padding: 4px 6px; border-radius: 4px; font-weight: 600; background: color-mix(in srgb, var(--tone) 24%, var(--ground)); align-self: center; }
+.flow span { flex: 1; display: flex; flex-direction: column; justify-content: center; line-height: 1.25; min-width: 0; } .flow i { font-style: normal; opacity: .8; }
+.good { color: var(--good); } .bad { color: var(--bad); } .wait { color: var(--wait); }
+.job { margin: 2px 6px 6px 26px; padding: 6px 8px; border-radius: 4px; border-left: 3px solid var(--mark); background: color-mix(in srgb, var(--mark) 11%, var(--vscode-editor-background, #fff)); cursor: default; line-height: 1.4; user-select: text; }
+.job.run { --mark: var(--vscode-progressBar-background, #0e70c0); } .job.wait { --mark: var(--wait); } .job.ok { --mark: var(--good); } .job.bad { --mark: var(--bad); } .job.off { --mark: #888; }
+.job.wait, .job.bad, .job.ok, .job.run, .job.off { color: inherit; }
+.job .line { display: flex; gap: 5px; } .job .line .icon { color: var(--mark); margin: 1px 0 0; } .job .said { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-line; } .job time { opacity: .7; font-size: .9em; white-space: nowrap; }
+.job .phases { display: flex; flex-wrap: wrap; gap: 2px 9px; margin-bottom: 4px; font-size: .92em; } .job .phases span { white-space: nowrap; } .job .phases .icon { font-size: 13px; width: 13px; margin-right: 2px; vertical-align: -2px; display: inline-block; }
+.phases .ok .icon { color: var(--good); } .phases .bad .icon { color: var(--bad); } .phases .bad { color: inherit; } .phases .now { font-weight: 600; } .phases .todo { opacity: .6; }
+.job .do { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+.job button, .start button { font: inherit; border: 0; border-radius: 3px; padding: 3px 9px; cursor: pointer; background: var(--vscode-button-secondaryBackground, #ddd); color: var(--vscode-button-secondaryForeground, #000); }
+.job button.primary, .start button { background: var(--vscode-button-background, #0e639c); color: var(--vscode-button-foreground, #fff); }
+.spin { animation: spin 1.2s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } } @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+.menu { position: fixed; z-index: 9; min-width: 190px; max-width: calc(100vw - 12px); max-height: calc(100vh - 12px); overflow: auto; padding: 4px; border-radius: 5px; background: var(--vscode-menu-background, #fff); color: var(--vscode-menu-foreground, #000); border: 1px solid var(--vscode-menu-border, #8886); box-shadow: 0 2px 8px #0005; }
+.menu button { display: block; width: 100%; text-align: left; padding: 4px 10px; } .menu button:hover, .menu button:focus { background: var(--vscode-menu-selectionBackground, #0060c0); color: var(--vscode-menu-selectionForeground, #fff); outline: none; }
+.menu hr { border: 0; border-top: 1px solid var(--vscode-menu-separatorBackground, #8884); margin: 4px 0; } .menu small { display: block; padding: 4px 10px 1px; opacity: .7; } .menu .sub { padding-left: 22px; }
+.start { padding: 8px 6px; line-height: 1.5; } .start button { display: block; width: 100%; padding: 6px; margin: 4px 0 12px; }
+body.vscode-high-contrast .panel, body.vscode-high-contrast-light .panel { background: var(--ground); border-color: var(--vscode-contrastBorder); } body.vscode-high-contrast .head, body.vscode-high-contrast-light .head { background: var(--ground); }
+.row.group .text { font-weight: 400; }
+
+.login { padding: 6px 10px 8px; display: grid; gap: 6px; } .login label { display: grid; gap: 2px; font-size: .92em; } .login label[hidden] { display: none; }
+.login input { font: inherit; font-size: 13px; padding: 4px 6px; min-width: 0; border-radius: 3px; border: 1px solid var(--vscode-input-border, #8886); background: var(--vscode-input-background, #fff); color: var(--vscode-input-foreground, #000); }
+.login input:focus { outline: 1px solid var(--vscode-focusBorder, #06c); outline-offset: -1px; }
+.login button { font: inherit; border: 0; border-radius: 3px; padding: 5px 9px; cursor: pointer; background: var(--vscode-button-background, #0e639c); color: var(--vscode-button-foreground, #fff); } .login button:disabled { opacity: .6; }
+.login .note { font-size: .92em; } .login .note:empty, .login .bad:empty { display: none; }

@@ -200,6 +200,14 @@ class MonitorTests(unittest.TestCase):
             writer.join(10)
             self.assertIn("written", outcome)
             self.assertEqual(601, self.link.values['"Cmd".setpoint'])
+            self.assertEqual({"id": approval["id"], "allowed": True}, {k: v for k, v in self.wait_for(messages, "gone").items() if k != "by"})
+            # one that is answered at the TIA PC: the editor hears that it no longer waits, and how it ended
+            waiting = threading.Thread(target=write)
+            waiting.start()
+            second = self.wait_for(messages, "approval")
+            self.board._decide(self.board.pending[second["id"]], None, "the PC")
+            self.assertEqual({"id": second["id"], "allowed": False, "by": "the PC"}, self.wait_for(messages, "gone"))
+            waiting.join(10)
         finally:
             stop.set()
             lines.put("")
@@ -228,7 +236,7 @@ class WindowProcessTests(unittest.TestCase):
         return DesktopApprover([sys.executable, "-c", code])
 
     def test_allow_comes_back_from_the_window(self):
-        code = "import json,sys; asked=json.load(sys.stdin); print(json.dumps({'allow': asked['request']['address'] == '10.0.0.1'}))"
+        code = "import json,sys; asked=json.loads(sys.stdin.readline()); print(json.dumps({'allow': asked['request']['address'] == '10.0.0.1'}))"
         self.assertTrue(self.approver(code).ask({"address": "10.0.0.1"}, timeout=10)["allow"])
 
     def test_deny_and_a_closed_window_deny(self):
@@ -246,6 +254,44 @@ class WindowProcessTests(unittest.TestCase):
                                                               answered=lambda: time.monotonic() - started > 0.5)
         self.assertLess(time.monotonic() - started, 5)
 
+    def test_the_window_closes_itself_when_it_is_answered_elsewhere(self):
+        """The real script, with a stand-in for Tk: the end of stdin closes the window, without a kill."""
+        import subprocess
+        import sys
+        import tempfile
+        import time
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "tkinter.py").write_text(
+                "import time\n"
+                "class Any:\n"
+                "    def __init__(self, *a, **k): self.todo, self.open = [], True\n"
+                "    def __getattr__(self, name): return lambda *a, **k: None\n"
+                "    def after(self, ms, run): self.todo.append((time.monotonic() + ms / 1000, run))\n"
+                "    def destroy(self): self.open = False\n"
+                "    def get(self): return False\n"
+                "    def mainloop(self):\n"
+                "        while self.open:\n"
+                "            due = [t for t in self.todo if t[0] <= time.monotonic()]\n"
+                "            self.todo = [t for t in self.todo if t not in due]\n"
+                "            [run() for _, run in due]\n"
+                "            time.sleep(0.02)\n"
+                "Tk = Label = Text = BooleanVar = Checkbutton = Frame = Button = Any\n")
+            script = Path(__file__).with_name("bridge") / "approve_window.py"
+            child = subprocess.Popen([sys.executable, "-c", f"import sys, runpy; sys.path.insert(0, {folder!r}); runpy.run_path({str(script)!r}, run_name='__main__')"],
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            try:
+                child.stdin.write('{"request": {"address": "10.0.0.1", "action": "download"}, "timeout": 60}\n')
+                child.stdin.flush()
+                time.sleep(1)
+                self.assertIsNone(child.poll())  # open while nobody answered
+                child.stdin.close()
+                self.assertEqual(0, child.wait(5))
+                self.assertIn('"allow": false', child.stdout.read())
+            finally:
+                child.kill()
+                child.stdout.close()
+
     def test_a_window_that_cannot_open_is_an_error_not_a_crash(self):
         with self.assertRaises(RuntimeError):
             self.approver("import sys; sys.exit('no display')").ask({"address": "x"}, timeout=10)
@@ -256,7 +302,7 @@ class WindowProcessTests(unittest.TestCase):
         source = (Path(__file__).with_name("bridge") / "approve_window.py").read_text()
         tree = ast.parse(source)
         imported = {n.names[0].name.split(".")[0] for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom)) and n.names}
-        self.assertLessEqual(imported, {"json", "sys", "tkinter"})  # standard library only: it runs with -I
+        self.assertLessEqual(imported, {"json", "sys", "threading", "tkinter"})  # standard library only: it runs with -I
 
 
 if __name__ == "__main__":

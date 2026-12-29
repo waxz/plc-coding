@@ -123,7 +123,6 @@ class ServiceTests(unittest.TestCase):
         person, link = Person(allow=False), FakeLink({'"Rig".speed': 600})
         service = self.service(person, link)
         found = service.connect("opcua", "192.168.0.50")
-        self.assertEqual("real", found["kind"])
         self.assertEqual({'"Rig".speed': 600}, service.read(found["id"], ['"Rig".speed']))
         with self.assertRaises(Denied):
             service.write(found["id"], {'"Cmd".start': True})
@@ -147,10 +146,9 @@ class ServiceTests(unittest.TestCase):
         service = PlcService(Targets(lambda: SIM, loopback_isolated=lambda a: True, route=lambda a: "Loopback"), person,
                              opener=lambda p, a, o: link, poll=0.001)  # confirm="all" is the default
         found = service.connect("opcua", "192.168.0.1")
-        self.assertEqual(("plcsim", True), (found["kind"], service.needs_person(found["kind"])))
         with self.assertRaises(Denied):
             service.write(found["id"], {'"Cmd".setpoint': 601})
-        self.assertEqual("PLCSIM simulator", person.asked[0]["target"])
+        self.assertIn("not checked", person.asked[0]["target"])
         with self.assertRaises(Denied):
             service.run(found["id"], 'set "Cmd".start = true')
         with self.assertRaises(Denied):
@@ -218,7 +216,24 @@ class ServiceTests(unittest.TestCase):
             with self.assertRaises(ValueError, msg=url):
                 service.connect("opcua", "192.168.0.1", url=url)
         self.assertEqual([], opened)
-        self.assertEqual("plcsim", service.connect("opcua", "192.168.0.1", url="opc.tcp://192.168.0.1:4840/x")["kind"])
+        key = service.connect("opcua", "192.168.0.1", url="opc.tcp://192.168.0.1:4840/x")["id"]
+        self.assertEqual("plcsim", service.kind_of(key, look=True))
+
+    def test_connecting_and_reading_do_not_look_up_what_the_address_is(self):
+        looked = []
+        class Slow(Targets):
+            def kind(self, address, interface=None):
+                looked.append(address)
+                return "plcsim"
+        for confirm, times in (("all", 0), ("real", 1)):  # "all" asks whatever it is; "real" has to know, once
+            looked.clear()
+            service = PlcService(Slow(lambda: SIM), Person(), opener=lambda p, a, o: FakeLink({"x": 1}), confirm=confirm)
+            key = service.connect("opcua", "192.168.0.1")["id"]
+            self.assertEqual({"values": {"x": 1}, "errors": {}}, service.read(key, ["x"], each=True))
+            self.assertEqual([], looked)
+            service.write(key, {"x": 2})
+            service.write(key, {"x": 3})
+            self.assertEqual(times, len(looked))
 
     def test_script_syntax_errors_say_the_line(self):
         with self.assertRaises(ValueError) as raised:
@@ -255,6 +270,10 @@ class OpcUaTests(unittest.TestCase):
         link = OpcUaLink("127.0.0.1", port=self.port)
         try:
             self.assertEqual({'"Data".speed': 0, '"Data".run': False}, link.read(['"Data".speed', '"Data".run']))
+            values, errors = link.read_each(['"Data".speed', '"Gone".x', "not a name"])
+            self.assertEqual({'"Data".speed': 0}, values)
+            self.assertIn("BadNodeIdUnknown", errors['"Gone".x'])
+            self.assertIn("not a name", errors)
             link.write({'"Data".speed': "42", '"Data".run': "true", '"Data".level': 2})
             values = link.read(['"Data".speed', '"Data".run', '"Data".level'])
             self.assertEqual((42, True, 2.0), (values['"Data".speed'], values['"Data".run'], values['"Data".level']))
@@ -323,7 +342,7 @@ class OverTheBridgeTests(unittest.TestCase):
         with HttpTia(self.start(), token=self.token, poll=1) as tia:
             self.assertEqual(SIM, tia.plc_instances())
             with tia.connect_plc("opcua", "192.168.0.1") as plc:
-                self.assertEqual("plcsim", plc.kind)
+                self.assertEqual("not checked", plc.kind)
                 self.assertEqual({'"Rig".speed': 600}, plc.read('"Rig".speed'))
                 plc.write({'"Cmd".start': True})
                 self.assertTrue(plc.run('expect "Rig".speed ~ 600 +- 1')["passed"])

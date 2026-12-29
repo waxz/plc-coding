@@ -29,7 +29,7 @@ class Online(unittest.TestCase):
             self.assertIn(name, names)
 
     def test_a_condition_of_several_parts(self):
-        text = 'ORGANIZATION_BLOCK "T"\nBEGIN\n IF NOT "Cmd".stop AND ("Cmd".setpoint > 10) THEN\n END_IF;\nEND_ORGANIZATION_BLOCK\n'
+        text = 'ORGANIZATION_BLOCK "T" { S7_Optimized_Access := \'TRUE\' }\nBEGIN\n IF NOT "Cmd".stop AND ("Cmd".setpoint > 10) THEN\n END_IF;\nEND_ORGANIZATION_BLOCK\n'
         tree = self.source("T.scl", text)["conditions"][0]["tree"]
         self.assertEqual(tree, ["AND", ["NOT", ["VAR", '"Cmd"."stop"']], [">", ["VAR", '"Cmd"."setpoint"'], ["LIT", 10.0]]])
 

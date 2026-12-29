@@ -44,6 +44,22 @@ def read(text):
     return {k: "".join(c for c in str(said[k]) if c.isprintable())[:80] for k in FIELDS if said.get(k)}
 
 
+class Asker(str):
+    """Who asks for a change, as text for the person who confirms it, and where that person is asked: user is proven by
+    the login; window is the id of the editor's window that asked, "" for a script (only for showing); real: whether the user's
+    role covers real PLCs."""
+
+    def __new__(cls, text, user="", window="", real=False):
+        made = super().__new__(cls, text)
+        made.user, made.window, made.real = user or "", window or "", real
+        return made
+
+
+def is_editor(who):
+    """Whether it is a window of the editor: one that shows confirmations."""
+    return str(who.get("program", "")).startswith("PLC Proof") and bool(who.get("id"))
+
+
 def describe(who):
     """'PLC Proof 0.46.0 #3fa1c2 on TIA-PC (bridge-test), user anna'"""
     text = who.get("program") or "an older program that does not say its name"

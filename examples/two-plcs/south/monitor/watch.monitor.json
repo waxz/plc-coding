@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "span": 60,
+  "tables": [
+    {
+      "name": "Compressor",
+      "rows": [
+        {
+          "name": "\"Cmd\".run",
+          "format": "Auto"
+        },
+        {
+          "name": "\"Level\".value",
+          "format": "Auto"
+        },
+        {
+          "name": "\"Compressor_DB\".motor",
+          "format": "Auto"
+        },
+        {
+          "name": "\"Compressor_DB\".step",
+          "format": "Auto"
+        },
+        {
+          "name": "\"Compressor_DB\".cycles",
+          "format": "Auto"
+        },
+        {
+          "name": "\"Status\".relief",
+          "format": "Auto"
+        }
+      ]
+    }
+  ],
+  "trends": [
+    {
+      "name": "Pressure",
+      "variables": [
+        "\"Level\".value"
+      ]
+    },
+    {
+      "name": "Relief",
+      "variables": [
+        "\"Status\".relief",
+        "\"Compressor_DB\".motor"
+      ]
+    }
+  ]
+}

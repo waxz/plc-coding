@@ -182,7 +182,7 @@ VAR
 END_VAR
 BEGIN
 END_DATA_BLOCK
-""", Main__scl=f"""ORGANIZATION_BLOCK "Main"
+""", Main__scl=f"""ORGANIZATION_BLOCK "Main" {{ S7_Optimized_Access := \'TRUE\' }}
 BEGIN
   "D".taken := "{name}_FromBytes"(start := "D".start, length := "D".length, little := "D".little, value := "D".x, buffer := "D".rx);
   "D".written := "{name}_ToBytes"(start := "D".start, little := "D".little, value := "D".x, buffer := "D".tx);
@@ -242,7 +242,7 @@ VAR
 END_VAR
 BEGIN
 END_DATA_BLOCK
-""", "P_DB__db": 'DATA_BLOCK "P_DB"\n"Tcp_Parser"\nBEGIN\nEND_DATA_BLOCK\n', "Main__scl": """ORGANIZATION_BLOCK "Main"
+""", "P_DB__db": 'DATA_BLOCK "P_DB"\n"Tcp_Parser"\nBEGIN\nEND_DATA_BLOCK\n', "Main__scl": """ORGANIZATION_BLOCK "Main" { S7_Optimized_Access := \'TRUE\' }
 VAR_TEMP
   okay : Bool;
 END_VAR

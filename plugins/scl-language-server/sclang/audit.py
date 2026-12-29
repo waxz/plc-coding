@@ -91,16 +91,20 @@ def audit(roots):
             count += 1
             declared = [("tag", name, line, 1) for name, line in tag_names(path)]
             lines = dict(tag_names(path))
+            symbols = workspace.symbols(path)
             for name, (type_name, address) in table_tags(path).items():
                 where, problem = addresses.read(address)
                 line = lines.get(name, 1)
+                unknown = addresses.type_problem(type_name, symbols)
+                if unknown:
+                    findings.append({"file": str(path), "line": line, "column": 1, "severity": unknown[0], "message": f'"{name}": {unknown[1]}'})
                 if problem:
                     findings.append({"file": str(path), "line": line, "column": 1, "severity": "error",
                                      "message": f'"{name}": {problem}'})
                     continue
                 if where is None:
                     continue
-                wrong = addresses.fits(type_name, where)
+                wrong = addresses.fits(type_name, where) or addresses.misplaced(type_name, where)
                 if wrong:
                     findings.append({"file": str(path), "line": line, "column": 1, "severity": "error",
                                      "message": f'"{name}" ({address}): {wrong}'})

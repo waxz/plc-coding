@@ -101,7 +101,7 @@ class Dependents(unittest.TestCase):
 
     def test_a_call_through_an_instance_db_that_does_not_name_the_fb(self):
         self.write(M1_db='DATA_BLOCK "M1"\nNON_RETAIN\n"Motor"\nBEGIN\nEND_DATA_BLOCK\n',
-                   Main_scl='ORGANIZATION_BLOCK "Main"\nBEGIN\n   "M1"(start := "Start");\nEND_ORGANIZATION_BLOCK\n',
+                   Main_scl='ORGANIZATION_BLOCK "Main" { S7_Optimized_Access := \'TRUE\' }\nBEGIN\n   "M1"(start := "Start");\nEND_ORGANIZATION_BLOCK\n',
                    Else_scl='FUNCTION "M1x" : Void\nBEGIN\nEND_FUNCTION\n')
         self.edit("Motor.scl", self.FB)
         published = self.edit("Motor.scl", self.FB.replace("start : Bool", "run : Bool"), how="didChange")
@@ -111,7 +111,7 @@ class Dependents(unittest.TestCase):
     def test_an_instance_db_exported_as_xml(self):
         self.write(M1_xml='<?xml version="1.0" encoding="utf-8"?><Document><SW.Blocks.InstanceDB ID="0"><AttributeList>'
                           '<InstanceOfName>Motor</InstanceOfName><Name>M1</Name></AttributeList></SW.Blocks.InstanceDB></Document>',
-                   Main_scl='ORGANIZATION_BLOCK "Main"\nBEGIN\n   "M1"(start := "Start");\nEND_ORGANIZATION_BLOCK\n')
+                   Main_scl='ORGANIZATION_BLOCK "Main" { S7_Optimized_Access := \'TRUE\' }\nBEGIN\n   "M1"(start := "Start");\nEND_ORGANIZATION_BLOCK\n')
         self.edit("Motor.scl", self.FB)
         published = self.edit("Motor.scl", self.FB.replace("start : Bool", "run : Bool"), how="didChange")
         self.assertTrue(any("no parameter start" in m for m in published.get(self.uri("Main.scl"), [])), published)
@@ -150,6 +150,114 @@ class Dependents(unittest.TestCase):
                             "params": {"textDocument": {"uri": self.uri("Telegram.udt")}, "text": changed}})
         published = self.sent()
         self.assertTrue(any("no member cmd" in m for m in published[self.uri("User.scl")]), published)
+
+
+class Editor(Dependents):
+    """An editor that says when the typing pauses and which files changed: all it has open counts at once. What
+    Dependents asks stays true for it once the pause is said."""
+
+    def setUp(self):
+        super().setUp()
+        self.server.handle({"id": 2, "method": "initialize", "params": {
+            "rootUri": self.root.as_uri(), "initializationOptions": {"settles": True}}})
+
+    def edit(self, name, text, how="didOpen"):
+        published = super().edit(name, text, how)
+        self.server.handle({"method": "sclang/settled", "params": {}})
+        return {**published, **self.sent()}
+
+    def type(self, name, text, opened=True):
+        if not (self.root / name).exists():
+            (self.root / name).write_text(text, encoding="utf-8")
+        self.server.handle({"method": "textDocument/didChange" if opened else "textDocument/didOpen", "params": {
+            "textDocument": {"uri": self.uri(name), "text": text}, "contentChanges": [{"text": text}]}})
+
+    def pause(self):
+        self.server.handle({"method": "sclang/settled", "params": {}})
+        return self.sent()
+
+    def disk(self, name, text):
+        path = self.root / name
+        kind = 2 if path.exists() else 1
+        if text is None:
+            path.unlink()
+        else:
+            path.write_text(text, encoding="utf-8")
+        self.server.handle({"method": "workspace/didChangeWatchedFiles", "params": {"changes": [
+            {"uri": path.resolve().as_uri(), "type": 3 if text is None else kind}]}})
+        return self.sent()
+
+    def test_several_new_files_at_once(self):  # as after a pull: checking the first one reads the others already
+        self.edit("Many.scl", 'FUNCTION "Many" : Void\nVAR_TEMP\n   a : "New_A";\nEND_VAR\nBEGIN\n   "New_C"();\nEND_FUNCTION\n')
+        (self.root / "New_A.udt").write_text('TYPE "New_A"\nSTRUCT\n   x : Int;\nEND_STRUCT;\nEND_TYPE\n', encoding="utf-8")
+        (self.root / "New_B.scl").write_text('FUNCTION "New_B" : Void\nBEGIN\n   "Nowhere"();\nEND_FUNCTION\n', encoding="utf-8")
+        (self.root / "New_C.scl").write_text('FUNCTION "New_C" : Void\nBEGIN\nEND_FUNCTION\n', encoding="utf-8")
+        self.server.handle({"method": "workspace/didChangeWatchedFiles", "params": {"changes": [
+            {"uri": self.uri(name), "type": 1} for name in ("New_B.scl", "New_A.udt", "New_C.scl")]}})
+        self.assertEqual([], [m for m in self.sent()[self.uri("Many.scl")] if "project" in m])
+
+    def test_an_unsaved_change_waits_for_the_save(self):  # not here: it shows when the typing pauses
+        self.type("Telegram.udt", UDT, opened=False)
+        self.sent()
+        self.type("Telegram.udt", UDT.replace("cmd : Int", "command : Int"))
+        self.assertEqual([self.uri("Telegram.udt")], list(self.sent()))
+        self.assertTrue(any("no member cmd" in m for m in self.pause()[self.uri("User.scl")]))
+        self.assertEqual({}, self.pause())  # nothing new
+        # closed without saving: the disk's text counts again
+        self.server.handle({"method": "textDocument/didClose", "params": {"textDocument": {"uri": self.uri("Telegram.udt")}}})
+        self.assertEqual([], self.sent()[self.uri("User.scl")])
+
+    def test_a_type_made_and_deleted_on_the_disk(self):
+        user = USER.replace('"Telegram"', '"Fresh"')
+        self.type("User.scl", user, opened=False)
+        self.assertTrue(any("Fresh" in m for m in self.sent()[self.uri("User.scl")]))
+        self.assertEqual([], self.disk("Fresh.udt", UDT.replace("Telegram", "Fresh"))[self.uri("User.scl")])
+        self.assertTrue(any("Fresh" in m for m in self.disk("Fresh.udt", None)[self.uri("User.scl")]))
+
+    def test_a_folder_deleted_with_its_files(self):
+        (self.root / "types").mkdir()
+        self.type("User.scl", USER.replace('"Telegram"', '"Fresh"'), opened=False)
+        self.disk("types/Fresh.udt", UDT.replace("Telegram", "Fresh"))
+        shutil.rmtree(self.root / "types")
+        self.server.handle({"method": "workspace/didChangeWatchedFiles", "params": {"changes": [{"uri": self.uri("types"), "type": 3}]}})
+        self.assertTrue(any("Fresh" in m for m in self.sent()[self.uri("User.scl")]))
+
+    def test_a_block_and_a_tag_written_by_another_program(self):
+        caller = 'FUNCTION "Caller" : Void\nBEGIN\n   "Made"(on := "Lamp");\nEND_FUNCTION\n'
+        self.type("Caller.scl", caller, opened=False)
+        self.assertEqual(2, len(self.sent()[self.uri("Caller.scl")]))
+        block = 'FUNCTION "Made" : Void\nVAR_INPUT\n   on : Bool;\nEND_VAR\nBEGIN\nEND_FUNCTION\n'
+        self.assertEqual(1, len(self.disk("Made.scl", block)[self.uri("Caller.scl")]))
+        self.assertEqual([], self.disk("IO.xml", TAGS.replace("Start", "Lamp"))[self.uri("Caller.scl")])
+
+    def test_a_tag_of_a_plc_data_type_and_its_missing_quotes(self):
+        plain = TAGS.replace("<DataTypeName>Bool", "<DataTypeName>Telegram")
+        self.disk("IO.xml", plain)
+        self.type("IO.xml", plain, opened=False)
+        self.assertTrue(any("in quotes" in m for m in self.sent()[self.uri("IO.xml")]))
+        reader = 'FUNCTION "Reader" : Int\nBEGIN\n   #Reader := "Start".cmd;\nEND_FUNCTION\n'
+        self.type("Reader.scl", reader, opened=False)
+        self.assertEqual([], self.sent()[self.uri("Reader.scl")])
+        self.type("Reader.scl", reader.replace("cmd", "cnd"))
+        self.assertTrue(any("no member cnd" in m for m in self.sent()[self.uri("Reader.scl")]))
+
+    def test_a_number_added_to_a_whole_structure(self):
+        self.disk("IO.xml", TAGS.replace("<DataTypeName>Bool", '<DataTypeName>"Telegram"'))
+        def said(line):
+            self.type("Sum.scl", f'FUNCTION "Sum" : Void\nBEGIN\n   {line}\nEND_FUNCTION\n')
+            return self.sent()[self.uri("Sum.scl")]
+        for line in ("Start := Start +0.1;", '"Start" := 1;', '"Start".speed := "Start";'):
+            self.assertEqual(1, len(said(line)), line)
+            self.assertIn(".cmd, .speed", said(line)[0])
+        for line in ('"Start".speed := "Start".speed + 0.1;', '"Start" := "Start";'):
+            self.assertEqual([], said(line), line)
+
+    def test_a_tag_table_in_the_middle_of_an_edit_keeps_its_tags(self):
+        self.type("Reader.scl", 'FUNCTION "Reader" : Bool\nBEGIN\n   #Reader := "Start";\nEND_FUNCTION\n', opened=False)
+        self.type("IO.xml", TAGS, opened=False)
+        self.sent()
+        self.type("IO.xml", TAGS[:-20])
+        self.assertFalse(self.pause().get(self.uri("Reader.scl")))
 
 
 if __name__ == "__main__":

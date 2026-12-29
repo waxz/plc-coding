@@ -24,6 +24,8 @@ On Windows:
 powershell -ExecutionPolicy Bypass -File scripts\install-extension.ps1
 ```
 
+**Users and licenses:** the [login server](login-server/README.md), for Cloudflare Workers or Pages, with an admin page, decides who may use the extension and until when. It is optional.
+
 **Log in to the bridge** (once, when the extension uses one): add yourself on the TIA PC with `.\scripts\bridge-user.ps1 add <name> engineer` ([what each role may do](vscode/README.md#who-may-do-what), and [who did what](vscode/README.md#who-did-what)), then click the **Login** row under **TIA PC** in the extension's side bar and type the name and password. Or use the bridge's token: `Get-Content $env:LOCALAPPDATA\plc-coding\bridge.token | Set-Clipboard` copies it on the TIA PC. [Login settings](vscode/README.md#log-in-to-the-bridge-the-token).
 
 **`tia.exe` and the HTTP bridge** (on the Windows PC with TIA Portal V21; [requirements and options](workbench/README.md#build)):
@@ -60,6 +62,7 @@ git pull; cd workbench; .\build-windows.ps1 -SkipTests; .\remote\start-bridge.ps
 | `-Downloads` | allows downloads; each one to a PLC or PLCSIM still waits for a person |
 | `-RemoteApproval totp` | that person may also allow from the editor, with the code from an authenticator app |
 | `-Confirm all` | PLCSIM is confirmed like a real PLC (the default) |
+| `-OpcUaWrites auto` | no OPC UA write is confirmed by anybody, at real PLCs either. Without it each user can switch that for the own login, in the editor, confirmed once |
 
 | Script in [`scripts/`](scripts/) | Does |
 |---|---|
@@ -101,6 +104,8 @@ The reports were exported from editable documents. Diagrams are kept as text, an
 | **PLCSIM Advanced** instance on the TIA PC | yes | the same as a real PLC (bridge default `--confirm all`); with `--confirm real`, without asking | the same; downloads need the bridge started with `--downloads` |
 
 PLCSIM is treated like a real PLC by default, so tests behave as they would on the machine. A real PLC kept in the lab for testing is simply a real PLC.
+
+Connecting and reading do not check whether an address is a simulator: that took Windows about 5 seconds each time. It is looked up only for a download, and for a write with `--confirm real` or by a user with the role `engineer`.
 
 A person confirms in a window on the Windows PC's own screen. It shows exactly what will run: each tag with its current and new value, every write of a script, or the project, PLC, address and complete tia-cli command of a download. **Allow** or **Deny**: Deny has the focus, and Esc, closing the window, or no answer within 5 minutes all refuse. The confirmation cannot be given over the bridge, so neither a remote client nor an AI assistant can approve its own request. For writes, the person may allow a single write or all writes on that connection for 10 minutes.
 

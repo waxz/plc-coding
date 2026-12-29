@@ -1,0 +1,9 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>PLC Proof login server</title>
+<link rel="stylesheet" href="/style.css"></head><body class="home">
+<header><h1>PLC Proof login server</h1><button id="open" class="main" hidden>Log in</button><a id="admin" class="button" href="/admin/" hidden>Manage users</a><button id="leave" hidden>Log out</button></header>
+<div id="enter" class="card" hidden><h2>Log in</h2><form><label>User name<input id="user" autocomplete="username" spellcheck="false" autocapitalize="none" required maxlength="60"></label><label>Password<input id="password" type="password" autocomplete="current-password" required maxlength="200"></label><button class="main">Log in</button><div id="refused" class="badly" role="alert"></div></form></div>
+<div id="account" class="card" hidden><h2 id="who"></h2><dl><dt>License until</dt><dd id="until"></dd><dt>Logged in</dt><dd id="place"></dd></dl>
+<h2>Change the password</h2><form><input id="name" autocomplete="username" hidden><label>New password<input id="new" type="password" autocomplete="new-password" required minlength="12" maxlength="200"></label><label>The same again<input id="again" type="password" autocomplete="new-password" required maxlength="200"></label><button class="main">Change</button><div id="said" role="status"></div></form></div>
+<p>To use the extension, open the <b>User</b> panel of the PLC Proof side bar in the editor and log in there. You can be logged in in one editor at a time.</p>
+<p>No account, a lost password, or a license that ended? Ask your administrator.</p>
+<script src="/home.js"></script></body></html>

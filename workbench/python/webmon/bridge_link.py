@@ -63,7 +63,7 @@ class BridgeS7Link:
         self.plc.write({found: value})
 
     def cpu(self):
-        return {"state": "?", "type": f"{self.plc.kind} PLC at {self.plc.address}, through the bridge"}
+        return {"state": "?", "type": f"PLC at {self.plc.address}, through the bridge"}
 
     def close(self):
         try:

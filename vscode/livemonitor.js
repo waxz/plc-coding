@@ -4,6 +4,8 @@
 // at the address the project file gives it, from the PLC through the bridge. That PLC's Monitor page shares the choice. It only reads.
 "use strict";
 const vscode = require("vscode");
+const { endpoint } = require("./media/monitor-types");
+const failures = require("./failures");
 const readline = require("readline");
 const types = require("./media/monitor-types");
 
@@ -64,21 +66,45 @@ class Sources {
     await this.deps.memory.update("editorSource", { ...this.deps.memory.get("editorSource"), [plc?.name || ""]: kind });
     if (was !== kind) this.changed(plc?.name || "");
   }
+  // the address that is read directly, without the bridge; "": this PLC's simulation
+  direct(plc) { return (this.deps.memory.get("directAddress") || {})[plc?.name || ""] || ""; }
+  // Direct IP with what was typed or picked: the simulation's own address, or nothing, is the simulation
+  async useDirect(plc, typed) {
+    const { text, url, error } = endpoint(typed), simulation = endpoint((await this.current(plc, "simulation")).url).url;
+    if (error && String(typed || "").trim()) throw new Error(error);
+    const address = error || url === simulation ? "" : text, was = this.direct(plc), kind = address ? "direct" : "simulation";
+    await this.deps.memory.update("directAddress", { ...this.deps.memory.get("directAddress"), [plc?.name || ""]: address });
+    if ((this.chosen(plc) || "simulation") !== kind) await this.choose(plc, kind); else if (was !== address) this.changed(plc?.name || "");
+  }
   // one PLC without an address of its own: the online target chosen in the side bar
   address(plc) {
     const now = this.deps.plcs().find(p => p.name === plc?.name) || plc;  // the project file may say another one since
     return now?.address || (this.deps.plcs().length < 2 ? this.deps.target() : "") || "";
   }
-  // what the ladder view and the status bar offer, without asking: {plc, address, kind, bridge: is one set}
+  // what the ladder view and the status bar show, without asking: {plc, address, kind, bridge: is one set}
+  // kind: "simulation" and "direct" are both Direct IP; "bridge" is Over Bridge
   about(file, plc = this.deps.plcOf(file)) {
-    return { plc: plc?.name || "", address: this.address(plc), kind: this.chosen(plc) || "simulation", bridge: !!this.deps.bridgeUrl() };
+    const bridge = !!this.deps.bridgeUrl(), chosen = this.chosen(plc) || "simulation", kind = chosen === "bridge" && !bridge ? "direct" : chosen;
+    return { plc: plc?.name || "", address: chosen === "direct" ? this.direct(plc) : this.address(plc), kind, bridge };
   }
   // {plc, kind, url, label} as chosen, without asking; undefined: through the bridge, and no address is known
   async current(plc, kind = this.chosen(plc) || "simulation") {
     const name = plc?.name ? `${plc.name} ` : "";
     if (kind === "simulation") return { plc, kind, url: await this.deps.simulation(plc && require("path").join(plc.folder, "x")), label: `${name}simulation` };
+    if (kind === "direct" && this.direct(plc)) {
+      const { url } = endpoint(this.direct(plc));
+      return { plc, kind, url, label: `${name}${this.direct(plc)} directly` };
+    }
     const address = this.address(plc), bridge = this.deps.bridgeUrl();
     return address ? { plc, kind, url: bridge ? `bridge:${address}` : `opc.tcp://${address}:4840`, label: `${name}${address} ${bridge ? "through the bridge" : "directly"}` } : undefined;
+  }
+  // for a list to pick from
+  offers(plc) {
+    const address = this.address(plc), direct = this.direct(plc);
+    return [{ label: "Direct IP", description: "the simulation on this machine", kind: "simulation" },
+      ...(direct ? [{ label: "Direct IP", description: `${direct}, read from this machine`, kind: "direct" }] : []),
+      ...(this.deps.bridgeUrl() ? [{ label: "Over Bridge", description: `${address || "asks for the address"}: the PLC or PLCSIM at the TIA PC`, kind: "bridge" }]
+        : address && address !== direct ? [{ label: "Direct IP", description: `${address}, the PLC's address`, kind: "bridge" }] : [])];
   }
   // the same for a file; asks for what is not known (once for each PLC), undefined when that is cancelled
   async resolve(file, wanted, plc = this.deps.plcOf(file)) {
@@ -87,11 +113,10 @@ class Sources {
         { title: "Several PLCs share this file. Monitor it in which one?" }))?.plc;
       if (!plc) return;
     }
-    const name = plc?.name || "the PLC", through = this.deps.bridgeUrl() ? "through the bridge" : "directly";
-    let kind = wanted || this.chosen(plc);
+    const name = plc?.name || "the PLC";
+    let kind = wanted === "direct" && !this.direct(plc) ? "simulation" : wanted || this.chosen(plc);  // the button Direct IP
     if (!kind && this.address(plc)) {
-      kind = (await vscode.window.showQuickPick([{ label: "Simulation", description: "PLC Proof on this machine", kind: "simulation" },
-        { label: this.deps.bridgeUrl() ? "Bridge" : "PLC", description: `${this.address(plc)} ${through}: the PLC or PLCSIM`, kind: "bridge" }],
+      kind = (await vscode.window.showQuickPick(this.offers(plc),
         { title: `Monitor ${name} from`, placeHolder: "Remembered for this PLC; the status bar changes it" }))?.kind;
       if (!kind) return;
     }
@@ -150,8 +175,7 @@ function register(context, deps) {
     const entry = watched.get(editor.document.uri.fsPath);
     if (!entry || entry.kind !== "scl") return editor.setDecorations(colour, []);
     const texts = entry.link.why ? {} : lineTexts(entry.plan, entry.link.values);
-    const widths = Object.keys(texts).map(n => n <= editor.document.lineCount ? editor.document.lineAt(n - 1).text.length : 0);
-    const column = Math.min(100, Math.max(40, ...widths) + 3);
+    const column = 20;  // right behind the text, so that they are seen in a narrow editor too
     editor.setDecorations(colour, Object.entries(texts).filter(([n]) => n <= editor.document.lineCount).map(([n, text]) => {
       const line = editor.document.lineAt(n - 1), off = text.startsWith("▶ FALSE");
       return { range: new vscode.Range(line.range.end, line.range.end), renderOptions: { after: {
@@ -227,17 +251,15 @@ function register(context, deps) {
     paint();
   }
   context.subscriptions.push(deps.sources.onChange(follow));
-  // "simulation" or "bridge", for the file's PLC and every view of it
+  // "simulation", "direct" or "bridge", for the file's PLC and every view of it
   const setSource = (uri, kind) => deps.sources.resolve(uri.fsPath, kind, watched.get(uri.fsPath)?.link.plc);
 
   async function chooseSource() {
     const entry = current();
     if (!entry) return;
-    const { plc, address, bridge } = deps.sources.about(entry.uri.fsPath, entry.link.plc);
-    const mark = kind => entry.link.kind === kind ? "$(check) " : "";
+    const { plc } = deps.sources.about(entry.uri.fsPath, entry.link.plc);
     const picked = await vscode.window.showQuickPick([
-      { label: `${mark("simulation")}Simulation`, description: "PLC Proof on this machine", kind: "simulation" },
-      { label: `${mark("bridge")}${bridge ? "Bridge" : "PLC"}`, description: `${address || "asks for the address"}: the PLC or PLCSIM, read only`, kind: "bridge" },
+      ...deps.sources.offers(entry.link.plc).map(o => ({ ...o, label: `${entry.link.kind === o.kind ? "$(check) " : ""}${o.label}` })),
       { label: "$(debug-stop) Stop monitoring" }], { title: `Monitor ${plc || "the PLC"} from` });
     if (!picked) return;
     return picked.kind ? setSource(entry.uri, picked.kind) : stop();
@@ -280,7 +302,6 @@ function register(context, deps) {
     return plan;
   }
 
-  let timer;
   context.subscriptions.push(
     vscode.window.onDidChangeActiveTextEditor(showStatus),
     vscode.window.onDidChangeVisibleTextEditors(() => vscode.window.visibleTextEditors.forEach(paintEditor)),
@@ -288,25 +309,23 @@ function register(context, deps) {
       const shown = new Set(vscode.window.tabGroups.all.flatMap(g => g.tabs).flatMap(t => [t.input?.uri, t.input?.modified]).map(u => u?.fsPath));
       if (closed.length) for (const [file, entry] of [...watched]) if (entry.kind === "scl" && !shown.has(file)) remove(file);
     }),
-    vscode.workspace.onDidChangeTextDocument(event => {
-      const entry = watched.get(event.document.uri.fsPath);
-      if (!entry || entry.kind !== "scl" || !event.contentChanges.length) return;
-      clearTimeout(timer);
-      timer = setTimeout(async () => {
+    // this file or what it uses changed: other values to read, on other lines
+    require("./sources").onChange(async () => {
+      for (const entry of [...watched.values()].filter(e => e.kind === "scl")) {
         const plan = await planFor(entry.uri, false);
-        if (!plan || watched.get(entry.uri.fsPath) !== entry) return;
+        if (!plan || watched.get(entry.uri.fsPath) !== entry) continue;
         entry.plan = plan;
         entry.names = names(plan);
         send(entry.link);
         paint();
-      }, 500);
+      }
     }),
-    vscode.commands.registerCommand("tiaScl.toggleOnline", async uri => {
+    failures.command("tiaScl.toggleOnline", async uri => {
       const target = uri instanceof vscode.Uri ? uri : vscode.window.activeTextEditor?.document.uri;
       if (target) await toggle(target);
     }),
-    vscode.commands.registerCommand("tiaScl.monitorSource", chooseSource),
-    vscode.commands.registerCommand("tiaScl.stopOnline", stop));
+    failures.command("tiaScl.monitorSource", chooseSource),
+    failures.command("tiaScl.stopOnline", stop));
 
   return { toggle, ladder, remove, setSource, about: file => deps.sources.about(file, watched.get(file)?.link.plc), onChange: fn => deps.sources.onChange(fn), has: file => watched.has(file), stop };
 }

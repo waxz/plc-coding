@@ -71,7 +71,7 @@ SESSIONS = "plc-coding"
 
 #: What is asked of /v1/plc/ without the lease: it changes nothing, or goes to a PLC over OPC UA or S7 and has nothing
 #: to do with TIA Portal. A write still needs the role, and the person who confirms.
-NO_LEASE = ("instances", "adapters", "scan", "connect", "read", "write", "run", "disconnect")
+NO_LEASE = ("instances", "adapters", "scan", "connect", "read", "write", "run", "disconnect", "opcua-auto")
 
 
 class Bridge:
@@ -459,7 +459,7 @@ class Bridge:
             "", "command:", f"  {shown}"])
         if self.plc is None:
             raise Denied("tag access and approvals are not set up on this bridge")
-        verdict = self.plc.confirm_download(details, may)
+        verdict = self.plc.confirm_download(details, may, by)
         reply = request(words)
         reply.setdefault("data", None)
         reply["err"] = f"target: {address} ({verdict})\n" + (reply.get("err") or "")
@@ -505,7 +505,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(404, {"error": "not found"})
         parts = parts[1:]
         if self.command == "GET" and parts == ["health"]:
-            return self.reply(200, {**self.bridge.health(), "user": user, "role": self.role})
+            return self.reply(200, {**self.bridge.health(), "user": user, "role": self.role,
+                                    **({"opcua_auto": self.bridge.plc.opcua_auto(user)} if hasattr(self.bridge.plc, "opcua_auto") else {})})
         if self.command == "GET" and parts == ["activity"]:
             return self.activity_route(url)
         if self.command == "POST" and parts == ["logout"]:
@@ -645,7 +646,17 @@ class Handler(BaseHTTPRequestHandler):
         """For the person who confirms: the login first, which is proven, then what the program says about itself."""
         user = self.who.get("user") or "the bridge token"
         program = {k: v for k, v in self.who.items() if k not in ("user", "role")}
-        return f"{user} ({self.role})" + (f", with {identity.describe(program)}" if program else "")
+        window = self.who.get("id") if identity.is_editor(self.who) else ""
+        return identity.Asker(f"{user} ({self.role})" + (f", with {identity.describe(program)}" if program else ""), self.who.get("user"), window,
+                              roles.allows(self.role, roles.for_target("real")))
+
+    def is_mine(self, request):
+        """A confirmation is asked of the user whose change it is, in the editor's window it was made in: not in every
+        window that is open somewhere, nor in an old one. A script has no window, so all of its user's show it."""
+        asked = request.get("from")
+        if not roles.allows(self.role, self.role_to_answer(request)):
+            return False
+        return asked is None or asked["user"] == (self.who.get("user") or "") and asked["window"] in ("", self.who.get("id"))
 
     def approvals_route(self, parts, url):
         """Requests waiting for a person, for the editor: without the lease (the job waiting holds it)."""
@@ -655,15 +666,20 @@ class Handler(BaseHTTPRequestHandler):
         if not parts and self.command == "GET":
             wait = min(float(parse_qs(url.query).get("wait", ["0"])[0]), LONGEST_WAIT)
             pending = board.open_requests(wait)
-            mine = [r for r in pending if roles.allows(self.role, self.role_to_answer(r["request"]))]
+            mine = [r for r in pending if self.is_mine(r["request"])]
             if pending and not mine and wait:  # the request is there at once, and not for this user: no busy asking
                 time.sleep(min(wait, 3))
-            return self.reply(200, {"mode": board.mode, "pending": mine})
+            decided = [{k: d[k] for k in ("id", "allowed", "by")} for d in getattr(board, "recent", [])
+                       if self.is_mine(d["request"])]
+            return self.reply(200, {"mode": board.mode, "pending": mine, "decided": decided})
         if len(parts) == 1 and self.command == "POST":
             body = self.body()
             found = next((r for r in board.open_requests() if r["id"] == parts[0]), None)
             if found:
                 self.need(self.role_to_answer(found["request"]), "to answer this confirmation")
+                asked = found["request"].get("from")
+                if body.get("allow") and asked and asked["user"] != (self.who.get("user") or ""):
+                    raise roles.NotAllowed(f"this is a change of {asked['user'] or 'the bridge token'}: only that user can allow it in the editor, or somebody at the TIA PC")
             try:
                 return self.reply(200, board.answer(parts[0], bool(body.get("allow")), body.get("scope", "once"),
                                                     body.get("code"), by=f"the editor: {self.asker()}"))
@@ -693,9 +709,10 @@ class Handler(BaseHTTPRequestHandler):
             "connect": lambda: (service.connect, (body["protocol"], body["address"]),
                                 {**{k: v for k, v in body.items() if k in ("rack", "slot", "port", "url", "user", "password")},
                                  "leased": not body.get("shared") and bridge._is_lease(self.headers.get("X-Lease"))}),
-            "read": lambda: (service.read, (body["id"], list(body["tags"])), {}),
+            "read": lambda: (service.read, (body["id"], list(body["tags"])), {"each": True} if body.get("each") is True else {}),
             "write": lambda: (service.write, (body["id"], dict(body["values"])), {"by": self.asker()}),
             "run": lambda: (service.run, (body["id"], str(body["script"])), {"by": self.asker()}),
+            "opcua-auto": lambda: (service.set_opcua_auto, (body["on"] is True,), {"user": who, "by": self.asker()}),
             "disconnect": lambda: (service.disconnect, (body["id"],), {}),
             "netscan": lambda: (service.net_scan, (body["subnet"],),
                                 {"ports": body.get("ports"), "rate": body.get("rate", 20), "may": may, "by": self.asker()}),
@@ -717,7 +734,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(202, {"id": bridge.call(bridge.download, body["device"], body["interface"], tia=True,
                                                       record=record, may=may, by=self.asker(), **options)})
         if action not in calls:
-            return self.reply(404, {"error": "plc: instances, plcsim, adapters, scan, connect, read, write, run, disconnect, download"})
+            return self.reply(404, {"error": "plc: instances, plcsim, adapters, scan, connect, read, write, run, disconnect, opcua-auto, download"})
         try:
             function, args, kwargs = calls[action]()
         except KeyError as error:
@@ -727,11 +744,17 @@ class Handler(BaseHTTPRequestHandler):
         on = body["id"] if where else body["address"] if action == "connect" else None
         record = None
         if action in ("write", "run"):
-            kind = service.kind_of(body["id"])
+            self.need("engineer", "a write")
+            # who may write to a real PLC may write to this one, whatever it is: nothing to look up
+            kind = service.kind_of(body["id"], look=role == "engineer")
             if kind:  # else there is no such connection, and the job says so
                 may(kind)
             what = {"address": where, "target": kind, **({"values": args[1]} if action == "write" else {"script": args[1]})}
             record = self.began("write" if action == "write" else "test script", what)
+        elif action == "opcua-auto":
+            self.need("engineer", "to have OPC UA writes done without asking")
+            on = f"opcua-auto {who or ''}"  # it may wait for a person: nobody else's lane
+            record = self.began("confirmations", f"OPC UA writes without asking: {'on' if args[0] else 'off'}")
         elif action == "plcsim" and body["action"] != "list":
             self.need("engineer", "to start or stop a simulator")
             record = self.began("simulator", f"{body['action']} {body.get('name')}")
@@ -813,6 +836,9 @@ def main(argv=None):
     parser.add_argument("--confirm", choices=("all", "real"), default="all",
                         help="who needs a person's confirmation for downloads and writes: all (every PLC, PLCSIM included: "
                              "the default) or real (PLCSIM goes ahead, for fast simulator runs)")
+    parser.add_argument("--opcua-writes", choices=("ask", "auto"), default="ask",
+                        help="ask: OPC UA writes are confirmed as --confirm says, until a user has that switched off in the editor, which "
+                             "is confirmed once; auto: nobody's OPC UA writes are confirmed, at real PLCs either (the roles still count)")
     parser.add_argument("--remote-approval", choices=("off", "totp", "open"), default="off",
                         help="whether the editor may answer a confirmation for a real PLC: off (only this PC's window), "
                              "totp (with the code of an authenticator app on the person's phone: an AI agent on the "
@@ -848,6 +874,9 @@ def main(argv=None):
         board = ApprovalBoard(default_approver(), arguments.remote_approval, secret,
                               log=lambda text: print(time.strftime("%H:%M:%S ") + text, file=sys.stderr, flush=True))
         plc = PlcService(approver=board, confirm=arguments.confirm)
+        plc.opcua_all = arguments.opcua_writes == "auto"
+        if plc.opcua_all:
+            print("WARNING: OPC UA writes are NOT confirmed by anybody, at real PLCs either (--opcua-writes auto)", file=sys.stderr)
         print(f"tag access on; confirmed by a person: {'every PLC, PLCSIM included' if arguments.confirm == 'all' else 'real PLCs (PLCSIM goes ahead)'}; "
               f"where: this PC's window"
               + {"off": "", "totp": ", or the editor with the code from the authenticator app",
@@ -855,7 +884,7 @@ def main(argv=None):
               file=sys.stderr)
     users = Users(arguments.users_file)
     activity = Activity(Path(arguments.users_file).parent / "activity")
-    activity.record("bridge started", {}, what={"downloads": arguments.downloads, "confirm": arguments.confirm,
+    activity.record("bridge started", {}, what={"downloads": arguments.downloads, "confirm": arguments.confirm, "OPC UA writes": arguments.opcua_writes,
                                                 "remote approval": arguments.remote_approval, "token role": arguments.token_role})
     print(f"activity log: {activity.folder}; the bridge's own token has the role {arguments.token_role}", file=sys.stderr)
     print("logins: " + (", ".join(f"{name} ({users.role_of(name)})" for name in users.names()) or "none yet; add one with scripts\\bridge-user.ps1 add <name>"), file=sys.stderr)

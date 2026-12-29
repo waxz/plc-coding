@@ -1,0 +1,15 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/",
+    "create:pages": "wrangler pages project create plc-proof --production-branch main",
+    "secrets": "node secrets.mjs",
+    "deploy": "npm run deploy:workers && npm run deploy:pages",
+    "deploy:workers": "wrangler deploy",
+    "deploy:pages": "wrangler pages deploy --cwd pages --branch main --commit-dirty=true"
+  },
+  "devDependencies": {
+    "wrangler": "^4.177.0"
+  }
+}

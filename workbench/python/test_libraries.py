@@ -24,7 +24,7 @@ def fc(name, line=""):
 
 
 def main(calls):
-    return f'ORGANIZATION_BLOCK "Main"\nVAR_TEMP\n    n : Int;\nEND_VAR\nBEGIN\n    #n := "{calls}"(x := 1);\nEND_ORGANIZATION_BLOCK\n'
+    return f'ORGANIZATION_BLOCK "Main" {{ S7_Optimized_Access := \'TRUE\' }}\nVAR_TEMP\n    n : Int;\nEND_VAR\nBEGIN\n    #n := "{calls}"(x := 1);\nEND_ORGANIZATION_BLOCK\n'
 
 
 class Libraries(unittest.TestCase):
@@ -136,6 +136,9 @@ class Libraries(unittest.TestCase):
             cpu = Cpu(program.load(plc["folder"]), sanitize=True)
             cpu.start()
             self.assertTrue(script.run(cpu, (root / "tests" / plc["name"] / "level.txt").read_text())["passed"], plc["name"])
+            relative = os.path.relpath(plc["folder"])  # as typed in a terminal
+            self.assertEqual(set(program.load(plc["folder"]).blocks), set(program.load(relative).blocks))
+            Cpu(program.load(relative)).start()
             self.assertEqual(plc["name"] == "south", "TCP_PARSER" in program.load(plc["folder"]).blocks)
 
     def test_address(self):

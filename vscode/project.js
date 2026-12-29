@@ -17,7 +17,7 @@ function folder() {
   return require("vscode").workspace.workspaceFolders?.[0]?.uri.fsPath;
 }
 
-// {sourceFolder, plcs: [{name, folder (absolute), address, instance}]}
+// {sourceFolder, plcs: [{name, folder (absolute), address, instance, station}]}
 function read(root) {
   const own = root && json(path.join(root, "plc-project.json"));
   const tia = root && json(path.join(root, "tia-project.json"));
@@ -32,7 +32,19 @@ function read(root) {
   const described = new Map((tia?.plcs || (tia?.plc ? [tia.plc] : [])).map(p => [p.name, p]));
   return { sourceFolder, plcs: (listed || []).filter(p => p?.name).map(p => ({ name: p.name,
     folder: path.join(root, sourceFolder, p.folder || p.name),
-    address: p.bridge?.address || p.address || described.get(p.name)?.address || "", instance: p.bridge?.instance || "" })) };
+    address: p.bridge?.address || p.address || described.get(p.name)?.address || "", instance: p.bridge?.instance || "",
+    station: p.tia || "" })) };  // its name in the TIA project, when that is another
+}
+
+// Folders beside the PLCs' that hold a PLC's code (blocks/ or types/ in them) and are not in plc-project.json
+function strays(root) {
+  if (!root || !fs.existsSync(path.join(root, "plc-project.json"))) return [];
+  const { sourceFolder, plcs } = read(root), top = path.join(root, sourceFolder), taken = [...plcs.map(p => p.folder), ...libraries(root).map(l => l.path)];
+  let entries;
+  try { entries = fs.readdirSync(top, { withFileTypes: true }); } catch { return []; }
+  return entries.filter(e => e.isDirectory() && !e.name.startsWith(".") && !["tia-project", "node_modules", "backups"].includes(e.name)
+    && ["blocks", "types"].some(part => fs.existsSync(path.join(top, e.name, part)))).map(e => ({ name: e.name, folder: path.join(top, e.name) }))
+    .filter(s => !taken.some(t => t === s.folder || inside(s.folder, t) || inside(t, s.folder)));
 }
 
 // ---- shared libraries, as sclang/plcs.py reads them ----
@@ -100,4 +112,4 @@ function plcOf(root, file) {
   return plcs.find(p => inside(p.folder, file) || inside(real(p.folder), real(file)));
 }
 
-module.exports = { SOURCE, use, folder, read, plcOf, inside, libraries, setLibrary, real, respell };
+module.exports = { SOURCE, use, folder, read, strays, plcOf, inside, libraries, setLibrary, real, respell };

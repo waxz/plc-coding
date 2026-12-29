@@ -7,7 +7,7 @@
     cpu.read('"Motor_DB".running')
 
 OBs: program cycle (OB1, "Main", or any OB not otherwise known), startup (OB100 or "Startup"), cyclic
-interrupts (OB30..38, periods as S7's defaults unless softplc.json says otherwise). Any OB can be set
+interrupts ("Cyclic interrupt", every 100 ms as TIA makes it, and OB30..38, periods as S7's defaults unless softplc.json says otherwise). Any OB can be set
 in softplc.json: {"obs": {"MyOb": {"kind": "cyclic", "every_ms": 20}}}.
 
 A Fault (division by zero, an index out of range, an endless loop) puts the CPU in STOP with the
@@ -211,11 +211,11 @@ class Cpu:
                 else:
                     kind = "cycle"
             if kind == "cyclic":
-                found["cyclic"].append((block, setting.get("every_ms") or CYCLIC_DEFAULT_MS.get(number, 100)))
+                found["cyclic"].append((block, setting.get("every_ms") or (100 if block.name.lower() == "cyclic interrupt" else CYCLIC_DEFAULT_MS.get(number, 100))))
             elif kind in found:
                 found[kind].append(block)
         for key in ("startup", "cycle"):
-            found[key].sort(key=lambda b: self.program.number(b) or 1)
+            found[key].sort(key=lambda b: self.program.number(b) or 123)  # as TIA numbers the others
         return found
 
     def start(self):

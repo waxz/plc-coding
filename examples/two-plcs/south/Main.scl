@@ -1,4 +1,9 @@
 ORGANIZATION_BLOCK "Main"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
 BEGIN
    "Level".value := "ScaleRaw"(raw := "Level".raw, low := 0.0, high := 16.0);
+   "Relief"();
+   "Compressor_DB"(run := "Cmd".run OR "RunSwitch", relief := "Status".relief, raw := "Level".raw);
+   "MotorRun" := "Compressor_DB".motor;
 END_ORGANIZATION_BLOCK

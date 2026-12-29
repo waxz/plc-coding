@@ -44,7 +44,7 @@ END_FUNCTION_BLOCK
 """,
     "Helper.scl": 'FUNCTION "Helper" : Void\nBEGIN\nEND_FUNCTION\n',
     "Motor_DB.db": 'DATA_BLOCK "Motor_DB"\n"Motor"\nBEGIN\nEND_DATA_BLOCK\n',
-    "Main.scl": 'ORGANIZATION_BLOCK "Main"\nBEGIN\n   "Motor_DB"(start := "Start");\nEND_ORGANIZATION_BLOCK\n',
+    "Main.scl": 'ORGANIZATION_BLOCK "Main" { S7_Optimized_Access := \'TRUE\' }\nBEGIN\n   "Motor_DB"(start := "Start");\nEND_ORGANIZATION_BLOCK\n',
     "IO.xml": ('<?xml version="1.0" encoding="utf-8"?><Document><SW.Tags.PlcTagTable ID="0"><AttributeList><Name>IO'
                '</Name></AttributeList><ObjectList><SW.Tags.PlcTag ID="1" CompositionName="Tags"><AttributeList>'
                '<DataTypeName>Bool</DataTypeName><LogicalAddress>%I0.0</LogicalAddress><Name>Start</Name>'

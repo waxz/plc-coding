@@ -30,6 +30,8 @@ import time
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
+from . import identity
+
 S7_DEFAULT = {"X": "Bool", "": "Bool", "B": "Byte", "W": "Int", "D": "DInt", "L": "LInt"}
 S7_FORMAT = {"Byte": ">B", "USInt": ">B", "SInt": ">b", "Char": ">c", "Word": ">H", "UInt": ">H", "Int": ">h",
              "DWord": ">I", "UDInt": ">I", "DInt": ">i", "Real": ">f", "Time": ">i", "LWord": ">Q",
@@ -73,17 +75,29 @@ class DesktopApprover:
         child = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                  stderr=subprocess.PIPE, text=True, creationflags=flags)
         try:
-            child.stdin.write(json.dumps({"request": request, "timeout": timeout}))
-            child.stdin.close()
+            child.stdin.write(json.dumps({"request": request, "timeout": timeout}) + "\n")
+            child.stdin.flush()  # and stays open: closing it tells the window to close
         except OSError:
             pass
         deadline = time.monotonic() + timeout + 5
         while child.poll() is None:
             if answered() or time.monotonic() > deadline:
-                child.kill()
-                child.wait()
+                # the window closes itself. Killing alone is not enough: a virtual environment's python.exe on
+                # Windows only starts the real one, whose window could stay
+                for close in (child.stdin.close, lambda: child.wait(3)):
+                    try:
+                        close()
+                    except (OSError, subprocess.TimeoutExpired):
+                        pass
+                if child.poll() is None:
+                    child.kill()
+                    child.wait()
                 raise Denied("decided elsewhere, or no answer in time")
             time.sleep(0.2)
+        try:
+            child.stdin.close()
+        except OSError:
+            pass
         said = child.stdout.read().strip()
         try:
             decision = json.loads(said.splitlines()[-1]) if said else {}
@@ -117,6 +131,7 @@ class ApprovalBoard:
             raise ValueError("remote approval with totp needs a secret (python -m bridge.totp new <file>)")
         self.desktop, self.mode, self.secret, self.log = desktop, mode, secret, log
         self.pending = {}
+        self.recent = []  # the last ones decided: {id, allowed, by, request}, for the editors that showed them
         self.decided = lambda request, allowed, by: None  # the bridge's log of who did what
         self._changed, self._deciding = threading.Condition(), threading.Lock()
         self._used_steps = set()
@@ -162,6 +177,7 @@ class ApprovalBoard:
         except OSError as error:  # what cannot be logged does not happen
             entry.update(decision=None, why=f"the activity log cannot be written: {error}")
             decision = None
+        self.recent = [*self.recent[-19:], {"id": entry["id"], "allowed": bool(decision), "by": by, "request": entry["request"]}]
         entry["event"].set()
         verdict = "ALLOWED" if decision else "denied"
         self.log(f"approval {entry['id']}: {verdict} in {by}: {entry['request'].get('action')} "
@@ -401,7 +417,34 @@ class OpcUaLink:
         return self.client.get_node(ua.NodeId(quoted, self.namespace))
 
     def read(self, tags):
-        return {tag: _plain(self.node(tag).read_value()) for tag in tags}
+        values, errors = self._read(tags)
+        for error in errors.values():
+            raise error
+        return values
+
+    def read_each(self, tags):
+        """(values, errors): a name the PLC does not have is an error of its own and spoils no other."""
+        values, errors = self._read(tags)
+        return values, {tag: str(error)[:200] or type(error).__name__ for tag, error in errors.items()}
+
+    def _read(self, tags):
+        """All in one request, or a few: a request for each name made a table of 50 take seconds."""
+        nodes, values, errors = {}, {}, {}
+        for tag in tags:
+            try:
+                nodes[tag] = self.node(tag)
+            except Exception as error:  # not a name at all
+                errors[tag] = error
+        names = list(nodes)
+        for at in range(0, len(names), 200):  # a PLC takes a limited number at once
+            part = names[at:at + 200]
+            for tag, found in zip(part, self.client.read_attributes([nodes[n] for n in part])):
+                try:
+                    found.StatusCode.check()
+                    values[tag] = _plain(found.Value.Value)
+                except Exception as error:
+                    errors[tag] = error
+        return values, errors
 
     def write(self, values):
         from asyncua import ua
@@ -493,11 +536,19 @@ def _same(actual, expected):
     return str(actual), str(expected)
 
 
+def _from(by):
+    """For a request: whose it is. Without it (no bridge between) everybody who listens is asked."""
+    return {"from": {"user": by.user, "window": by.window}} if isinstance(by, identity.Asker) else {}
+
+
 def _asked(by):
     return ["", f"asked by:  {by}"] if by else []
 
 
 # ---- the service the bridge calls ----
+
+UNCHECKED = "not checked"  # a connection's kind until a write needs it
+
 
 @dataclass
 class Connection:
@@ -519,6 +570,9 @@ class PlcService:
         if confirm not in ("all", "real"):
             raise ValueError("confirm: all or real")
         self.confirm = confirm
+        self.opcua_all = False  # started with --opcua-writes auto: nobody's OPC UA writes are confirmed
+        self._opcua = {}  # user -> whether at real PLCs too, for who switched the confirmation of OPC UA writes off
+        self._shown = {}  # address: (when, kind) for state()
         self.targets = targets or Targets()
         self.approver = approver or NoPerson()
         self.opener = opener
@@ -571,7 +625,7 @@ class PlcService:
                                   f"  ping, then a TCP connect (opened and closed at once) to ports {', '.join(map(str, chosen))}",
                                   f"  at most {rate:g} probes per second, 8 at a time; nothing else is sent",
                                   "", "Some older devices misbehave when scanned: allow it only where that is acceptable.", *_asked(by)])
-            self.approver.ask({"action": "scan", "address": subnet, "protocol": "ping+tcp",
+            self.approver.ask({**_from(by), "action": "scan", "address": subnet, "protocol": "ping+tcp",
                                "target": "PLCSIM network" if kind == "plcsim" else "real network",
                                "values": f"{len(targets)} addresses, ports {chosen}", "command": command})
         try:
@@ -627,7 +681,10 @@ class PlcService:
 
     def state(self, address, rack=0, slot=1):
         """{state: RUN | STOP | ?, kind, instance?, error?} of the PLC at the address. Read only."""
-        kind = self.targets.kind(address)
+        at, kind = self._shown.get(address, (0, None))
+        if kind is None or time.monotonic() - at > 60:  # only shown here, and slow to find out: a download looks anew
+            kind = self.targets.kind(address)
+            self._shown[address] = time.monotonic(), kind
         found = {"address": address, "kind": kind, "confirm": self.needs_person(kind)}
         instance = next((i for i in self.instances() if address in i.get("addresses", [])), None)
         if kind == "plcsim" and instance:
@@ -694,6 +751,8 @@ class PlcService:
         return found
 
     def connect(self, protocol, address, leased=False, **options):
+        """Whether the address is a simulator is not looked up here: that takes Windows about 5 seconds, a hundred
+        times the connection itself, and reading does not need to know. See kind_of()."""
         if not re.fullmatch(r"[A-Za-z0-9.\-:]+", address or ""):
             raise ValueError("address: an IP address or host name")
         url = options.get("url")  # the address decides PLCSIM or real, so a url must lead to that same host
@@ -701,15 +760,21 @@ class PlcService:
             raise ValueError(f"url: its host must be the address, {address}")
         link = self.opener(protocol, address, options)
         key = secrets.token_hex(8)
-        kind = self.targets.kind(address)
         with self._lock:
-            self.connections[key] = Connection(protocol, address, kind, link, leased=leased)
-        return {"id": key, "kind": kind, "protocol": protocol, "address": address}
+            self.connections[key] = Connection(protocol, address, UNCHECKED, link, leased=leased)
+        return {"id": key, "kind": UNCHECKED, "protocol": protocol, "address": address}
 
-    def kind_of(self, key):
-        """"plcsim" or "real" for a connection, None for one that isn't there."""
+    def kind_of(self, key, look=False):
+        """"plcsim", "real" or UNCHECKED for a connection, None for one that isn't there. look: find out, which takes
+        seconds: only for a write whose permission depends on it."""
         found = self.connections.get(key)
+        if found and look and found.kind == UNCHECKED:
+            found.kind = self.targets.kind(found.address)
         return found and found.kind
+
+    def _asks(self, key, connection):
+        """Whether a person must confirm a write. With confirm "all" the address makes no difference."""
+        return self.confirm == "all" or self.needs_person(self.kind_of(key, look=True))
 
     def address_of(self, key):
         """The address a connection goes to, None for one that isn't there."""
@@ -732,18 +797,59 @@ class PlcService:
         found.used = time.monotonic()
         return found
 
-    def read(self, key, tags):
-        return self._get(key).link.read(list(tags))
+    def read(self, key, tags, each=False):
+        """each: {"values", "errors"}, where a name that is not there spoils no other."""
+        link, tags = self._get(key).link, list(tags)
+        if not each:
+            return link.read(tags)
+        if hasattr(link, "read_each"):
+            values, errors = link.read_each(tags)
+        else:
+            values, errors = link.read(tags), {}
+        return {"values": values, "errors": errors}
 
     def needs_person(self, kind):
         return self.confirm == "all" or kind != "plcsim"
 
     @staticmethod
     def _what(kind):
-        return "PLCSIM simulator" if kind == "plcsim" else "real PLC"
+        return {"plcsim": "PLCSIM simulator", UNCHECKED: "PLC (a real one or a simulator: not checked)"}.get(kind, "real PLC")
 
-    def _may_write(self, connection, what, by=""):
-        if not self.needs_person(connection.kind) or connection.granted_until > time.monotonic():
+    # ---- OPC UA writes that nobody confirms, one by one ----
+    def opcua_auto(self, user=""):
+        return self.opcua_all or (user or "") in self._opcua
+
+    def set_opcua_auto(self, on, user="", by=""):
+        """Switched on by a person's confirmation, for this user, until it is switched off or the bridge ends. It covers
+        OPC UA only: S7 writes and downloads are confirmed as before. The user's role still decides which PLC."""
+        user = user or ""
+        if not on:
+            self._opcua.pop(user, None)
+        elif not self.opcua_auto(user):
+            real = getattr(by, "real", False)
+            text = [f"From now on every OPC UA write of {user or 'the bridge token'} is done without asking anybody,",
+                    "at " + ("every PLC, real ones included." if real else "every PLCSIM simulator."), "",
+                    "It counts for every program with this login: the editor, scripts, and AI agents that can use it.",
+                    "It ends when it is switched off in the editor, or when the bridge ends.",
+                    "Downloads and S7 writes are confirmed as before. Each write is in the activity log."]
+            self.approver.ask({**_from(by), "action": "opcua-auto", "address": "every PLC" if real else "every simulator",
+                               "target": "PLC" if real else "PLCSIM simulator", "protocol": "opcua", "command": "\n".join(text + _asked(by))})
+            self._opcua[user] = real
+        return {"opcua_auto": self.opcua_auto(user), "for_all": self.opcua_all}
+
+    def _unasked(self, key, connection, by):
+        user = getattr(by, "user", "")
+        if connection.protocol != "opcua" or not self.opcua_auto(user):
+            return False
+        return self.opcua_all or self._opcua.get(user) or self.kind_of(key, look=True) == "plcsim"  # allowed as an engineer: simulators
+
+    @staticmethod
+    def _granted(connection, decision):
+        if decision.get("scope") == "session":
+            connection.granted_until = time.monotonic() + 60 * decision.get("minutes", 10)
+
+    def _may_write(self, key, connection, what, by=""):
+        if self._unasked(key, connection, by) or connection.granted_until > time.monotonic() or not self._asks(key, connection):
             return
         try:  # what the PLC holds now, so the person sees the change, not only the new value
             now = connection.link.read(list(what))
@@ -751,15 +857,14 @@ class PlcService:
             now = {}
         lines = [f"{connection.protocol} write to {connection.address}:"]
         lines += [f"  {tag}: {json.dumps(now.get(tag, '?'))} -> {json.dumps(value)}" for tag, value in what.items()]
-        decision = self.approver.ask({"action": "write", "address": connection.address, "protocol": connection.protocol,
+        decision = self.approver.ask({**_from(by), "action": "write", "address": connection.address, "protocol": connection.protocol,
                                       "target": self._what(connection.kind), "values": what, "command": "\n".join(lines + _asked(by))})
-        if decision.get("scope") == "session":
-            connection.granted_until = time.monotonic() + 60 * decision.get("minutes", 10)
+        self._granted(connection, decision)
 
     def write(self, key, values, by=""):
         """by: who asks, for the person who confirms."""
         connection = self._get(key)
-        self._may_write(connection, values, by)  # may wait for a person: outside the lock
+        self._may_write(key, connection, values, by)  # may wait for a person: outside the lock
         with self._writer(connection):
             connection.link.write(dict(values))
         return {"written": list(values)}
@@ -779,15 +884,14 @@ class PlcService:
         connection = self._get(key)
         steps = parse_script(script)
         sets = [f"{s['name']} = {s['value']}" for s in steps if s["kind"] == "set"]  # every write, in order
-        if sets and self.needs_person(connection.kind) and connection.granted_until <= time.monotonic():
+        if sets and not self._unasked(key, connection, by) and connection.granted_until <= time.monotonic() and self._asks(key, connection):
             command = "\n".join([f"{connection.protocol} test script on {connection.address}; it writes:"] +
                                 [f"  line {s['line']}: {s['name']} = {json.dumps(s['value'])}" for s in steps if s["kind"] == "set"] +
                                 ["", "the whole script:"] + [f"  {s['line']:>3}  {s['text']}" for s in steps] + _asked(by))
-            decision = self.approver.ask({"action": "write", "address": connection.address, "protocol": connection.protocol,
+            decision = self.approver.ask({**_from(by), "action": "write", "address": connection.address, "protocol": connection.protocol,
                                           "target": self._what(connection.kind),
                                           "values": "a test script writing " + ", ".join(sets), "command": command})
-            if decision.get("scope") == "session":  # "these values only" covers this script and nothing after it
-                connection.granted_until = time.monotonic() + 60 * decision.get("minutes", 10)
+            self._granted(connection, decision)  # "once" covers this script and nothing after it
         with self._writer(connection) if sets else contextlib.nullcontext():
             return self._run_steps(connection, steps)
 
@@ -841,12 +945,12 @@ class PlcService:
         for key in list(self.connections):
             self.disconnect(key)
 
-    def confirm_download(self, details, may=lambda kind: None):
+    def confirm_download(self, details, may=lambda kind: None, by=""):
         """Raises Denied unless a person confirms, or the target is PLCSIM and confirm is "real". may(kind) raises
         for a user whose role does not reach that kind of PLC."""
         kind = self.targets.kind(details["address"], details.get("interface"))
         may(kind)
         if not self.needs_person(kind):
             return "plcsim"
-        self.approver.ask({"action": "download", "target": self._what(kind), **details})
+        self.approver.ask({**_from(by), "action": "download", "target": self._what(kind), **details})
         return f"{kind}, confirmed"

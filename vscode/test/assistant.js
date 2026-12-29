@@ -21,7 +21,7 @@ async function check(note) {
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "assistant-"))), root = path.join(base, "project");
   const main = path.join(root, "src", "Main.scl");
   fs.mkdirSync(path.join(root, "src"), { recursive: true }); fs.mkdirSync(path.join(root, "tests")); fs.mkdirSync(path.join(root, ".vscode"));
-  fs.writeFileSync(main, 'ORGANIZATION_BLOCK "Main"\nVAR_TEMP\n    n : Int;\nEND_VAR\nBEGIN\n    #nn := 1;\nEND_ORGANIZATION_BLOCK\n');
+  fs.writeFileSync(main, 'ORGANIZATION_BLOCK "Main" { S7_Optimized_Access := \'TRUE\' }\nVAR_TEMP\n    n : Int;\nEND_VAR\nBEGIN\n    #nn := 1;\nEND_ORGANIZATION_BLOCK\n');
   fs.writeFileSync(path.join(root, "src", "D.db"), 'DATA_BLOCK "D"\nVAR\n  a : Int := 7;\nEND_VAR\nBEGIN\nEND_DATA_BLOCK\n');
   fs.writeFileSync(path.join(root, "tests", "run.txt"), "wait 0.1\n");
   const api = await serve(script(root));
@@ -29,6 +29,7 @@ async function check(note) {
   Object.assign(process.env, { ANTHROPIC_BASE_URL: `http://127.0.0.1:${api.port}`, ANTHROPIC_API_KEY: "sk-ant-test", CLAUDE_CONFIG_DIR: path.join(base, "claude"),
     XDG_CONFIG_HOME: path.join(base, "config"), CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_AUTOUPDATER: "1" });
   try {
+    await vscode.workspace.getConfiguration("tiaScl").update("softplcPort", 14961, vscode.ConfigurationTarget.Global);  // a person's simulations may run on this machine
     await vscode.workspace.getConfiguration("tiaScl").update("claudePath", process.env.SCL_TEST_CLAUDE || "", vscode.ConfigurationTarget.Global);
     const { chat: first } = await vscode.extensions.getExtension("local.tia-scl").activate();
     await vscode.workspace.getConfiguration("tiaScl").update("assistant", undefined, vscode.ConfigurationTarget.Global);
@@ -141,6 +142,7 @@ async function check(note) {
     note("PASSED");
   } finally {
     await vscode.workspace.getConfiguration("tiaScl").update("claudePath", undefined, vscode.ConfigurationTarget.Global);
+    await vscode.workspace.getConfiguration("tiaScl").update("softplcPort", undefined, vscode.ConfigurationTarget.Global);
     await vscode.workspace.getConfiguration("tiaScl").update("assistant", undefined, vscode.ConfigurationTarget.Global);
     fs.rmSync(base, { recursive: true, force: true });
   }

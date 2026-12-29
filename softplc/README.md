@@ -87,8 +87,8 @@ Main.scl:5:1: warning: "D".u is a USInt (0..255): 300 does not fit [overflow; cy
 - **Types:** Int, DInt and the other integer types wrap when stored. Integer `/` rounds toward zero, `MOD` keeps the dividend's sign, and Real is rounded to 32 bits. `DWORD_TO_REAL`, `REAL_TO_DWORD`, `LWORD_TO_LREAL` and `LREAL_TO_LWORD` copy the bits (not compared with a CPU yet); the other conversions convert the number. Arrays have their declared bounds; structs, UDTs and FB instances are kept.
 - **OBs:**
   - program cycle: OB1, `Main`, or any OB not known otherwise, in number order;
-  - startup: OB100;
-  - cyclic interrupts: OB30–38, with S7's default periods.
+  - startup: OB100, `Startup`;
+  - cyclic interrupts: `Cyclic interrupt` every 100 ms, as TIA Portal makes it, and OB30–38 with S7's default periods.
 
   `softplc.json` can set any OB.
 - **Time:** a simulated clock that advances by the cycle time, 10 ms by default. In `serve`, the wall clock.

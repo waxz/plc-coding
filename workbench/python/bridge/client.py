@@ -114,8 +114,8 @@ class HttpTia(RemoteTia):
             if retry and self.keep_lease and "take the lease first" in str(error):
                 self.lease = self._take_lease()
                 return self._exchange(method, path, body)
-            # somebody logged in again while this process ran on
-            if retry and not self._given and "HTTP 401" in str(error):
+            # somebody logged in again while this process ran on: that ended the login it has (also when it gives its turn back)
+            if not self._given and "HTTP 401" in str(error):
                 stored = credentials.load(self.url)["bridge_token"]
                 if stored and stored != self.token:
                     self.token = stored
@@ -282,13 +282,17 @@ class HttpTia(RemoteTia):
         return self._call("GET", f"/v1/plc/state?address={quote(address)}&rack={rack}&slot={slot}", retry=False)
 
     def approvals(self, wait=0):
-        """{mode, pending: [{id, request, needs_code}]} of requests waiting for a person (404 when off)."""
+        """{mode, pending: [{id, request, needs_code}], decided: [{id, allowed, by}]} of requests waiting for a person (404 when off)."""
         return self._call("GET", f"/v1/approvals?wait={wait}", retry=False)
 
     def answer(self, key, allow, scope="once", code=None):
         """Answers a waiting request. Allowing needs the authenticator code when the bridge says needs_code."""
         return self._call("POST", f"/v1/approvals/{key}", {"allow": bool(allow), "scope": scope,
                                                            **({"code": code} if code else {})}, retry=False)
+
+    def opcua_auto(self, on):
+        """OPC UA writes of this user without a confirmation for each: switching it on waits for one."""
+        return self._job("/v1/plc/opcua-auto", {"on": bool(on)})
 
     def plcsim(self, action, name=None):
         """PLCSIM Advanced instances on the PC after list | start | stop | restart."""
@@ -315,6 +319,13 @@ class PlcConnection:
 
     def read(self, *tags):
         return self.tia._job("/v1/plc/read", {"id": self.id, "tags": list(tags)})
+
+    def read_each(self, *tags):
+        """(values, errors), in one request. NotImplementedError from a bridge before 0.50, which has only read()."""
+        found = self.tia._job("/v1/plc/read", {"id": self.id, "tags": list(tags), "each": True})
+        if set(found) != {"values", "errors"}:
+            raise NotImplementedError("this bridge reads all names or none")
+        return found["values"], found["errors"]
 
     def write(self, values=None, **more):
         return self.tia._job("/v1/plc/write", {"id": self.id, "values": {**(values or {}), **more}})

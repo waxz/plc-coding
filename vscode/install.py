@@ -28,7 +28,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from package import build  # noqa: E402
+from package import build, needed  # noqa: E402
 
 SERVERS = (".antigravity-ide-server", ".antigravity-server", ".vscode-server", ".vscode-server-insiders",
            ".cursor-server", ".windsurf-server")
@@ -147,8 +147,9 @@ def main(argv=None):
         if not found:
             print("nothing installed")
             return 1
-    vsix = build()
-    print(f"built {vsix}")
+    needs = needed()  # activation, with the login server of PLC_LOGIN_SERVER or of the last time
+    vsix = build(needs=needs)
+    print(f"built {vsix}, " + (f"users log in at {needs['server']}" if needs else "without activation"))
     failures = 0
     for name, command in found:
         ok, line = install(command, vsix)

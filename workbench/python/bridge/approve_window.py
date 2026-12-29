@@ -1,21 +1,25 @@
 """The confirmation window of the bridge, in a process of its own (see bridge.plc.DesktopApprover).
 
-Reads {"request": {...}, "timeout": seconds} on stdin; prints {"allow": true|false, "scope", "minutes"}.
+Reads one line {"request": {...}, "timeout": seconds} on stdin, and closes when stdin ends (decided elsewhere); prints {"allow": true|false, "scope", "minutes"}.
 Standard library only, so it runs with python -I. Deny has the focus; Esc, closing the window, or no
 answer within the time deny.
 """
 import json
 import sys
+import threading
 
 
-def show(request, timeout):
+def show(request, timeout, elsewhere=lambda: False):
     import tkinter as tk
     decision = {"allow": False, "scope": "once", "minutes": 0}
     root = tk.Tk()
     root.title("plc-coding: confirm an action on a real PLC or network")
     root.attributes("-topmost", True)
     verb = {"download": "Download to", "write": "Write to", "scan": "Scan"}.get(request.get("action"), "Act on")
-    tk.Label(root, text=f"{verb} the {request.get('target', 'real PLC')} at {request['address']}?",
+    title = f"{verb} the {request.get('target', 'real PLC')} at {request['address']}?"
+    if request.get("action") == "opcua-auto":
+        title = f"Do all OPC UA writes to {request['address']} without asking?"
+    tk.Label(root, text=title,
              font=("Segoe UI", 12, "bold")).pack(padx=16, pady=(16, 8), anchor="w")
     lines = request.get("command") or "\n".join(f"{k}: {v}" for k, v in request.items())
     height = min(max(lines.count("\n") + 1, 3), 20)
@@ -42,13 +46,22 @@ def show(request, timeout):
     root.after(int(timeout * 1000), root.destroy)
     root.after(100, lambda: (root.lift(), root.focus_force(), deny_button.focus_set()))
 
-    root.mainloop()  # the bridge ends this process when the request is decided elsewhere
+    def look():  # answered in the editor: this window has nothing left to ask
+        if elsewhere():
+            root.destroy()
+        else:
+            root.after(200, look)
+
+    root.after(200, look)
+    root.mainloop()
     return decision
 
 
 def main():
-    asked = json.loads(sys.stdin.read() or "{}")
-    decision = show(asked.get("request", {}), int(asked.get("timeout", 300)))
+    asked = json.loads(sys.stdin.readline() or "{}")
+    ended = threading.Event()  # Tk stays in this thread; the other one only waits for the end of stdin
+    threading.Thread(target=lambda: (sys.stdin.read(), ended.set()), daemon=True).start()
+    decision = show(asked.get("request", {}), int(asked.get("timeout", 300)), ended.is_set)
     print(json.dumps(decision), flush=True)
     return 0
 

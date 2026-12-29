@@ -31,7 +31,7 @@ class RealPrograms(unittest.TestCase):
         folder = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, folder)
         (folder / "D.db").write_text(f'DATA_BLOCK "D"\nVAR\n{data}\nEND_VAR\nBEGIN\nEND_DATA_BLOCK\n', encoding="utf-8")
-        (folder / "Main.scl").write_text(f'{blocks}\nORGANIZATION_BLOCK "Main"\n{main}\nEND_ORGANIZATION_BLOCK\n',
+        (folder / "Main.scl").write_text(f'{blocks}\nORGANIZATION_BLOCK "Main" {{ S7_Optimized_Access := \'TRUE\' }}\n{main}\nEND_ORGANIZATION_BLOCK\n',
                                          encoding="utf-8")
         if tags:
             (folder / "T.xml").write_text(TAGS, encoding="utf-8")

@@ -17,7 +17,7 @@ project is a path there, files go back and forth through the bridge, and a downl
 for a person to confirm at that PC.
     python -I vscode_bridge.py scan --interface ID              (PROFINET devices on one adapter)
     python -I vscode_bridge.py plc list|start|stop|restart [--name INSTANCE]   (PLCSIM Advanced only)
-    python -I vscode_bridge.py download --project P --interface I [--address IP] [--changes|--hardware|--first-load] [--trust-plc]
+    python -I vscode_bridge.py download --project P --interface I [--address IP] [--changes|--hardware|--first-load] [--trust-plc] [--reinitialize]
     python -I vscode_bridge.py upload --address IP --interface I --into DIR [--trust-plc]
     python -I vscode_bridge.py web [--project P]   (the web UI on a free port, until stdin closes; it also
                                                     runs the extension's TIA jobs, on one shared session)
@@ -151,23 +151,38 @@ def run(arguments, say):
         from sclang import plcs
         if arguments.source:
             return project_sync.move_source(arguments.root, arguments.source)
+        if arguments.forget:
+            return project_sync.forget(arguments.root, arguments.forget)
         if arguments.propose:
             return plcs.propose(arguments.root)
         change = (plcs.create(arguments.root, arguments.name) if arguments.create else
                   plcs.add_plc(arguments.root, arguments.add_plc) if arguments.add_plc else
                   plcs.add_library(arguments.root, arguments.add_library, arguments.plc) if arguments.add_library else
                   plcs.remove_library(arguments.root, arguments.remove_library, arguments.plc) if arguments.remove_library else
+                  plcs.set_station(arguments.root, arguments.plc, arguments.tia) if arguments.tia else
                   plcs.set_address(arguments.root, arguments.plc, arguments.address) if arguments.address else None)
         if change:
+            project_sync.keep_default(arguments.root)
             return {**change, "written": True}
         if arguments.write:
             found, written = plcs.write(arguments.root)
         else:
             found, written = plcs.read(arguments.root) or plcs.detect(arguments.root), False
         return {**found, "written": written}
+    if arguments.command == "preflight":
+        found = project_sync.preflight(arguments.root, arguments.files, arguments.device)
+        return {"errors": len(found), "findings": found}
     if arguments.command == "status":
+        try:
+            project_sync.keep_default(arguments.root)
+        except OSError:  # a folder that cannot be written
+            pass
         folder = project_sync.Folder(arguments.root)
-        return {"changed": folder.changed(), "deleted": folder.deleted(), "conflicts": folder.conflicts()}
+        return {"synced": bool(folder.manifest["device"]), "fresh": folder.fresh(), "pulled": sorted({folder.plc_of(r) for r in folder.manifest["objects"]}), "changed": folder.changed(), "deleted": folder.deleted(), "conflicts": folder.conflicts()}
+    if arguments.command == "settle":
+        return {"settled": project_sync.settle_all(arguments.root, arguments.file, arguments.take, arguments.other, arguments.merged)}
+    if arguments.command == "merge":
+        return project_sync.merge_files(arguments.root, arguments.file, arguments.other)
     if arguments.command == "resolve":
         project_sync.Folder(arguments.root).resolve(arguments.file, arguments.take == "tia")
         return {"resolved": arguments.file}
@@ -186,6 +201,19 @@ def run(arguments, say):
         if arguments.command == "interfaces":
             return {"interfaces": scan.interfaces()}
         return scan.scan(arguments.interface)
+    if arguments.command == "find-plcs":
+        from bridge.client import HttpTia
+        with HttpTia(os.environ["PLC_BRIDGE_URL"].strip(), keep_lease=True, lease=False) as tia:
+            return find_plcs(tia)
+    if arguments.command == "opcua-auto":
+        from bridge.client import HttpTia
+        with HttpTia(os.environ["PLC_BRIDGE_URL"].strip(), keep_lease=True, lease=False) as tia:
+            try:
+                return tia.opcua_auto(arguments.switch == "on")
+            except Exception as error:
+                if "HTTP 404" in str(error):
+                    raise ValueError("The bridge on the TIA PC is an older one that can't do this: update it there (scripts\\update.ps1) and start it again.") from error
+                raise
     if arguments.command == "plc":
         if os.environ.get("PLC_BRIDGE_URL", "").strip():  # the simulators run on the TIA PC
             if arguments.action == "list":  # looking takes nobody's turn
@@ -210,6 +238,17 @@ def run(arguments, say):
     if arguments.command == "stage":
         return project_sync.Folder(arguments.root).stage(arguments.file, arguments.overwrite, arguments.device)
     from tia import TiaError, session
+
+    def there(tia=None):
+        """The chosen PLC as the TIA project calls it."""
+        root, device = getattr(arguments, "root", None), arguments.device
+        if not root or not device:
+            return device
+        if tia is None:
+            from sclang import plcs
+            return plcs.station_of(root, device)
+        return project_sync.station(tia, root, device, say)
+
     if arguments.command == "config":
         import tia_project
         return tia_project.capture(arguments.project, arguments.root, say)
@@ -218,10 +257,10 @@ def run(arguments, say):
         return tia_project.build(arguments.root, arguments.into, say, arguments.device or (), arguments.copy_of)
     if arguments.command == "settings-pull":
         import tia_project
-        return tia_project.pull_settings(arguments.project, arguments.root, arguments.device, say)
+        return tia_project.pull_settings(arguments.project, arguments.root, there(), say)
     if arguments.command == "settings-push":
         import tia_project
-        return tia_project.push_settings(arguments.project, arguments.root, arguments.device, say)
+        return tia_project.push_settings(arguments.project, arguments.root, there(), say)
     if arguments.command == "softplc":
         return softplc(arguments, say)
     if arguments.command == "tagtable":
@@ -235,7 +274,7 @@ def run(arguments, say):
     if arguments.command == "enable":
         import tia_project
         return tia_project.apply_settings(arguments.project, list(tia_project.QUICK[arguments.what].items()),
-                                          arguments.device, say)
+                                          there(), say)
     if arguments.command == "checksum":
         import checksum
         found = []
@@ -249,21 +288,32 @@ def run(arguments, say):
         return download(arguments, say)
     if arguments.command == "upload":
         return upload(arguments, say)
+    if arguments.command == "upload-into":
+        return upload_into(arguments, say)
     if arguments.command == "plcdiff":
         from webmon import version
         say("Starting TIA Portal and opening the project…")
         with session(arguments.project) as tia:
             say(f"Comparing the project with the PLC at {arguments.address}…")
-            differences, why = version.plc_differences(tia, arguments.address, device=arguments.device)
+            differences, why = version.plc_differences(tia, arguments.address, device=there(tia))
         return {"address": arguments.address, "error": why, "differences": differences or []}
     if arguments.command in ("pull", "compare", "push"):
+        project_sync.keep_default(arguments.root)
+        found = []
+        if arguments.command == "push" and not arguments.unchecked:
+            say("Checking the files offline…")
+            found = project_sync.preflight(arguments.root, arguments.files, arguments.device)
+            if any("unknown" not in f for f in found):  # TIA was not opened
+                return {"saved": False, "refused": True, "errors": len(found), "warnings": 0, "findings": found, "conflicts": [], "messages": []}
         say("Starting TIA Portal and opening the project…")
         with session(arguments.project) as tia:
+            if arguments.command == "compare" and arguments.other:
+                return project_sync.compare(tia, arguments.root, arguments.device, say, other=True)
             if arguments.command == "compare" and arguments.address:
                 from webmon import version
                 report = project_sync.compare(tia, arguments.root, arguments.device, say)
                 say(f"Comparing the project with the PLC at {arguments.address}…")
-                differences, why = version.plc_differences(tia, arguments.address, device=arguments.device)
+                differences, why = version.plc_differences(tia, arguments.address, device=there(tia))
                 report["rows"] = version.with_plc(report["rows"], differences)
                 report["plc"] = {"address": arguments.address, "error": why,
                                  "differences": None if differences is None else len(differences)}
@@ -277,11 +327,11 @@ def run(arguments, say):
             if hasattr(tia, "download"):  # through the bridge: the project is on the TIA PC, so the backup is too
                 backup = lambda project, say: backups.on_the_pc(tia, project, say)  # noqa: E731
             return project_sync.push(tia, arguments.root, arguments.files, arguments.project, say, backup,
-                                     arguments.overwrite, arguments.device)
+                                     arguments.overwrite, arguments.device, found)
     files = [Path(arguments.file)] if arguments.command == "check" else []
     say("Starting TIA Portal and opening the project; nothing will be saved…")
     with tempfile.TemporaryDirectory() as work, session(arguments.project) as tia:
-        plc = tia.plc(arguments.device or None)
+        plc = tia.plc(there(tia) or None)
         if files:
             say(f"Generating blocks from {files[0].name}…")
             try:
@@ -289,8 +339,9 @@ def run(arguments, say):
             except TiaError as error:
                 found = [refused(str(error), files[0])]
                 return {"errors": 1, "warnings": 0, "findings": found}
-        say("Compiling…")
-        result = plc.compile()
+        hardware = getattr(arguments, "hardware", False)
+        say("Compiling the hardware…" if hardware else "Compiling…")
+        result = plc.compile(hardware=True) if hardware else plc.compile()
     others = sources_of(arguments.root, arguments.device) if arguments.root else []
     found = findings(result["messages"], begin_lines(files + others))
     return {"errors": result["errors"], "warnings": result["warnings"], "findings": found,
@@ -300,6 +351,7 @@ def run(arguments, say):
 def tag_table(arguments):
     """The editor's tag table page: read, check against the PLC's other tables, save as TIA's XML, import CSV
     or Excel, export CSV. Changes nothing but the file it is asked to save."""
+    import project_sync
     import tagtable
     from sclang import addresses as sclang_addresses
 
@@ -323,7 +375,8 @@ def tag_table(arguments):
         return {"tables": [{"name": name or Path(arguments.source).stem, "rows": rows,
                             "findings": tagtable.check(rows)} for name, rows in tables.items()]}
     path = Path(arguments.file) if arguments.file else None
-    types = tagtable.udts(tagtable.udt_folder(path)) if path and arguments.action in ("read", "check", "save") else {}
+    unsaved = json.loads(Path(arguments.unsaved).read_text(encoding="utf-8")) if arguments.unsaved else None
+    types = tagtable.udts(tagtable.udt_folder(path), unsaved) if path and arguments.action in ("read", "check", "save", "to-block") else {}
 
     def judged(rows):
         beside = others(path)
@@ -338,14 +391,20 @@ def tag_table(arguments):
         name, rows = tagtable.read(path)
         Path(arguments.to).write_text(tagtable.export_csv(name, rows), encoding="utf-8-sig")
         return {"written": arguments.to, "count": len(rows)}
-    rows = rows_given()
+    rows = tagtable.quoted(rows_given(), types) if arguments.action in ("save", "to-block") else rows_given()
     judgement = judged(rows)
     if arguments.action == "check":
         return judgement
     name = arguments.name or (tagtable.read(path)[0] if path.is_file() else path.stem)
+    if project_sync.is_default(path.as_posix()):
+        name = path.stem  # TIA does not let it be renamed
+    made = tagtable.to_block(path, rows, arguments.tag) if arguments.action == "to-block" else None
+    if made:
+        rows = [r for r in rows if r.get("constant") or r["name"] != arguments.tag]
+        judgement = judged(rows)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(tagtable.write(name, rows), encoding="utf-8", newline="\n")
-    return {"saved": str(path), "name": name, "count": len(rows), **judgement}
+    return {"saved": str(path), "name": name, "count": len(rows), "rows": rows, **({"block": str(made)} if made else {}), **judgement}
 
 
 def softplc_package():
@@ -441,13 +500,18 @@ def plcsim(action, name):
     done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
                            str(Path(__file__).with_name("plcsim.ps1")), action, *([name] if name else [])],
                           capture_output=True, text=True, timeout=60)
+    if done.returncode and "IsEmpty" in done.stderr:
+        raise ValueError(f"{name} is empty (IsEmpty): it holds no hardware and no program, so it cannot go to RUN. It needs a first load")
     if done.returncode:
         raise ValueError(done.stderr.strip() or "PLCSIM Advanced did not answer")
     found = json.loads(done.stdout or "[]")
     return found if isinstance(found, list) else [found]
 
 
-FIRST_LOAD = {"ResetModule": "DeleteAll", "OverwriteSystemData": "Overwrite"}
+# TIA asks this when a data block's structure changed: loading it sets its values back to their start values. Without an
+# answer the whole download fails ("Download configuration '…DataBlockReinitialization' was unhandled")
+REINITIALIZE = {"DataBlockReinitialization": "StopPlcAndReinitialize"}
+FIRST_LOAD = {"ResetModule": "DeleteAll", "OverwriteSystemData": "Overwrite", **REINITIALIZE}  # nothing is left to keep
 
 
 def download(arguments, say):
@@ -455,21 +519,32 @@ def download(arguments, say):
     from tia import session
     say("Starting TIA Portal…")
     with session(arguments.project) as tia:
-        if not arguments.device:  # never one of several PLCs unasked
+        import project_sync
+        root = getattr(arguments, "root", None)
+        if root and arguments.device:
+            arguments.device = project_sync.station(tia, root, arguments.device, say)
+
+        def addresses(name):
+            return project_sync.addresses(tia).get(name, [])
+        if not arguments.device:  # never one of several PLCs unasked; the address that was chosen says which
             names = [p["name"] for p in tia.project_info()["plcs"]]
-            if len(names) > 1:
+            there = [name for name in names if arguments.address and arguments.address in addresses(name)]
+            if len(names) > 1 and len(there) == 1:
+                arguments.device = there[0]
+                say(f"{there[0]} has the address {arguments.address} in the TIA project")
+            elif len(names) > 1:
                 raise ValueError(f"Not downloaded: the project has several PLCs ({', '.join(names)}); choose one")
         plc = tia.plc(arguments.device)
         if arguments.address:  # TIA goes to the address in the project, whatever was chosen in the editor
             name = arguments.device or tia.project_info()["plcs"][0]["name"]
-            there = [a["address"] for d in tia.devices() for item in d.get("items", []) if item.get("name") == name
-                     for a in item.get("addresses", []) if a.get("address")]
+            there = addresses(name)
             if arguments.address not in there:
                 raise ValueError(f"Not downloaded: you chose the PLC at {arguments.address}, but {name} is at "
                                  f"{' and '.join(there) or 'no address'} in the TIA project, and that is where TIA would "
                                  f"send it. Choose the right PLC, or change its address in the project")
         # a PLC that never had a program, or another one's: TIA asks these before it clears it
-        first = {"answers": FIRST_LOAD} if arguments.first_load else {}
+        first = {"answers": FIRST_LOAD} if arguments.first_load else \
+            {"answers": REINITIALIZE} if getattr(arguments, "reinitialize", False) else {}
         whole = arguments.hardware or arguments.first_load
         compiled, said = [], []
         for hardware in (True, False):
@@ -517,6 +592,46 @@ def upload(arguments, say):
                 "messages": result.get("messages", [])}
 
 
+def upload_into(arguments, say):
+    """What the PLC holds, into a TIA project that exists. --look: an upload that was made (--uploaded) against the PLC
+    of the project, nothing is written; without it, what was looked at is written (--only: these files of it): backup,
+    compile, save.
+    --station: the PLC as a new station of the project, hardware included. The PLC itself is only read."""
+    import backups
+    import project_sync
+    from tia import session
+    root = Path(arguments.root).resolve() / project_sync.STATE / project_sync.TRANSFER
+    def backup(tia):
+        return (lambda project, tell: backups.on_the_pc(tia, project, tell)) if hasattr(tia, "download") else backups.before
+    if arguments.station:
+        say("Starting TIA Portal and opening the project…")
+        with session(arguments.project) as tia:
+            before = [p["name"] for p in tia.project_info()["plcs"]]
+            with backup(tia)(arguments.project, say) as guard:
+                say(f"Uploading from {arguments.address}…")
+                result = tia.upload(arguments.address, arguments.interface, trust_plc=arguments.trust_plc) or {}
+                if not result.get("errors"):
+                    guard.saving = True
+                    tia.save_project()
+                    guard.saved = True
+            return {"project": arguments.project, "state": result.get("state"), "errors": result.get("errors"), "messages": result.get("messages", []),
+                    "saved": guard.saved, "added": [p["name"] for p in tia.project_info()["plcs"] if p["name"] not in before]}
+    if arguments.look:
+        say("Reading the PLC of the TIA project…")
+        with session(arguments.project) as tia:
+            device = project_sync.transfer_look(tia, root, arguments.address, arguments.device, say)
+        say("Reading the upload…")
+        with session(arguments.uploaded) as tia:
+            return {"device": device, "plan": project_sync.transfer_plan(tia, root, device, say)}
+    say("Starting TIA Portal and opening the project…")
+    taken = project_sync.transfer_take(root, arguments.only)
+    with session(arguments.project) as tia:
+        result = project_sync.push(tia, root, [], arguments.project, say, backup(tia), device=arguments.device)
+    if result["saved"]:
+        project_sync.transfer_done(root, taken)
+    return {**result, "written": taken if result["saved"] else []}
+
+
 def state_reader(client):
     """address -> {state, kind, instance?}: through the bridge without a lease, on the TIA PC by PLCSIM's list
     or an S7 state query. Read only."""
@@ -528,10 +643,37 @@ def state_reader(client):
     return state_of
 
 
+def find_plcs(tia):
+    """What the TIA PC sees, for a list to choose from: {"found": [{address, label}], "note"}. PLCSIM's instances, and what
+    answers PROFINET's "who is there". Both only look. Without Npcap on that PC there is only the first."""
+    from concurrent.futures import ThreadPoolExecutor
+    found, notes = {}, []
+    with ThreadPoolExecutor(2) as both:
+        simulators, network = both.submit(tia.plc_instances), both.submit(tia.plc_scan)
+    try:
+        for one in simulators.result() or []:
+            for address in one.get("addresses") or []:
+                found[address] = f"PLCSIM {one.get('name', '')}, {one.get('state', '?')}"
+    except Exception as error:
+        notes.append(f"PLCSIM: {error}")
+    try:
+        for part in network.result() or []:
+            if part.get("error"):
+                notes.append(f"{part['interface'].get('name', 'an adapter')}: {part['error']}")
+            for device in part.get("devices") or []:
+                address = device.get("ip") or device.get("address")
+                if address and address != "0.0.0.0" and address not in found:
+                    found[address] = " ".join(str(v) for v in (device.get("name"), device.get("type") or device.get("vendor")) if v) or "a device"
+    except Exception as error:
+        notes.append(f"network: {error}")
+    return {"found": [{"address": a, "label": label} for a, label in found.items()], "note": "; ".join(dict.fromkeys(notes))[:300]}
+
+
 def monitor(address, every=3.0, stop=None, read=None, write=None):
     """For the editor's status panel and confirmations, until stdin closes. Prints one JSON line each:
     {"state": {...}} when the PLC's state changes (and every 15 s), {"approval": {...}} for a request that
-    waits for a person, {"answered": ...} or {"error": ...} for an answer. Reads lines: {"address": ip} to
+    waits for a person, {"gone": {"id", "allowed"?, "by"?}} when it no longer waits (answered at the TIA PC, or timed
+    out), {"answered": ...} or {"error": ...} for an answer. Reads lines: {"address": ip} to
     watch another PLC, {"answer": {"id", "allow", "scope", "code"}} to answer a request."""
     read = read or sys.stdin.readline
     write = write or (lambda message: print(json.dumps(message), flush=True))
@@ -565,20 +707,31 @@ def monitor(address, every=3.0, stop=None, read=None, write=None):
             stop.wait(every)
 
     def approvals():
-        seen = set()
+        seen = {}  # what waits, as last heard
         while client is not None and not stop.is_set():
             try:
-                found = client.approvals(wait=20)
+                found = client.approvals(wait=0 if seen else 20)  # one that is open: its end must not wait for the next one
             except Exception as error:
                 if "404" in str(error):
                     say({"approvals": "off"})
                     return
+                for key in list(seen):  # the bridge is away: what it asked is no longer known to be open
+                    if time.monotonic() - seen[key] > 60:
+                        del seen[key]
+                        say({"gone": {"id": key}})
                 stop.wait(5)
                 continue
-            for entry in found.get("pending", []):
-                if entry["id"] not in seen:
-                    seen.add(entry["id"])
+            pending = {entry["id"]: entry for entry in found.get("pending", [])}
+            decided = {entry["id"]: entry for entry in found.get("decided", [])}  # a bridge before 0.56 does not tell
+            for key in [k for k in seen if k not in pending]:
+                del seen[key]
+                say({"gone": {"id": key, **{k: v for k, v in decided.get(key, {}).items() if k in ("allowed", "by")}}})
+            for key, entry in pending.items():
+                if key not in seen:
                     say({"approval": entry})
+                seen[key] = time.monotonic()
+            if pending:  # ask once a second whether it still waits
+                stop.wait(1)
 
     threads = [threading.Thread(target=states, daemon=True), threading.Thread(target=approvals, daemon=True)]
     for thread in threads:
@@ -606,7 +759,7 @@ def monitor(address, every=3.0, stop=None, read=None, write=None):
     return 0
 
 
-JOBS = ("settings-pull", "settings-push", "enable", "check", "compile", "compare", "pull", "push", "download", "upload", "plcdiff", "config", "build")
+JOBS = ("settings-pull", "settings-push", "enable", "check", "compile", "compare", "pull", "push", "download", "upload", "upload-into", "plcdiff", "config", "build")
 
 
 def web(project):
@@ -637,24 +790,29 @@ def parser():
     commands.add_parser("lsp")
     commands.add_parser("interfaces")
     commands.add_parser("projects")
-    commands.add_parser("bridge-login").add_argument("--user", required=True)
+    command = commands.add_parser("bridge-login")
+    command.add_argument("--url", required=True)
     commands.add_parser("bridge-logout")
     commands.add_parser("bridge-activity")
     commands.add_parser("bridge-status")  # is the token set, does the bridge answer (PLC_BRIDGE_URL)
     commands.add_parser("scan").add_argument("--interface", required=True)
+    commands.add_parser("find-plcs")  # what the bridge's PC sees: [{address, label}] (PLC_BRIDGE_URL)
+    commands.add_parser("opcua-auto").add_argument("switch", choices=("on", "off"))  # this user's OPC UA writes without a confirmation each
     command = commands.add_parser("plc")
     command.add_argument("action", choices=("list", "start", "stop", "restart"))
     command.add_argument("--name", default="")
     command = commands.add_parser("download")
     command.add_argument("--project", required=True)
     command.add_argument("--device")
+    command.add_argument("--root")
     command.add_argument("--interface", required=True)
     command.add_argument("--target", default="1 X1")
     command.add_argument("--address", help="the PLC meant: refused when the project has it at another address")
-    for name in ("changes", "hardware", "first-load", "trust-plc"):  # first-load: hardware too, and the PLC is cleared
+    for name in ("changes", "hardware", "first-load", "trust-plc", "reinitialize"):  # first-load: hardware too, and the PLC is cleared
         command.add_argument("--" + name, action="store_true")
     command = commands.add_parser("plcdiff")
     command.add_argument("--project", required=True)
+    command.add_argument("--root")
     command.add_argument("--device")
     command.add_argument("--address", required=True)
     command = commands.add_parser("config")
@@ -665,12 +823,18 @@ def parser():
         command.add_argument("--project", required=True)
         command.add_argument("--root", required=True)
         command.add_argument("--device")
+    command = commands.add_parser("preflight", help="what a push would be refused for, without TIA")
+    command.add_argument("--root", required=True)
+    command.add_argument("--device")
+    command.add_argument("files", nargs="*")
     command = commands.add_parser("tagtable")
-    command.add_argument("action", choices=("read", "check", "save", "import", "export"))
+    command.add_argument("action", choices=("read", "check", "save", "import", "export", "to-block"))
     command.add_argument("--file", help="the tag table's .xml")
     command.add_argument("--rows", help="a JSON file with the rows (check, save)")
     command.add_argument("--name", help="the table's name (save; default: the one in the file, or the file's name)")
     command.add_argument("--source", help="a .csv or .xlsx (import)")
+    command.add_argument("--tag", help="to-block: the tag of a PLC data type that becomes a data block")
+    command.add_argument("--unsaved", help="a JSON file {path: text}: data types being edited, as they are in the editor")
     command.add_argument("--sheet")
     command.add_argument("--to", help="the .csv to write (export)")
     command = commands.add_parser("softplc")
@@ -689,6 +853,7 @@ def parser():
     command.add_argument("--work", required=True)
     command = commands.add_parser("enable")
     command.add_argument("what", choices=("putget", "opcua"))
+    command.add_argument("--root")
     command.add_argument("--project", required=True)
     command.add_argument("--device")
     command = commands.add_parser("checksum", help="one checksum per project and PLC; with --against, what differs")
@@ -706,9 +871,21 @@ def parser():
     command.add_argument("--interface", required=True)
     command.add_argument("--into", required=True)
     command.add_argument("--trust-plc", action="store_true")
+    command = commands.add_parser("upload-into", help="what a PLC holds, into a TIA project that exists")
+    command.add_argument("--root", required=True)
+    command.add_argument("--project", required=True)
+    command.add_argument("--address", required=True)
+    command.add_argument("--device", help="the PLC of that project; default: the one at the address")
+    command.add_argument("--uploaded", help="with --look: the project that upload made")
+    command.add_argument("--look", action="store_true", help="only say what would change")
+    command.add_argument("--only", nargs="+", metavar="FILE", help="write only these objects of the look, by their file")
+    command.add_argument("--station", action="store_true", help="as a new station, with its hardware")
+    command.add_argument("--interface")
+    command.add_argument("--trust-plc", action="store_true")
     commands.add_parser("web").add_argument("--project")
     commands.add_parser("monitor").add_argument("--address")
     command = commands.add_parser("watch")  # the monitor's values (plc_watch.py)
+    command.add_argument("--write", action="store_true", help="a person may change a PLC's values here (the Monitor page)")
     command.add_argument("--source", required=True)
     command.add_argument("--root")
     for name in ("check", "compile"):
@@ -718,6 +895,8 @@ def parser():
         command.add_argument("--root")
         if name == "check":
             command.add_argument("file")
+        else:
+            command.add_argument("--hardware", action="store_true", help="the device configuration instead of the program")
     commands.add_parser("status").add_argument("--root", required=True)
     command = commands.add_parser("project")  # the PLCs of the folder
     command.add_argument("--root", required=True)
@@ -730,11 +909,23 @@ def parser():
     command.add_argument("--add-library", metavar="FOLDER", help="for every PLC, or with --plc for one")
     command.add_argument("--remove-library", metavar="REFERENCE", help="its files are not touched")
     command.add_argument("--address", help="the network address of --plc")
+    command.add_argument("--forget", metavar="FOLDER", help="drop the sync record of a folder that is no PLC")
+    command.add_argument("--tia", metavar="NAME", help="which PLC of the TIA project --plc is")
     command.add_argument("--plc")
     commands.add_parser("audit").add_argument("--root", required=True)
     command = commands.add_parser("resolve")
     command.add_argument("--root", required=True)
     command.add_argument("--take", choices=("mine", "tia"), required=True)
+    command.add_argument("file")
+    command = commands.add_parser("settle", help="one object of the last comparison: which side the file takes")
+    command.add_argument("--root", required=True)
+    command.add_argument("--take", choices=("mine", "tia", "merged", "delete"), required=True)
+    command.add_argument("--merged", help="the file with the merged text")
+    command.add_argument("--other", action="store_true", help="of the comparison with another project")
+    command.add_argument("file", nargs="+", help="as the comparison names it")
+    command = commands.add_parser("merge", help="the files of a three-way merge of one object")
+    command.add_argument("--root", required=True)
+    command.add_argument("--other", action="store_true")
     command.add_argument("file")
     command = commands.add_parser("stage")
     command.add_argument("--root", required=True)
@@ -747,9 +938,11 @@ def parser():
         command.add_argument("--device")
         command.add_argument("--root", required=True)
         if name == "compare":
+            command.add_argument("--other", action="store_true")  # not the project the folder is synced with
             command.add_argument("--address")  # of the PLC: adds how it stands against the project
         if name == "push":
             command.add_argument("--overwrite", action="store_true")
+            command.add_argument("--unchecked", action="store_true", help="send although the offline check found errors")
             command.add_argument("files", nargs="*")
     return top
 
@@ -770,7 +963,7 @@ def main(argv):
             softplc_package()
         except ValueError:
             pass  # only the names of the folder's variables need it
-        return plc_watch.run(arguments.source, arguments.root)
+        return plc_watch.run(arguments.source, arguments.root, write=arguments.write)
     if arguments.command == "softplc" and arguments.action == "serve":
         softplc_package()
         from softplc.__main__ import main as softplc_main
@@ -783,10 +976,12 @@ def main(argv):
     if arguments.command in ("bridge-login", "bridge-logout", "bridge-activity"):
         from bridge import __main__ as client
         url = os.environ.get("PLC_BRIDGE_URL", "")
+        def signed_in():  # {"user", "secret", "access_id", "access_secret"} as one line of standard input
+            said = json.loads(sys.stdin.buffer.readline().decode("utf-8"))
+            return client.connect(arguments.url, **{k: said.get(k) or "" for k in ("user", "secret", "access_id", "access_secret")})
         try:
             emit(result={"ended": client.sign_out(url)} if arguments.command == "bridge-logout" else
-                 client.activity(url) if arguments.command == "bridge-activity" else
-                 {"user": client.sign_in(url, arguments.user, sys.stdin.buffer.readline().decode("utf-8").rstrip("\r\n"))})
+                 client.activity(url) if arguments.command == "bridge-activity" else signed_in())
             return 0
         except (ValueError, OSError, client.credentials.CredentialsError) as error:
             emit(error=str(error))

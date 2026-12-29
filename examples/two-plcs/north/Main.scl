@@ -1,4 +1,20 @@
 ORGANIZATION_BLOCK "Main"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+
 BEGIN
-   "Level".value := "ScaleRaw"(raw := "Level".raw, low := 0.0, high := 100.0);
+	  "Level".value := "ScaleRaw"(raw := "Level".raw, low := 0.0, high := 100.0);
+	  "Limits"();
+	  "Pump_DB"(start := "Cmd".start OR "StartButton" OR ("Cmd".auto AND "Status".low),
+	            stop := "Cmd".stop OR "StopButton");
+	  "Tank_DB"(pump := "Pump_DB".run, drain := "Cmd".auto, level := "Level".value, raw := "Level".raw);
+	  "PumpRun" := "Pump_DB".run;
+	
+	  IF "Motor_speed".enable THEN
+	      
+	     "Motor_speed".speed += 0.1;
+	
+	  END_IF;
+	
 END_ORGANIZATION_BLOCK
+

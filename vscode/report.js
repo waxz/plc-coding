@@ -4,6 +4,7 @@ const vscode = require("vscode");
 const fs = require("fs");
 const path = require("path");
 const { shell, escape, nonce } = require("./compare");
+const jobs = require("./jobs");
 
 let panel, shown, running;
 
@@ -37,17 +38,17 @@ function page(view, key) {
       <td class="${row.severity === "error" ? "bad" : "warn"}">${ICON[row.severity] || ""} ${escape(row.severity)}</td>
       <td class="text">${escape(row.message)}</td><td class="muted">${row.file ? `${escape(short(row.file))}${row.line ? `:${row.line}` : ""}` : ""}</td></tr>`);
     const said = (section.messages || []).map(m => `${"  ".repeat(m.depth || 0)}${m.state ? `${m.state}: ` : ""}${m.text}`);
-    return `<h2><b>${escape(section.title)}</b> <span class="muted">${escape(section.summary || "")}</span></h2>
+    return `<div class="card ${section.rows.some(r => r.severity === "error") ? "wrong" : section.rows.length ? "warned" : "fine"}"><h2><b>${escape(section.title)}</b> <span class="muted">${escape(section.summary || "")}</span></h2>
       ${rows.length ? `<table><tr><th></th><th>What TIA says</th><th>Where</th></tr>${rows.join("")}</table>` : `<div class="muted">No errors or warnings.</div>`}
-      ${said.length ? `<details><summary>Everything TIA said (${said.length} lines)</summary><pre>${escape(said.join("\n"))}</pre></details>` : ""}`;
+      ${said.length ? `<details><summary>Everything TIA said (${said.length} lines)</summary><pre>${escape(said.join("\n"))}</pre></details>` : ""}</div>`;
   });
   const steps = view.steps.map((step, i) => `<li class="muted">${escape(step)}${!view.done && i === view.steps.length - 1 ? " \u23f3" : ""}</li>`);
-  const verdict = view.verdict ? `<h2 class="${view.ok ? "good" : "bad"}">${view.ok ? "\u2713" : "\u2717"} ${escape(view.verdict)}</h2>`
+  const verdict = view.verdict ? `<div class="card verdict ${view.ok ? "fine" : "wrong"}"><h2><b class="${view.ok ? "good" : "bad"}">${view.ok ? "\u2713" : "\u2717"}</b> ${escape(view.verdict)}</h2></div>`
     : view.done ? "" : `<h2 class="muted">Working\u2026</h2>`;
   return shell(key, "", `<h2><b>${escape(view.title)}</b></h2>${verdict}
 ${view.compare && view.done ? `<div class="bar"><button id="compare" class="primary">Show the comparison</button></div>` : ""}
 ${sections.join("")}
-<details ${view.done ? "" : "open"}><summary>Steps</summary><ul>${steps.join("")}</ul></details>
+<div class="card"><details ${view.done && view.ok ? "" : "open"}><summary>Steps</summary><ul>${steps.join("")}</ul></details></div>
 <style>.warn { color: var(--vscode-editorWarning-foreground, #bf8803); } td.text { white-space: pre-wrap; } pre { white-space: pre-wrap; }
 details { margin: 10px 0; } summary { cursor: pointer; } ul { padding-left: 18px; }</style>
 <script nonce="${key}">
@@ -78,21 +79,22 @@ async function run(context, title, work) {
   if (running) return work(running);
   const view = shown = { title, steps: [], sections: [] };
   const part = {
-    step(text) { view.steps.push(text); paint(context); },
+    step(text) { view.steps.push(text); jobs.step(text); paint(context); },
     section(section) {
       const root = require("./project").folder();
       section.rows = explain(section.rows, root ? ioTags(root) : []).sort((a, b) => (RANK[a.severity] ?? 2) - (RANK[b.severity] ?? 2));
       view.sections.push(section);
       paint(context);
     },
-    verdict(ok, text, compare) { Object.assign(view, { ok, verdict: text, compare }); paint(context); },
+    verdict(ok, text, compare) { jobs.verdict(ok, text); Object.assign(view, { ok, verdict: text, compare }); paint(context); },
   };
   running = part;
   paint(context, true);
   try {
     return await work(part);
   } catch (error) {
-    part.verdict(false, error.message);
+    part.verdict(false, require("./failures").short(error.message));
+    if (!view.sections.some(s => s.failed)) part.section({ title: "What failed", failed: true, summary: "", rows: [{ severity: "error", message: require("./failures").short(error.message) }], messages: String(error.message).split("\n").map(text => ({ text })) });
     throw error;
   } finally {
     running = undefined;
@@ -104,4 +106,7 @@ async function run(context, title, work) {
 const count = (rows, severity) => rows.filter(r => r.severity === severity).length;
 const tally = (errors, warnings) => `${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}`;
 
-module.exports = { run, page, count, tally, ioTags, explain };
+// the page of the last job again, after it was closed
+const again = context => shown ? (paint(context, true), true) : false;
+
+module.exports = { run, again, page, count, tally, ioTags, explain };

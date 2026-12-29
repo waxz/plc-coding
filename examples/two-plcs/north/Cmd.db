@@ -1,0 +1,14 @@
+DATA_BLOCK "Cmd"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      start : Bool;
+      stop : Bool;
+      auto : Bool;   // drains, and fills again when low: the level never rests
+   END_VAR
+
+
+BEGIN
+
+END_DATA_BLOCK
+

@@ -4,6 +4,7 @@
 // real-time run whose tags are served over OPC UA as PLCSIM names them. No TIA, no PLC, nothing is written
 // anywhere but in the soft CPU.
 const vscode = require("vscode");
+const failures = require("./failures");
 const path = require("path");
 const readline = require("readline");
 const projectFiles = require("./project");
@@ -38,16 +39,6 @@ class SoftPlc {
   // the folder softplc runs: one project. The one chosen, else the folder that is open.
   root() { return this.deps.memory.get("workFolder") || this.deps.memory.get("softplcFolder") || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath; }
   tests() { return vscode.workspace.findFiles(new vscode.RelativePattern(this.root(), TESTS), SKIP, 200).then(found => found.map(u => u.fsPath).sort()); }
-
-  async ladderBlocks() {
-    const found = await vscode.workspace.findFiles(new vscode.RelativePattern(this.root(), "**/*.xml"), SKIP, 500);
-    const blocks = [];
-    for (const uri of found) {
-      try { if (isLadder(Buffer.from(await vscode.workspace.fs.readFile(uri)).toString("utf8"))) blocks.push(uri.fsPath); }
-      catch { }
-    }
-    return blocks.sort();
-  }
 
   // the working folder changed: what ran and what was found belong to the old one
   reset() {
@@ -388,7 +379,11 @@ class SoftPlc {
     child.on("exit", code => {
       if (this.runs.get(plc.name) !== run) return;
       this.runs.delete(plc.name);
-      if (code) vscode.window.showErrorMessage(`PLC Proof ${plc.name}: ${run.reason || `ended (${code}); see the output`}`);
+      if (code) {
+        const why = run.reason || `it ended (${code}); the log says more`;
+        vscode.window.showErrorMessage(`PLC Proof ${plc.name}: ${why}`);
+        failures.note("softplcStart", why, { title: `Simulation of ${plc.name}: ended` });
+      }
       this.refresh();
     });
   }
@@ -462,12 +457,13 @@ class SoftPlc {
 
 function register(context, deps) {
   const soft = new SoftPlc(deps);
-  const command = (name, run) => context.subscriptions.push(vscode.commands.registerCommand(name, async (...args) => {
+  const command = (name, run) => context.subscriptions.push(failures.command(name, async (...args) => {
     try { return await run(...args); } catch (error) {
       deps.output.appendLine(error.message);
       const elsewhere = /declared twice|no blocks found/.test(error.message);  // the wrong folder
-      vscode.window.showErrorMessage(`PLC Proof: ${error.message.split("\n")[0].slice(0, 300)}`,
+      vscode.window.showErrorMessage(`PLC Proof: ${failures.short(error.message)}`,
         ...(elsewhere ? ["Choose folder…"] : [])).then(pick => { if (pick) vscode.commands.executeCommand("tiaScl.setFolder"); });
+      return { failed: error.message };
     }
   }));
   command("tiaScl.softplcFolder", () => vscode.commands.executeCommand("tiaScl.setFolder"));

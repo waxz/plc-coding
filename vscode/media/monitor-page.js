@@ -11,9 +11,10 @@
   const LONGEST = 900;  // the history kept, seconds
 
   let config = { tables: [], trends: [], span: 60 };
-  let table = 0, chart = 0, monitoring = true, paused = false, connected = false, wanted = false, writable = false;
+  let table = 0, chart = 0, monitoring = true, paused = false, connected = false, wanted = false, writable = false, simulation = false, locked = "";
   let folder = [], browsed = null;  // [{name, address}], [{name, type}]
   const values = {}, errors = {}, history = {}, chosen = new Set(), closed = new Set();
+  const waiting = new Set();  // watch rows whose write waits for a person's confirmation
   const problems = new WeakMap();  // watch row -> why its modify value was not written
   let now = 0, dirty = false;
 
@@ -119,10 +120,13 @@
 
   // ---- watch tables ----
   function typeOf(name) {
-    return types.typeOf(folder.find(v => v.name === name)?.type, (browsed || []).find(v => v.name === name)?.type);
+    const same = v => types.same(v.name, name);
+    return types.typeOf(folder.find(same)?.type, (browsed || []).find(same)?.type);
   }
   // the problem of a row, said where it was typed
+  const WAITS = "waiting for your confirmation\u2026";
   function complain(row, text) {
+    waiting.delete(row);
     text ? problems.set(row, text) : problems.delete(row);
     const at = config.tables[table].rows.indexOf(row), cell = at < 0 ? null : $("rows").querySelector(`td.modify[data-row="${at}"]`);
     if (!cell) return;
@@ -131,7 +135,7 @@
   }
   function drawTables() {
     $("modify").disabled = !writable;
-    $("modify").title = writable ? "write every ticked modify value once" : "only PLC Proof is written from here";
+    $("modify").title = !writable ? locked : simulation ? "write every ticked modify value once" : "write every ticked modify value once, after one confirmation";
     unsuggest();
     table = Math.min(table, config.tables.length - 1);
     $("tables").replaceChildren(...config.tables.map((t, n) => el("button", { textContent: t.name, className: n === table ? "on" : "",
@@ -157,16 +161,16 @@
         ...types.formats(typeOf(row.name)).map(f => el("option", { value: f, textContent: f })));
       how.value = types.formats(typeOf(row.name)).includes(row.format) ? row.format : "Auto";
       const modify = el("input", { type: "text", value: row.modify || "", disabled: !writable,
-        title: writable ? "Enter writes it" : "only PLC Proof is written from here",
+        title: !writable ? locked : simulation ? "Enter writes it" : "Enter writes it to the PLC, after a confirmation",
         onchange: () => { row.modify = modify.value.trim(); row.apply = !!row.modify; tick.checked = row.apply; keep(); check(row); },
-        onkeydown: e => { if (e.key === "Enter" && modify.value.trim()) { row.modify = modify.value.trim(); write(row); keep(); } } });
+        onkeydown: e => { if (e.key === "Enter" && modify.value.trim()) { row.modify = modify.value.trim(); write([row]); keep(); } } });
       const tick = el("input", { type: "checkbox", checked: !!row.apply, disabled: !writable,
         onchange: () => { row.apply = tick.checked; keep(); } });
       const comment = el("input", { type: "text", value: row.comment || "", onchange: () => { row.comment = comment.value; keep(); } });
       const value = el("td", { className: "value" });
       value.dataset.row = n;
-      const problem = problems.get(row) || "";
-      const edited = el("td", { className: "modify" + (problem ? " wrong" : ""), title: problem }, modify, el("div", { textContent: problem }));
+      const problem = problems.get(row) || "", note = problem || (waiting.has(row) ? WAITS : "");
+      const edited = el("td", { className: "modify" + (problem ? " wrong" : waiting.has(row) ? " waits" : ""), title: note }, modify, el("div", { textContent: note }));
       edited.dataset.row = n;
       cells.push(el("td", { textContent: addresses[row.name] || "" }), el("td", { textContent: typeOf(row.name) }), el("td", {}, how), value, edited, el("td", {}, tick),
         el("td", {}, comment), el("td", {}, el("button", { textContent: "✕", title: "delete the line",
@@ -181,19 +185,40 @@
     complain(row, found.error);
     return found;
   }
-  function write(row) {
-    const found = check(row);
-    if (!found.error) host.postMessage({ write: { name: row.name, value: found.value } });
+  // all of them as one request, so that a PLC's are confirmed once; none when one is wrong
+  function write(rows) {
+    const found = rows.map(row => ({ row, ...check(row) }));
+    if (!found.length || found.some(f => f.error)) return;
+    host.postMessage({ write: found.map(f => ({ name: f.row.name, value: f.value })) });
+    if (simulation) return;
+    for (const { row } of found) waiting.add(row);
+    drawTables();
   }
   function paintValues() {
     const rows = config.tables[table].rows;
     for (const cell of $("rows").querySelectorAll("td.value")) {
       const row = rows[+cell.dataset.row], error = errors[row.name];
       const live = monitoring && connected && row.name in values;
-      cell.textContent = !monitoring ? "" : error ? "?" : types.show(values[row.name], row.format || "Auto", typeOf(row.name));
+      const gone = /BadNodeIdUnknown/.test(error || "");
+      cell.textContent = !monitoring ? "" : gone ? "not in the PLC" : error ? "?" : connected && row.name && !(row.name in values) ? "\u2026" : types.show(values[row.name], row.format || "Auto", typeOf(row.name));
       cell.title = error || "";
       cell.className = "value" + (error ? " error" : live ? values[row.name] === true ? " live true" : " live" : "");
     }
+  }
+
+  // names the PLC does not have are said once, in words, with the reason: a column of "?" looks like a slow connection
+  let loaded = null;
+  function explainMissing() {
+    const all = [...new Set([...Object.keys(values), ...Object.keys(errors)])], gone = all.filter(n => /BadNodeIdUnknown/.test(errors[n] || ""));
+    const some = gone.length === all.length ? `None of these ${all.length} variables is` : `${gone.length} of ${all.length} variables ${gone.length > 1 ? "are" : "is"} not`;
+    const reason = simulation ? "Your files are newer than the simulation: load the changes into it."
+      : !loaded ? "The PLC runs an older or another program: these files were not loaded into it from this window. Deploy loads them."
+        : loaded.ok ? `The PLC was last loaded ${loaded.when}, and these are not in that program: they are newer, or not reachable for OPC UA in their data block. Deploy loads what changed.`
+          : `The last download failed (${loaded.when}), so the PLC still runs its old program: ${loaded.text}`;
+    const text = gone.length && monitoring ? `${some} in the ${simulation ? "simulation" : "PLC"}. ${reason}` : "", box = $("missing");
+    if (box.lastText !== text) { box.lastText = text; box.children[1].textContent = text; }
+    box.hidden = !text;
+    $("deploy").hidden = simulation;
   }
 
   // ---- trends ----
@@ -216,7 +241,7 @@
     paintTrends();
   }
   function addToTrend(trend, list) {
-    for (const name of list) if (name && !trend.variables.includes(name)) trend.variables.push(name);
+    for (const name of list) if (name && !trend.variables.some(v => types.same(v, name))) trend.variables.push(name);
     changed(); drawTrends();
   }
   function paintTrends() {
@@ -247,10 +272,14 @@
     $("message").className = good ? "good" : "";
   }
   // Disconnect only while the field says what is connected; an address that was changed can be connected
-  const same = () => source.kind === "simulation" || types.address($("address").value).host === source.address;
+  const direct = () => source.kind !== "bridge", shownAddress = () => source.kind === "simulation" ? source.url : source.address;
+  const same = () => direct() ? types.endpoint($("address").value).url === types.endpoint(shownAddress()).url : types.address($("address").value).host === source.address;
   const connectButton = () => { $("connect").textContent = !wanted || !same() ? "Connect" : connected ? "Disconnect" : "Cancel"; };
   function connect() {
-    if (source.kind === "simulation") return host.postMessage({ connect: true });
+    if (direct()) {
+      const typed = $("address").value.trim(), { error } = types.endpoint(typed);
+      return error && typed ? message(error) : host.postMessage({ connect: true, direct: typed });  // nothing typed: the simulation
+    }
     const { host: address, error } = types.address($("address").value);
     if (error) return message(error);
     host.postMessage({ connect: true, address });
@@ -262,30 +291,35 @@
     message(""); status("busy", "connecting…"); watch(); paintValues();
   }
 
-  // ---- the data source: this PLC's simulation, or the PLC through the bridge. The SCL editors and the ladder view
-  // have the same choice, and it changes in all of them ----
+  // ---- the data source: an address that this machine reaches (this PLC's simulation, or a PLC), or the PLC through
+  // the bridge. The SCL editors and the ladder view have the same choice, and it changes in all of them ----
   let source = { kind: "simulation", address: "", url: "", bridge: true }, listing = false;
-  const known = [];  // [{address, label}] found so far
+  const scans = {};  // "direct" | "bridge" -> {found: [{address, label}], note, running}: what the last scan found
+  const way = () => direct() ? "direct" : "bridge";
   function showSource(said) {
     source = said;
-    const simulated = source.kind === "simulation";
-    for (const button of $("kind").children) button.className = button.dataset.kind === source.kind ? "on" : "";
-    $("kind").lastElementChild.textContent = source.bridge ? "Bridge" : "PLC";
-    $("address").value = simulated ? source.url : source.address;
-    $("address").readOnly = simulated;
-    $("address").title = simulated ? "this PLC's simulation" : "the PLC's address, kept in the project file";
-    $("address").placeholder = "the PLC's address, for example 192.168.0.1";
-    $("find").hidden = simulated;
+    for (const button of $("kind").children) button.className = button.dataset.kind === way() ? "on" : "";
+    $("address").value = shownAddress();
+    $("address").title = source.kind === "simulation" ? "this PLC's simulation on this machine; type a PLC's address to read that one" : direct() ? "read from this machine, without the bridge; empty: the simulation" : "the PLC's address, kept in the project file";
+    $("address").placeholder = direct() ? "an address, or empty for the simulation" : "the PLC's address, for example 192.168.0.1";
+    showScan();
     connectButton();
   }
-  function list(note) {
+  function showScan() {
+    const running = scans[way()]?.running;
+    $("scan").disabled = !!running; $("scan").textContent = running ? "Scanning\u2026" : "Scan";
+    if (listing) list();
+  }
+  function list() {
     unsuggest();
     listing = true;
+    const { found = [], note = "", running } = scans[way()] || { note: "Not scanned yet: choose Scan." };
+    const says = running ? "looking for PLCs\u2026" : note || (found.length ? "" : "nothing found: type the address");
     const box = $("suggest"), at = $("address").getBoundingClientRect();
     Object.assign(box.style, { left: `${at.left}px`, minWidth: `${at.width}px`, maxHeight: "260px", top: `${at.bottom}px`, bottom: "auto" });
-    box.replaceChildren(...known.map(p => el("div", { className: p.address === $("address").value ? "on" : "",
+    box.replaceChildren(...found.map(p => el("div", { className: p.address === $("address").value ? "on" : "",
       onmousedown: e => { e.preventDefault(); unlist(); $("address").value = p.address; connect(); } }, p.address, el("small", { textContent: p.label }))),
-      ...(note ? [el("p", { textContent: note })] : []));
+      ...(says ? [el("p", { textContent: says })] : []));
     box.hidden = false;
   }
   const unlist = () => { if (listing) unsuggest(); };
@@ -294,19 +328,21 @@
   $("address").onkeydown = e => { if (e.key === "Enter") { unlist(); connect(); } else if (e.key === "Escape") unlist(); };
   $("address").oninput = () => { unlist(); connectButton(); };
   for (const button of $("kind").children) button.onclick = () => { unlist(); message(""); host.postMessage({ kind: button.dataset.kind }); };
-  $("find").onclick = () => {
-    if (listing) return unlist();
-    list("looking for PLCSIM…");
-    host.postMessage({ find: true });
+  $("deploy").onclick = () => host.postMessage({ deploy: true });
+  $("scan").onclick = () => {
+    scans[way()] = { ...scans[way()], note: "", running: true };
+    listing = true; showScan();
+    host.postMessage({ scan: way() });
   };
-  addEventListener("mousedown", e => { if (!$("suggest").contains(e.target) && e.target !== $("find")) unlist(); });
+  $("found").onclick = () => listing ? unlist() : list();
+  addEventListener("mousedown", e => { if (!$("suggest").contains(e.target) && !["found", "scan"].includes(e.target.id)) unlist(); });
   $("save").onclick = () => host.postMessage({ save: config });
   $("load").onclick = () => host.postMessage({ load: true });
   $("search").oninput = drawVariables;
   $("browse").onclick = () => connected ? host.postMessage({ browse: true }) : message("connect first");
   $("to-watch").onclick = () => {
     const rows = config.tables[table].rows;
-    for (const name of chosen) if (!rows.some(r => r.name === name)) rows.push({ name, format: "Auto" });
+    for (const name of chosen) if (!rows.some(r => types.same(r.name, name))) rows.push({ name, format: "Auto" });
     chosen.clear(); changed(); drawTables(); drawVariables();
   };
   $("to-trend").onclick = () => {
@@ -322,7 +358,7 @@
   };
   addEventListener("wheel", e => { if (!$("suggest").contains(e.target)) unsuggest(); });
   $("monitoring").onclick = () => { monitoring = !monitoring; $("monitoring").className = monitoring ? "on" : ""; paintValues(); };
-  $("modify").onclick = () => config.tables[table].rows.filter(r => r.apply && r.modify).forEach(write);
+  $("modify").onclick = () => write(config.tables[table].rows.filter(r => r.apply && r.modify));
   $("rename").onclick = () => {
     const tab = $("tables").children[table], field = el("input", { value: config.tables[table].name });
     field.onchange = () => { config.tables[table].name = field.value.trim() || config.tables[table].name; keep(); drawTables(); };
@@ -340,26 +376,33 @@
 
   addEventListener("message", ({ data: m }) => {
     if (m.setup) { adopt(m.setup.config); drawVariables(); }
+    if (m.show) {
+      if (m.show.add === "table") { if (config.tables.some(t => t.rows.length)) config.tables.push(newTable()); table = config.tables.length - 1; changed(); }
+      if (m.show.add === "trend") { if (config.trends.some(t => t.variables.length)) config.trends.push(newTrend()); chart = config.trends.length - 1; changed(); }
+      if (m.show.table < config.tables.length) table = m.show.table;
+      if (m.show.trend < config.trends.length) chart = m.show.trend;
+      drawTables(); drawTrends();
+      $(m.show.table >= 0 || m.show.add === "table" ? "tables" : "trend-tabs").scrollIntoView({ block: "nearest" });
+    }
     if (m.choice) showSource(m.choice);
     if (m.connecting) connecting();
+    if ("loaded" in m) { loaded = m.loaded; if (connected) explainMissing(); }
     if (m.load) { adopt(m.load); keep(); message("loaded into this PLC's monitor", true); }
     if (m.names) { folder = m.names; drawVariables(); drawTables(); }
     if (m.source && wanted) {
-      connected = true; writable = m.source.writable;
-      status("good", `connected: ${m.source.writable ? "PLC Proof simulation" : m.source.what}`); message(""); drawTables();
+      connected = true; writable = m.source.writable; simulation = !!m.source.simulation; locked = m.source.why || "";
+      status("good", `connected: ${simulation ? "PLC Proof simulation" : m.source.what}`); message(""); drawTables();
       host.postMessage({ browse: true });
     }
     if (m.browse) { browsed = m.browse; drawVariables(); drawTables(); }
     if (m.written) for (const row of config.tables.flatMap(t => t.rows)) {
       if (row.name === m.written.name) complain(row, m.written.error && `not written: ${m.written.error}`);
     }
-    if (m.error && wanted) { connected = false; status("bad", "no connection, trying again…"); message(m.error); paintValues(); }
+    if (m.error || m.disconnected || m.connecting) waiting.clear();
+    if (m.error && wanted) { connected = false; status("bad", "no connection, trying again…"); $("missing").hidden = true; message(m.error); paintValues(); }
     if (m.message) message(m.message, m.good);
-    if (m.found) {
-      known.push(...m.found.filter(p => !known.some(k => k.address === p.address)));
-      if (listing) list(known.length ? "" : "no PLCSIM is running: type the address");
-    }
-    if (m.disconnected) { wanted = connected = false; status("", "not connected"); message(m.why || ""); paintValues(); }
+    if (m.found) { scans[m.of] = m.found; showScan(); }
+    if (m.disconnected) { wanted = connected = false; status("", "not connected"); $("missing").hidden = true; message(m.why || ""); paintValues(); }
     if (m.values && wanted) {
       for (const name in values) delete values[name];
       for (const name in errors) delete errors[name];
@@ -373,6 +416,7 @@
       }
       dirty = true;
       paintValues();
+      explainMissing();
     }
   });
   host.postMessage({ ready: true });

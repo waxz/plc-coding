@@ -84,7 +84,7 @@ END_DATA_BLOCK
 
 
 def main(body, extra=""):
-    return {"D.db": DATA, "Main.scl": f'{extra}\nORGANIZATION_BLOCK "Main"\nBEGIN\n{body}\nEND_ORGANIZATION_BLOCK\n'}
+    return {"D.db": DATA, "Main.scl": f'{extra}\nORGANIZATION_BLOCK "Main" {{ S7_Optimized_Access := \'TRUE\' }}\nBEGIN\n{body}\nEND_ORGANIZATION_BLOCK\n'}
 
 
 class LanguageTests(unittest.TestCase):
@@ -231,7 +231,7 @@ class LadderTests(unittest.TestCase):
                        ("13.out", ["14.in", "15.in"]), ("@3", ["14.operand"]), ("@4", ["15.operand"]), ("@5", ["15.bit"])])
         files = {"L.db": 'DATA_BLOCK "L"\nNON_RETAIN\n VAR start : Bool; stop : Bool; run : Bool; pulse : Bool; mem : Bool; END_VAR\n'
                          'BEGIN\nEND_DATA_BLOCK\n',
-                 "T.xml": text, "Main.scl": 'ORGANIZATION_BLOCK "Main"\nBEGIN\n"T"();\nEND_ORGANIZATION_BLOCK\n'}
+                 "T.xml": text, "Main.scl": 'ORGANIZATION_BLOCK "Main" { S7_Optimized_Access := \'TRUE\' }\nBEGIN\n"T"();\nEND_ORGANIZATION_BLOCK\n'}
         cpu = cpu_of(files)
         cpu.write('"L".start', True)
         cpu.cycle()

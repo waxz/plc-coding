@@ -41,3 +41,8 @@ details { margin-top: 18px; } summary { cursor: pointer; font-weight: 600; }
 #assignment td.clash { background: color-mix(in srgb, var(--vscode-errorForeground, #e33) 60%, transparent); }
 #assignment tr.gap td { border-left: 0; border-right: 0; height: 6px; }
 .legend span { display: inline-block; width: 11px; height: 11px; margin: 0 4px 0 12px; vertical-align: -1px; }
+/* the head, the table and the findings each have a ground of their own */
+header { background: color-mix(in srgb, var(--vscode-charts-blue, #1a85ff) 14%, var(--vscode-editor-background, #fff)); padding: 8px 10px; border-radius: 5px; }
+#tags th { background: color-mix(in srgb, var(--vscode-charts-green, #388a34) 16%, var(--vscode-editor-background, #fff)); }
+#tags tr:nth-child(even) td { background: color-mix(in srgb, var(--vscode-charts-green, #388a34) 5%, transparent); }
+#findings:not(:empty) { background: color-mix(in srgb, var(--vscode-charts-orange, #d18616) 9%, var(--vscode-editor-background, #fff)); padding: 6px 10px; border-radius: 5px; }

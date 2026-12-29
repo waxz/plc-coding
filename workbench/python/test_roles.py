@@ -9,17 +9,20 @@ import secrets
 import shutil
 import sys
 import tempfile
+import time
+import queue
 import threading
 import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
 from bridge import __main__ as command
 from bridge import roles
 from bridge.activity import Activity, describe_command, digest, problems
 from bridge.client import HttpTia
-from bridge.plc import ApprovalBoard, PlcService, Targets
+from bridge.plc import ApprovalBoard, Denied, PlcService, Targets
 from bridge.server import Bridge, make_server, tia_starter
 from bridge.users import Users
 from plcc.siemens import SiemensAdapter
@@ -252,7 +255,119 @@ class OverTheBridge(unittest.TestCase):
         confirmed = self.entries("confirmed")[0]
         self.assertTrue(confirmed["by"].startswith("the editor: carl (commissioner)"))
         self.assertEqual(("10.0.0.9", {"x": 5}), (confirmed["what"]["address"], confirmed["what"]["values"]))
-        self.assertEqual({"address": "10.0.0.9", "target": "real", "values": {"x": 5}}, self.entries("write")[0]["what"])
+        self.assertEqual({"address": "10.0.0.9", "target": "not checked", "values": {"x": 5}}, self.entries("write")[0]["what"])
+
+    def window(self, name, window, program="PLC Proof 9.9.9"):
+        """Another window of the editor, with its own id."""
+        made = self.as_(name, lease=False)
+        call = made._call
+        header = json.dumps({"id": window, "program": program, "host": "pc", "pid": 1})
+
+        def as_window(*args, **kwargs):
+            with self.one_header, mock.patch("bridge.client.identity.header", lambda: header):
+                return call(*args, **kwargs)
+        made._call = as_window
+        return made
+    one_header = threading.RLock()
+
+    def writing(self, client, address="10.0.0.9", value=5, protocol="opcua"):
+        """A write that may wait for a person -> its job."""
+        key = client._job("/v1/plc/connect", {"protocol": protocol, "address": address, "shared": True})["id"]
+        return client._call("POST", "/v1/plc/write", {"id": key, "values": {"x": value}})["id"]
+
+    def ended(self, job):
+        """The code a job ended with: 0 done, 3 not confirmed."""
+        deadline = time.monotonic() + 8
+        while self.bridge.jobs[job]["state"] != "done":
+            self.assertLess(time.monotonic(), deadline, "the job still waits")
+            time.sleep(0.01)
+        return self.bridge.jobs[job]["reply"]["code"]
+
+    def at_the_pc(self):
+        """Stands in for the window on the TIA PC's screen: says yes or no when told to."""
+        says = queue.Queue()
+
+        class Window:
+            @staticmethod
+            def ask(request, timeout, answered):
+                if not says.get(timeout=8):
+                    raise Denied("denied at the PC")
+                return {"allow": True, "scope": "once", "minutes": 0}
+        self.board.desktop = Window
+        return says.put
+
+    def waits(self):
+        deadline = time.monotonic() + 5
+        while not self.board.pending and time.monotonic() < deadline:
+            time.sleep(0.01)
+        return next(iter(self.board.pending.values()))
+
+    def test_only_the_window_that_asked_shows_its_confirmation(self):
+        self.users.set_password("cora", GOOD, "commissioner")
+        one, person = self.window("carl", "aaaaaa"), self.at_the_pc()
+        others = {"another window": self.window("carl", "bbbbbb"), "another user": self.window("cora", "aaaaaa"),
+                  "an old program": self.window("carl", "", "PLC Proof 0.45.2"), "the token": HttpTia(self.url, token=self.token, lease=False)}
+        job = self.writing(one)
+        key = self.waits()["id"]
+        for who, client in others.items():
+            self.assertEqual([], client.approvals()["pending"], who)
+        self.assertEqual([key], [r["id"] for r in one.approvals()["pending"]])
+        person(True)
+        self.assertEqual(0, self.ended(job))
+        self.assertEqual([key], [d["id"] for d in one.approvals()["decided"]])
+        self.assertEqual([], others["another window"].approvals()["decided"])
+        # a script has no window: all of its user's show it, nobody else's
+        job = self.writing(self.window("carl", "cccccc", "python x.py"))
+        self.waits()
+        self.assertEqual([1, 1, 0], [len(c.approvals()["pending"]) for c in (one, others["another window"], others["another user"])])
+        person(False)
+        self.assertEqual(3, self.ended(job))
+
+    def switch(self, client, person, yes):
+        """Switches the confirmation of OPC UA writes off, which is confirmed itself -> what the person read."""
+        job = client._call("POST", "/v1/plc/opcua-auto", {"on": True})["id"]
+        read = self.waits()["request"]["command"]
+        person(yes)
+        self.assertEqual(0 if yes else 3, self.ended(job))
+        return read
+
+    def test_opcua_writes_without_asking(self):
+        carl, person = self.window("carl", "aaaaaa"), self.at_the_pc()
+        self.assertIn("real ones included", self.switch(carl, person, False))
+        self.assertFalse(carl._call("GET", "/v1/health")["opcua_auto"])
+        self.switch(carl, person, True)
+        self.assertTrue(carl._call("GET", "/v1/health")["opcua_auto"])
+        self.assertEqual(0, self.ended(self.writing(carl)))  # a real PLC, and nobody is asked
+        self.assertEqual([{"x": 5}], self.link.writes)
+        self.assertEqual({"x": 5}, self.entries("write")[-1]["what"]["values"])  # logged as before
+        # S7, and another login, are asked as before
+        for client, protocol in ((carl, "s7"), (HttpTia(self.url, token=self.token, lease=False, poll=1), "opcua")):
+            job = self.writing(client, value=6, protocol=protocol)
+            self.waits()
+            person(False)
+            self.assertEqual(3, self.ended(job))
+        self.refused("engineer", self.window("vera", "dddddd").opcua_auto, True)
+        self.assertEqual({"opcua_auto": False, "for_all": False}, carl.opcua_auto(False))  # needs nobody
+        job = self.writing(carl, value=7)
+        self.waits()
+        person(False)
+        self.assertEqual((3, [{"x": 5}]), (self.ended(job), self.link.writes))
+
+    def test_an_engineers_switch_covers_simulators_only(self):
+        anna, person = self.window("anna", "bbbbbb"), self.at_the_pc()
+        self.service.confirm = "all"
+        self.assertIn("every PLCSIM simulator", self.switch(anna, person, True))
+        self.assertEqual((0, [{"x": 8}]), (self.ended(self.writing(anna, "192.168.0.1", 8)), self.link.writes))
+        self.users.set_role("anna", "commissioner")  # it was not confirmed for real PLCs
+        job = self.writing(anna, "10.0.0.9", 9)
+        self.waits()
+        person(False)
+        self.assertEqual((3, [{"x": 8}]), (self.ended(job), self.link.writes))
+
+    def test_the_bridge_can_be_started_without_opcua_confirmations(self):
+        self.service.opcua_all = True
+        self.assertEqual((0, [{"x": 3}]), (self.ended(self.writing(self.window("carl", "aaaaaa"), value=3)), self.link.writes))
+        self.refused("commissioner", self.writing, self.window("anna", "bbbbbb"))  # a role is no confirmation: it still counts
 
     def test_a_changed_role_counts_at_once(self):
         with self.as_("anna") as tia:
@@ -290,7 +405,8 @@ class OverTheBridge(unittest.TestCase):
         self.assertIn("needs the role engineer", str(raised.exception))
         command.sign_in(self.url, "anna", GOOD)
         found = command.activity(self.url)
-        self.assertEqual(([], "login"), (found["problems"], found["entries"][-1]["event"]))
+        # the new login ends the one before it
+        self.assertEqual(([], ["login", "logout"]), (found["problems"], [e["event"] for e in found["entries"][-2:]]))
         for _ in range(12):
             self.log.record("change", {"user": "anna"})
         self.assertEqual(3, len(command.activity(self.url, last=3)["entries"]))  # more came in between than are shown

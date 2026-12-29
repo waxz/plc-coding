@@ -8,6 +8,7 @@
     python -I tia_project.py capture <project.ap21> <root>   write tia-project.json from a project
     python -I tia_project.py build <root> <into>             create a project from the two
 """
+from project_sync import DEFAULT_TABLES
 import json
 import re
 import shutil
@@ -700,11 +701,6 @@ def _add_languages(tia, cultures, say):
             raise OldTool("the tia.exe in use cannot add project languages: update it (scripts/update.ps1 on the TIA PC, "
                           "then restart the bridge)", 2) from None
         raise
-
-
-# the tag table every PLC has, as TIA names it in its languages
-DEFAULT_TABLES = ("Default tag table", "默认变量表", "Standard-Variablentabelle", "Table de variables standard",
-                  "Tabla de variables estándar", "Tabella delle variabili standard")
 
 
 def _tag_tables(plc, files, work):

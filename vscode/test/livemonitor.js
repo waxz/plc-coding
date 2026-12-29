@@ -4,7 +4,7 @@ const assert = require("assert");
 const Module = require("module");
 const load = Module._load;
 const asked = [], answers = [];  // the pick lists shown, and what is chosen in each
-const fake = { window: { showWarningMessage: () => { }, showQuickPick: async (items, { title }) => { asked.push(title); return items.find(answers.shift() || (() => false)); } } };
+const fake = { EventEmitter: class { fire() { } }, TreeItemCollapsibleState: {}, window: { showWarningMessage: () => { }, showQuickPick: async (items, { title }) => { asked.push(title); return items.find(answers.shift() || (() => false)); } } };
 Module._load = function (name, ...rest) { return name === "vscode" ? fake : load.call(this, name, ...rest); };
 const { evaluate, lineTexts, Sources } = require("../livemonitor");
 const { power } = require("../ladder");
@@ -54,6 +54,32 @@ assert.strictEqual(coil.pin, false);
   plcs = [{ ...north, address: "192.168.0.7" }, south];  // the project file was edited
   assert.strictEqual((await sources.current(north)).url, "bridge:192.168.0.7");
   plcs = [north, south];
+  // Direct IP: the simulation, or an address that this machine reaches; it stays when Over Bridge is chosen meanwhile
+  sources.deps.simulation = async () => "opc.tcp://127.0.0.1:4841";
+  heard.length = 0;
+  await sources.useDirect(north, "192.168.0.50");
+  assert.deepStrictEqual([(await sources.current(north)).url, sources.about("", north).kind, sources.about("", north).address], ["opc.tcp://192.168.0.50:4840", "direct", "192.168.0.50"]);
+  await sources.useDirect(north, "opc.tcp://192.168.0.50:4845/");
+  assert.strictEqual((await sources.current(north)).url, "opc.tcp://192.168.0.50:4845");
+  await sources.choose(north, "bridge");
+  assert.strictEqual((await sources.current(north)).url, "bridge:192.168.0.1");
+  assert.strictEqual((await sources.resolve("/p/north/a.scl", "direct")).url, "opc.tcp://192.168.0.50:4845");
+  assert.deepStrictEqual(sources.offers(north).map(o => [o.label, o.kind]), [["Direct IP", "simulation"], ["Direct IP", "direct"], ["Over Bridge", "bridge"]]);
+  await assert.rejects(sources.useDirect(north, "two words"), /type an address/);
+  await sources.useDirect(north, "127.0.0.1:4841");  // the simulation's own address
+  assert.deepStrictEqual([sources.about("", north).kind, sources.direct(north)], ["simulation", ""]);
+  assert.strictEqual((await sources.resolve("/p/north/a.scl", "direct")).kind, "simulation");
+  assert.deepStrictEqual(heard, Array(5).fill("north"));
+  const { servers, networks } = require("../directscan");
+  assert.deepStrictEqual(networks({ lo: [{ family: "IPv4", address: "127.0.0.1", internal: true }], eth0: [{ family: "IPv4", address: "192.168.10.5" }], docker0: [{ family: "IPv4", address: "172.17.0.1" }],
+    ppp: [{ family: "IPv4", address: "8.8.8.8" }] }), ["192.168.10"]);
+  const tried = [], up = ["127.0.0.1:4841", "192.168.10.21:4840", "192.168.10.3:4840"];
+  const seen = await servers([{ address: "opc.tcp://127.0.0.1:4841", label: "simulation of north" }, { address: "opc.tcp://127.0.0.1:4842", label: "off" }],
+    { near: ["192.168.10"], probe: async (host, port) => { tried.push(`${host}:${port}`); return up.includes(`${host}:${port}`); } });
+  assert.deepStrictEqual(seen, { found: [{ address: "opc.tcp://127.0.0.1:4841", label: "simulation of north" }, { address: "192.168.10.3", label: "OPC UA server" }, { address: "192.168.10.21", label: "OPC UA server" }], note: "" });
+  assert.strictEqual(new Set(tried).size, 256);
+  assert.match((await servers([], { near: ["10.0.0"], probe: async () => false })).note, /10\.0\.0\.\*/);
+  await sources.choose(north, "bridge");
   ear.dispose();
   bridge = "";
   assert.strictEqual((await sources.resolve("/p/north/a.scl", "bridge")).url, "opc.tcp://192.168.0.1:4840");

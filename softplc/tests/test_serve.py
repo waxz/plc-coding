@@ -12,7 +12,7 @@ try:
     import asyncua  # noqa: F401
 except ImportError:
     asyncua = None
-MAIN = 'ORGANIZATION_BLOCK "Main"\nVAR_TEMP\n    n : Int;\nEND_VAR\nBEGIN\n    #n := 1;\nEND_ORGANIZATION_BLOCK\n'
+MAIN = 'ORGANIZATION_BLOCK "Main" { S7_Optimized_Access := \'TRUE\' }\nVAR_TEMP\n    n : Int;\nEND_VAR\nBEGIN\n    #n := 1;\nEND_ORGANIZATION_BLOCK\n'
 
 
 class Cpu:

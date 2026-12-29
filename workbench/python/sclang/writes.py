@@ -7,7 +7,8 @@ from . import addresses
 from .check import COMMENT as BLOCK_COMMENT
 from .ladder import writes as ladder_writes
 
-OPTIMIZED = re.compile(r'(FUNCTION_BLOCK|DATA_BLOCK|FUNCTION|ORGANIZATION_BLOCK)\s+"([^"]+)"[^{]*?\{([^}]*)\}', re.S)
+OPTIMIZED = re.compile(r'(FUNCTION_BLOCK|DATA_BLOCK|FUNCTION|ORGANIZATION_BLOCK)\s+"([^"]+)"'
+                       r'(?:(?!\b(?:BEGIN\b|END_|VAR|STRUCT\b|FUNCTION|ORGANIZATION_BLOCK|DATA_BLOCK))[^{])*?\{([^}]*)\}', re.S)  # not the next block's
 ATTRIBUTE = re.compile(r"S7_Optimized_Access\s*:=\s*'(TRUE|FALSE)'", re.I)
 ABSOLUTE = re.compile(r'%DB(\d+)\.DB[XBWDL]\d+(?:\.\d)?|"([^"]+)"\.DB[XBWDL]\d+(?:\.\d)?|"([^"]+)"\.%DB[XBWDL]\d+(?:\.\d)?', re.I)
 COMMENT = re.compile(rf"//[^\n]*|{BLOCK_COMMENT}", re.S)

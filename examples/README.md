@@ -12,7 +12,7 @@ Each folder is a complete small PLC program with its own tests. Open one in the 
 | [`alarms`](alarms/README.md) | Delay, acknowledgement, horn, and which alarm came first |
 | [`parts-queue`](parts-queue/README.md) | Tracking parts with a ring buffer |
 | [`find-the-bug`](find-the-bug/README.md) | **Fails on purpose:** three mistakes no compiler sees, found by the sanitizer |
-| [`two-plcs`](two-plcs/README.md) | Two PLCs in one folder, with shared libraries: `plc-project.json` |
+| [`two-plcs`](two-plcs/README.md) | Two PLCs in one folder, each with ladder and SCL, and shared libraries: `plc-project.json` |
 | [`monitor`](monitor/README.md) | Values that move, for watch tables and trends |
 | [`game`](game/README.md) | Three games whose rules run in the PLC: a larger program |
 | [`tcpframe`](tcpframe/README.md) | Framed TCP telegrams, with the library `tcpframe` |
@@ -28,6 +28,6 @@ python -m softplc test ../examples/tank ../examples/tank/tests/*.txt --sanitize
 
 **All of them at once,** also from `softplc/`: `python -m unittest tests.test_examples`. A new folder is included by itself; it needs a `README.md`, a line in the table above, and at least one script in `tests/`.
 
-**In TIA Portal:** on 2026-12-29, V21 compiled `motor`, `traffic-light`, `conveyor`, `tank`, `temperature`, `alarms`, `parts-queue` and `find-the-bug` without errors (CPU 1511-1 PN, V2.6); `tcpframe` and `tcpstd` were compiled earlier, see their libraries. The new ones have run in PLC Proof only, not on PLCSIM or a PLC. TIA warns that an output "might not be initialized" where a block reads its own output before writing it; that is meant, as the instance keeps the value.
+**In TIA Portal:** on 2026-12-29, V21 compiled `motor`, `traffic-light`, `conveyor`, `tank`, `temperature`, `alarms`, `parts-queue`, `find-the-bug` and `two-plcs` without errors (CPU 1511-1 PN, V2.6); `tcpframe` and `tcpstd` were compiled earlier, see their libraries. The new ones have run in PLC Proof only, not on PLCSIM or a PLC. TIA warns that an output "might not be initialized" where a block reads its own output before writing it; that is meant, as the instance keeps the value.
 
 The PowerShell scripts that drive TIA Portal are in [`workbench/powershell`](../workbench/README.md).

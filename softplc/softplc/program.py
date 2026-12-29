@@ -9,7 +9,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from sclang import addresses, ladder, lad2scl, plcs
+from sclang import addresses, ladder, lad2scl, organization, plcs
 from sclang.parser import parse
 
 from .values import Unsupported
@@ -38,7 +38,8 @@ class Program:
         return found if found is not None and (kind is None or found.kind in kind) else None
 
     def number(self, block):
-        return self.numbers.get(block.name, getattr(block, "number", None))
+        return self.numbers.get(block.name, getattr(block, "number", None)
+                                or (organization.number(block) if block.kind == "OB" else None))
 
 
 def settings_of(folder):

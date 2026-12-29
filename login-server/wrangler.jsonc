@@ -1,0 +1,15 @@
+{
+  // the whole server as a Worker: npm run deploy:workers. It also holds the users of the server on Pages
+  "name": "plc-proof-login",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "preview_urls": false,
+  "workers_dev": true,
+  "assets": { "directory": "public" },
+  "observability": { "enabled": true },
+  // users and logins: one object, with its own storage
+  "durable_objects": { "bindings": [{ "name": "USERS", "class_name": "Users" }] },
+  "exports": { "Users": { "type": "durable-object", "storage": "sqlite" } },
+  // npm run secrets workers. Nothing of them belongs in this file
+  "secrets": { "required": ["LICENSE_KEY", "ADMIN_PASSWORD"] }
+}

@@ -18,8 +18,15 @@ const projectFiles = require("./project");
 const sourceFolder = root => projectFiles.read(root).sourceFolder;
 const { Status } = require("./status");
 const activity = require("./activity");
+const failures = require("./failures");
+const { License, BUILD } = require("./license");
+const jobs = require("./jobs");
+const { SideBar } = require("./sidebar");
+const blocks = require("./blocks");
 const viewer = require("./viewer");
 const compareView = require("./compare");
+const mergeView = require("./merge");
+let merging;  // the diffs and merges of the comparison, once the extension runs
 const reports = require("./report");
 const online = require("./online");
 const ladder = require("./ladder");
@@ -29,6 +36,7 @@ const { TiaTree } = require("./tiatree");
 const proxy = require("./proxy");
 const softplc = require("./softplc");
 const tagtable = require("./tagtable");
+const sourceChanges = require("./sources");
 
 let audited, output, live, tiaProblems, server, refresh = () => {}, busy = false;
 let editorMonitor;  // livemonitor.js
@@ -74,7 +82,7 @@ class LanguageServer {
     this.process.on("exit", code => this.lost(`exit code ${code}`));
     this.process.stdin.on("error", () => {});  // it has gone; "exit" says why
     const folders = (vscode.workspace.workspaceFolders || []).map(f => ({ uri: f.uri.toString(), name: f.name }));
-    this.send({ id: 1, method: "initialize", params: { workspaceFolders: folders, rootUri: folders[0]?.uri ?? null, capabilities: {} } });
+    this.send({ id: 1, method: "initialize", params: { workspaceFolders: folders, rootUri: folders[0]?.uri ?? null, capabilities: {}, initializationOptions: { settles: true } } });
     this.send({ method: "initialized", params: {} });
   }
 
@@ -85,6 +93,8 @@ class LanguageServer {
     live.clear();
     output.appendLine(`The SCL language server stopped: ${why}`);
     vscode.window.showErrorMessage("The SCL language server stopped. See the PLC Proof output.");
+    failures.note("languageServer", `The checks while you type have stopped: ${why}`, { title: "SCL language server: stopped", stage: "verify",
+      fixes: [{ label: "Reload the window", icon: "refresh", command: "workbench.action.reloadWindow" }] });
   }
 
   send(message) {
@@ -241,10 +251,36 @@ async function bridgeLogin() {
   vscode.commands.executeCommand("tiaScl.refreshProjects");
 }
 
-async function passwordLogin(url, before) {
+// One login at the bridge. secret: the user's password, or without a user the bridge's token; access: the Cloudflare
+// Access keys, when they change. On its standard input, as above.
+const signIn = (url, user, secret, access = {}) => bridge(["bridge-login", "--url", url], () => {}, JSON.stringify({ user, secret, ...access }));
+let userChanged = () => {}, connecting = false;  // what to start anew with another login; the form is setting the address
+async function mayGoPlain(url) {
   const plain = /^http:/i.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(url);
-  if (plain && await vscode.window.showWarningMessage("Send the password unencrypted?", { modal: true,
-    detail: `${url} is not HTTPS: whoever can listen on the network between here and the bridge can read the password.` }, "Send anyway") !== "Send anyway") return false;
+  return !plain || await vscode.window.showWarningMessage("Send the password unencrypted?", { modal: true,
+    detail: `${url} is not HTTPS: whoever can listen on the network between here and the bridge can read the password.` }, "Send anyway") === "Send anyway";
+}
+// the form in the side bar's TIA stage
+async function bridgeForm(link, { address, user, secret, access_id, access_secret }) {
+  const url = (/^https?:\/\/[^\s/]+(?=\/?$)/i.exec(address) || [])[0];
+  if (!url) return { failed: "The bridge's address starts with https:// (or http://) and has no path." };
+  if (user && !secret) return { failed: `Type the password of ${user}, or no user to change only the keys.` };
+  if (!await mayGoPlain(url)) return { failed: "Not connected: nothing was sent." };
+  try { await signIn(url, user, secret, { access_id, access_secret }); }
+  catch (error) { return { failed: /^wrong user name or password/.test(error.message) ? "Wrong user name or password." : error.message }; }
+  connecting = true;
+  try { if (url !== bridgeUrl()) await vscode.workspace.getConfiguration("tiaScl").update("bridge", url, vscode.ConfigurationTarget.Global); }
+  finally { connecting = false; }
+  link.switching = false;
+  failures.clear("bridgeLogin");
+  await vscode.commands.executeCommand("tiaScl.refreshBridge");
+  link.changed.fire();
+  vscode.commands.executeCommand("tiaScl.refreshProjects");
+  return {};
+}
+
+async function passwordLogin(url, before) {
+  if (!await mayGoPlain(url)) return false;
   let user = await vscode.window.showInputBox({ title: `Log in to ${url}`, prompt: "User name", value: before || "", ignoreFocusOut: true });
   user = user?.trim();
   if (!user) return false;
@@ -253,7 +289,7 @@ async function passwordLogin(url, before) {
       prompt: `${wrong ? `${wrong}. ` : ""}Password of ${user}. It is not stored; this machine keeps a login that ends after 30 days without use.` });
     if (!password) return false;
     try {
-      const found = await bridge(["bridge-login", "--user", user], () => {}, password);
+      const found = await signIn(url, user, password);
       vscode.window.showInformationMessage(`Logged in to ${url} as ${found.user}.`);
       return true;
     } catch (error) {
@@ -283,7 +319,10 @@ async function bridgeCheck() {
   if (!url) return vscode.window.showWarningMessage("Set the bridge URL first (PLC Proof: Set Bridge URL…).");
   let found;
   try { found = await bridge(["bridge-status"], () => {}); }
-  catch (error) { return vscode.window.showErrorMessage(`Bridge check: ${error.message}`); }
+  catch (error) {
+    vscode.window.showErrorMessage(`Bridge check: ${failures.short(error.message)}`);
+    return { failed: error.message };
+  }
   vscode.commands.executeCommand("tiaScl.refreshBridge");
   const token = { ok: found.user ? `logged in as ${found.user}${found.role ? ` (${found.role})` : ""}` : "the token is accepted", missing: "not logged in",
     wrong: "the bridge refuses the login: it has ended, or the token was changed", untested: "the login is not tested" }[found.token];
@@ -302,21 +341,27 @@ async function bridgeCheck() {
 // ---- the PLC's settings in the project: two switches, or all of them as a file ----
 // --device for the PLC the settings are about, when one is named (needed with several PLCs)
 function deviceArgs() {
-  const device = vscode.workspace.getConfiguration("tiaScl").get("device");
+  let device = vscode.workspace.getConfiguration("tiaScl").get("device");
+  const { plcs } = projectFiles.read(projectFiles.folder());
+  if (plcs.length > 1 && !plcs.some(p => p.name === device)) device = "";  // a PLC of the TIA project, from before: not one of the folder's
+  if (plcs.length === 1 && plcs[0].station) device = plcs[0].name;
   return device ? ["--device", device] : [];
 }
 
 async function settingsJob(context, title, args, after) {
   const projectFile = await chooseProject(context);
   if (!projectFile) return;
-  const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title, cancellable: false },
-    progress => bridge([...args, ...deviceArgs(), "--project", projectFile], message => progress.report({ message })));
+  const root = args.includes("--root") || !projectFiles.folder() ? [] : ["--root", projectFiles.folder()];
+  const result = await forPlc(device => vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title, cancellable: false },
+    progress => bridge([...args, ...root, ...device, "--project", projectFile], message => progress.report({ message }))));
+  if (!result) return;
   for (const found of result.findings || []) output.appendLine(`${found.severity}: ${found.message}`);
   if (result.unchanged) return vscode.window.showInformationMessage("Nothing changed in the hardware file since the pull.");
   if (!result.saved) {
-    output.show(true);
     const why = (result.findings || []).filter(f => f.severity === "error").map(f => f.message).join("; ").slice(0, 400);
-    return vscode.window.showErrorMessage(`Not saved: the hardware does not compile (${result.errors} error(s)). ${why}`);
+    const failed = `Not saved: the hardware does not compile (${result.errors} error(s)). ${why}`;
+    vscode.window.showErrorMessage(failed);
+    return { failed };
   }
   after?.(result);
   const choice = await vscode.window.showInformationMessage(
@@ -343,8 +388,9 @@ async function pullSettings(context) {
   if (!root) return vscode.window.showWarningMessage("Open the folder for the project's files first.");
   const projectFile = await chooseProject(context);
   if (!projectFile) return;
-  const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "Pull project settings" },
-    progress => bridge(["settings-pull", ...deviceArgs(), "--project", projectFile, "--root", root], message => progress.report({ message })));
+  const result = await forPlc(device => vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "Pull project settings" },
+    progress => bridge(["settings-pull", ...device, "--project", projectFile, "--root", root], message => progress.report({ message }))));
+  if (!result) return;
   await vscode.window.showTextDocument(vscode.Uri.file(result.file));
   vscode.window.showInformationMessage(`${result.settings} settings of ${result.plc} in ${path.relative(root, result.file)}: edit values, then Push Project Settings.`);
 }
@@ -363,7 +409,10 @@ async function pushSettings(context) {
 async function pickBridgeProject(title, remembered) {
   let listed = [];
   try { listed = (await bridge(["projects"], () => {})).projects; }
-  catch (error) { vscode.window.showWarningMessage(`Projects on the TIA PC could not be listed: ${error.message}`); }
+  catch (error) {
+    vscode.window.showWarningMessage(`Projects on the TIA PC could not be listed: ${failures.short(error.message)}`);
+    failures.note("listProjects", error.message, { title: "List the TIA projects: failed", stage: "tia" });
+  }
   const typed = "$(edit) Enter a path on the TIA PC…";
   const picked = await vscode.window.showQuickPick([...listed.map(p => ({ label: path.win32.basename(p), description: p })), { label: typed }],
     { title, placeHolder: "projects under the bridge's folders, newest first" });
@@ -373,6 +422,9 @@ async function pickBridgeProject(title, remembered) {
         prompt: "for example C:\\Projects\\Line1\\Line1.ap21" })
     : picked.description;
 }
+
+const askProject = async title => bridgeUrl() ? pickBridgeProject(title)
+  : (await vscode.window.showOpenDialog({ title, canSelectMany: false, filters: { "TIA Portal project": ["ap21", "ap20", "ap19", "ap18"] } }))?.[0].fsPath;
 
 async function chooseProject(context, ask = false) {
   const configured = vscode.workspace.getConfiguration("tiaScl").get("project");
@@ -439,28 +491,31 @@ function show(page, result, projectFile, ending = "Nothing was saved.", title = 
   page.verdict(!result.errors, `${counted}. ${ending}`);
 }
 
-async function tia(context, command, document) {
+async function tia(context, command, document, hardware) {
   if (busy) return vscode.window.showWarningMessage("TIA Portal is still working on the last request.");
   busy = true;
   try {
     const projectFile = await chooseProject(context);
     if (!projectFile) return;
     const args = [command, "--project", projectFile];
-    const device = vscode.workspace.getConfiguration("tiaScl").get("device");
-    if (device) args.push("--device", device);
     const folder = projectFiles.folder();
     if (folder) args.push("--root", folder);
     if (document) args.push(document.uri.fsPath);
-    const title = document ? `Check ${path.basename(document.uri.fsPath)} with TIA` : command === "compile" ? "Compile the project" : "Check with TIA";
+    if (hardware) args.push("--hardware");
+    const title = document ? `Check ${path.basename(document.uri.fsPath)} with TIA` : command === "compile" ? hardware ? "Compile the hardware" : "Compile the project" : "Check with TIA";
     const result = await reports.run(context, title, async page => {
-      const found = await bridge(args, page.step);
-      show(page, found, projectFile, "Nothing was saved.", "Compiler");
+      const own = document && folder && projectFiles.read(folder).plcs.length > 1 && projectFiles.plcOf(folder, document.uri.fsPath);  // the file says whose it is
+      const run = device => bridge([...args, ...device], page.step);
+      const found = own?.name ? await run(["--device", own.name]) : await forPlc(run);
+      if (!found) return page.verdict(false, "Not done: no PLC was chosen.");
+      const same = hardware && !found.errors && found.messages.some(m => /hardware was not compiled/i.test(m.text));  // TIA compiles it only after a change
+      show(page, found, projectFile, same ? "The hardware did not change since it was compiled, so there was nothing to do: it is ready to be downloaded." : "Nothing was saved.", "Compiler");
       return found;
     });
     return result;
   } catch (error) {
     output.appendLine(error.message);
-    vscode.window.showErrorMessage(`TIA: ${error.message.split("\n")[0]}`);
+    vscode.window.showErrorMessage(`TIA: ${failures.short(error.message)}`);
     return { failed: error.message };
   } finally {
     busy = false;
@@ -472,20 +527,45 @@ const under = (root, relative) => vscode.Uri.file(path.join(root, ...relative.sp
 const shown = (root, relative) => vscode.Uri.file(projectFiles.real(root, relative));  // to open: a library's file where it is
 const diff = (left, right, title) => vscode.commands.executeCommand("vscode.diff", left, right, title, { preview: false });
 
+// A job for one PLC: run(["--device", name]). Which one is asked for when the folder or the TIA project has several and
+// none is chosen, or the chosen one is not among them. undefined when the person picks none.
+async function forPlc(run) {
+  const { plcs } = projectFiles.read(projectFiles.folder());
+  if (plcs.length > 1 && !deviceArgs().length && !await selectPlc(undefined, false)) return;
+  try { return await run(deviceArgs()); }
+  catch (error) {
+    const names = /(?:several PLCs \(|has these PLCs: |(?:in the project|into this folder); it has: )([^);]+)/.exec(error.message)?.[1].split(", ");
+    if (!names || names[0] === "none") throw error;
+    // a PLC of the folder that has another name in TIA: asked once, then the project file knows it
+    const root = projectFiles.folder(), own = fs.existsSync(path.join(root, "plc-project.json")) && (deviceArgs()[1] || plcs.length === 1 && plcs[0].name);
+    const link = own && plcs.some(p => p.name === own) && !names.includes(own);
+    const name = await vscode.window.showQuickPick(names, link ? { title: `Which PLC of the TIA project is ${own}?`, placeHolder: "Asked once: it is kept in plc-project.json" }
+      : { title: "Which PLC of the TIA project?", placeHolder: "there are several, and this is done to one" });
+    if (!name) return;
+    if (link) {
+      await bridge(["project", "--root", root, "--plc", own, "--tia", name], () => {});
+      return run(["--device", own]);
+    }
+    if (plcs.length > 1 && plcs.some(p => p.name === name)) await selectPlc(name, false);
+    else await vscode.workspace.getConfiguration("tiaScl").update("device", name, vscode.ConfigurationTarget.Workspace);
+    return run(deviceArgs());
+  }
+}
+
 // Runs one bridge command that needs the project and the open folder, one at a time.
 // "step": told of the progress instead of a notification (a result page is open).
 async function sync(context, title, command, extra = [], step) {
   const projectFile = await chooseProject(context);
   if (!projectFile) return;
   const args = [command, "--project", projectFile, "--root", projectFiles.folder()];
-  const device = vscode.workspace.getConfiguration("tiaScl").get("device");
-  if (device && command !== "push") args.push("--device", device);
-  const ip = command === "compare" && context.workspaceState.get("ip");
-  if (ip) args.push("--address", ip);
-  const result = step ? await bridge([...args, ...extra], step)
-    : await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title },
-      progress => bridge([...args, ...extra], message => progress.report({ message })));
-  return { result, projectFile };
+  const job = device => {
+    const ip = command === "compare" && context.workspaceState.get("ip");
+    const words = [...args, ...device, ...(ip ? ["--address", ip] : []), ...extra];
+    return step ? bridge(words, step) : vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title },
+      progress => bridge(words, message => progress.report({ message })));
+  };
+  const result = command === "push" ? await job([]) : await forPlc(job);
+  return result && { result, projectFile };
 }
 
 async function guarded(work) {
@@ -496,7 +576,7 @@ async function guarded(work) {
     return await work(projectFiles.folder());
   } catch (error) {
     output.appendLine(error.message);
-    vscode.window.showErrorMessage(`TIA: ${error.message.split("\n")[0]}`);
+    vscode.window.showErrorMessage(`TIA: ${failures.short(error.message)}`);
     return { failed: error.message };
   } finally {
     busy = false;
@@ -504,7 +584,8 @@ async function guarded(work) {
   }
 }
 
-const pull = context => guarded(async root => {
+// "quiet": the caller shows the conflicts
+const pull = (context, quiet) => guarded(async root => {
   if (!await vscode.workspace.saveAll(false)) return;  // pull must see what you typed
   const done = await sync(context, "Pulling from TIA Portal", "pull");
   if (!done) return;
@@ -514,15 +595,16 @@ const pull = context => guarded(async root => {
     gone: "no longer in TIA, file kept", skipped: "not exported" };
   for (const [key, label] of Object.entries(words)) for (const line of report[key]) output.appendLine(`${label}: ${line}`);
   const summary = Object.entries(words).filter(([key]) => report[key].length).map(([key, label]) => `${report[key].length} ${label}`).join(", ");
-  vscode.window.showInformationMessage(`Pull: ${summary || "nothing changed"}.`);
-  for (const file of report.conflicts.slice(0, 5)) {
+  const own = deviceArgs()[1], left = report.skipped.slice(0, 3).join(" \u00b7 ");
+  vscode.window.showInformationMessage(`TIA project \u2192 ${own || "your files"}: ${summary || "nothing changed"}.${left ? ` Not exported: ${left}` : ""}`);
+  for (const file of quiet ? [] : report.conflicts.slice(0, 5)) {
     await diff(under(root, `.tia-sync/theirs/${file}`), shown(root, file), `${path.basename(file)}: TIA ↔ yours`);
   }
   return report;
 });
 
 // "files": push just these (they must be under tia-source and changed); otherwise ask which.
-// "agreed": whoever calls has the person's consent already (Deploy).
+// "agreed": whoever calls has the person's consent already (Deploy); "all": to what is deleted in TIA too.
 const push = (context, files, seen, agreed) => guarded(async root => {
   for (const document of vscode.workspace.textDocuments) if (isScl(document) && document.isDirty && !await document.save()) return;
   const status = await bridge(["status", "--root", root], () => {});
@@ -540,7 +622,7 @@ const push = (context, files, seen, agreed) => guarded(async root => {
     if (fs.existsSync(base.fsPath) && !deleted.includes(file)) await diff(base, shown(root, file), `${path.basename(file)}: TIA ↔ yours`);
   }
   const doomed = picked.filter(file => deleted.includes(file));
-  if (!testing && (!agreed || doomed.length) && await vscode.window.showWarningMessage(
+  if (!testing && agreed !== "all" && (!agreed || doomed.length) && await vscode.window.showWarningMessage(
     `Push ${picked.length} file${picked.length > 1 ? "s" : ""} into the TIA project and save it?`,
     { modal: true, detail: `${doomed.length ? `DELETED from the TIA project, because the file is gone:\n${doomed.join("\n")}\n\n` : ""}A backup covers the project, which is saved only if it compiles. Nothing is downloaded to a PLC.` },
     "Push and save") !== "Push and save") return;
@@ -549,6 +631,17 @@ const push = (context, files, seen, agreed) => guarded(async root => {
   let done = await sync(context, "Pushing to TIA Portal", "push", paths, page.step);
   if (!done) return;
   let result = done.result;
+  if (result.refused) {  // found offline: TIA was not opened
+    const first = result.findings.slice(0, 6).map(f => `${path.basename(f.file)}:${f.line}: ${f.message}`).join("\n");
+    if (testing || await vscode.window.showWarningMessage(`Not sent: the offline check found ${result.errors} error${result.errors > 1 ? "s" : ""}.`,
+      { modal: true, detail: `${first}${result.errors > 6 ? `\n\u2026 and ${result.errors - 6} more` : ""}\n\nTIA would refuse this or not compile it. Nothing was changed in the project.` }, "Send Anyway") !== "Send Anyway") {
+      show(page, result, done.projectFile, "Not sent to TIA. Nothing was changed.", "Offline check before the push");
+      return result;
+    }
+    paths.unshift("--unchecked");
+    done = await sync(context, "Pushing to TIA Portal", "push", paths, page.step);
+    result = done.result;
+  }
   if (result.saved) compared = new Map(), chain.plc = undefined;  // what was compared is history now
   if (result.conflicts.length) {
     result.conflicts.forEach(file => output.appendLine(`conflict: ${file}`));
@@ -597,18 +690,177 @@ const compare = (context, chosen, quiet) => guarded(async root => {
   const relative = chosen?.map(file => path.relative(root, file).split(path.sep).join("/"));
   const plc = done.result.plc;
   chain.plc = plc && !plc.error ? plc.differences === 0 : undefined;
-  if (!quiet) compareView.show(context, rows, relative, message => answer(context, root, message), plc);
+  if (!quiet) paintCompare(context, { root, rows, chosen: relative, plc });
   return done.result;
 });
 
-async function answer(context, root, message) {
+// The files against a project that is not theirs: an upload from the PLC, a colleague's copy. Only the files can change.
+const compareOther = (context, projectFile, label, side) => guarded(async root => {
+  if (!await vscode.workspace.saveAll(false)) return;
+  const result = await forPlc(device => vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Comparing your files with ${label}` },
+    progress => bridge(["compare", "--other", "--project", projectFile, "--root", root, ...device], message => progress.report({ message }))));
+  if (!result) return;
+  paintCompare(context, { root, rows: result.rows, other: { projectFile, label, side: side || "Other project" } });
+  return result;
+});
+
+// view: {root, rows, chosen, plc, other}: the comparison on screen, drawn anew after each choice
+const paintCompare = (context, view) => (typed(view.rows, view.root, file => shown(view.root, file).fsPath, view.other), compareView.show(context, view.rows, view.chosen, message => answer(context, view, message), view.plc, view.other, view.decided,
+  { there: `TIA project ${path.win32.basename(vscode.workspace.getConfiguration("tiaScl").get("project") || context.workspaceState.get("project") || "")}`, own: projectFiles.plcOf(view.root, shown(view.root, view.rows.find(r => r.file && !r.library)?.file || "").fsPath)?.name, check: view.check, undo: view.undo?.files }));
+// what each object is, from its versions; one that is gone since stays what it was
+const typed = (rows, root, mine, other) => {
+  for (const row of rows) {
+    const now = row.file ? compareView.kindOf(row, [mine(row.file), under(root, `.tia-sync/${other ? "compare-other" : "compare"}/${row.file}`).fsPath]) : {};
+    row.type = now.type || row.type || "";
+    row.language = now.language || row.language || "";
+  }
+};
+
+// objects decided: [{file, side}], side "tia", "mine", "merged" or "delete". What was there can be put back (view.undo).
+async function carry(context, view, items, merged) {
+  const { root, other } = view, rowOf = file => view.rows.find(r => r.file === file);
+  view.decided ||= new Set();
+  const text = file => { try { return fs.readFileSync(file, "utf8"); } catch { return null; } };
+  const kept = [...new Set([`.tia-sync/manifest.json`, ...items.flatMap(({ file }) => [`.tia-sync/base/${file}`, `.tia-sync/theirs/${file}`])])].map(f => under(root, f).fsPath)
+    .concat(items.map(({ file }) => shown(root, file).fsPath));
+  const undo = { was: new Map(kept.map(f => [f, text(f)])), rows: view.rows.map(r => ({ ...r })), decided: new Set(view.decided), files: 0 };
+  // your file stays: nothing to note down against another project, nor for what TIA does not have
+  const idle = ({ file, side }) => side === "mine" && (other || ["only-here", "gone"].includes(rowOf(file)?.status));
+  const settled = items.filter(idle).map(({ file }) => ({ file, status: rowOf(file).status }));
+  const failed = await guarded(async () => {
+    for (const side of ["tia", "mine", "merged", "delete"]) {
+      const files = items.filter(i => i.side === side && !idle(i)).map(i => i.file);
+      if (files.length) settled.push(...(await bridge(["settle", "--root", root, "--take", side, ...(other ? ["--other"] : []), ...(merged ? ["--merged", merged] : []), ...files], () => {})).settled);
+    }
+  });
+  for (const { file, status, now, error } of settled) {
+    if (error) { output.appendLine(`${file}: ${error}`); continue; }
+    const row = rowOf(file);
+    view.decided.add(file);
+    if (now) undo.was.set(under(root, now).fsPath, null);
+    Object.assign(row, { status, absent: !fs.existsSync(shown(root, now || file).fsPath) });
+    if (!other) {
+      if (!["both", "tia", "only-tia"].includes(status)) compared.delete(under(root, file).fsPath.toLowerCase());
+      if (view.chosen && compareView.sendable(row)) view.chosen = [...view.chosen, file];
+    }
+  }
+  undo.now = new Map([...undo.was.keys()].map(f => [f, text(f)]));
+  undo.files = [...undo.was].filter(([f, was]) => !f.includes(`${path.sep}.tia-sync${path.sep}`) && was !== undo.now.get(f)).length;
+  if (undo.files) { view.undo = undo; view.check = await checkOwn(root, view); }
+  const wrong = settled.filter(s => s.error);
+  if (wrong.length) vscode.window.showWarningMessage(`${wrong.length} not done: ${wrong.slice(0, 3).map(s => `${path.basename(s.file)}: ${s.error}`).join("; ")}`);
+  paintCompare(context, view);
+  refresh();
+  return failed?.failed ? failed : { ...settled[0], settled };
+}
+const settle = (context, view, file, side, merged) => carry(context, view, [{ file, side }], merged);
+
+// the offline check of the PLC that is compared: blocks taken from one side may need others from it
+async function checkOwn(root, view) {
+  try {
+    const plc = projectFiles.plcOf(root, shown(root, view.rows.find(r => r.file && !r.library)?.file || "").fsPath);
+    const { findings } = await bridge(["audit", "--root", root], () => {});
+    return { errors: findings.filter(f => (f.severity === "error" || / is not (in the project|a DB of this folder)/.test(f.message)) && (!plc || projectFiles.inside(plc.folder, f.file)))
+      .map(f => ({ file: path.basename(f.file), line: f.line, message: f.message })) };
+  } catch (error) { output.appendLine(`offline check: ${error.message}`); }
+}
+
+// the last choices taken back, unless a file was edited since
+async function undoLast(context, view) {
+  const { was, now, rows, decided } = view.undo, text = file => { try { return fs.readFileSync(file, "utf8"); } catch { return null; } };
+  if (!await vscode.workspace.saveAll(false)) return;
+  const edited = [...now].filter(([file, then]) => text(file) !== then).map(([file]) => path.basename(file));
+  if (edited.length) vscode.window.showWarningMessage(`Not undone: ${edited.slice(0, 3).join(", ")} changed since. The files as they were are in .tia-sync/replaced.`);
+  else {
+    for (const [file, old] of was) {
+      if (old === null) fs.rmSync(file, { force: true });
+      else if (old !== now.get(file)) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, old); }
+    }
+    Object.assign(view, { rows, decided });
+    view.check = await checkOwn(view.root, view);
+  }
+  view.undo = undefined;
+  paintCompare(context, view);
+  refresh();
+  return { undone: !edited.length };
+}
+
+// "Synchronize": every object with something to do, after one question. Your files first, then the TIA project.
+async function applyAll(context, view, items) {
+  if (!await vscode.workspace.saveAll(false)) return;
+  const { root, other } = view, rowOf = i => view.rows.find(r => r.file === i.file);
+  const known = items.filter(i => rowOf(i) && compareView.operations(rowOf(i), other).some(o => o[0] === i.side && o[0] !== "none"));
+  const of = (word, side, test = () => true) => { const list = known.filter(i => i.side === side && test(i)); return list.length ? `${word} (${list.length}): ${list.slice(0, 12).map(i => rowOf(i).name).join(", ")}${list.length > 12 ? ", \u2026" : ""}` : ""; };
+  const there = i => fs.existsSync(shown(root, i.file).fsPath);
+  const mine = [of("Replace", "tia", there), of("Add", "tia", i => !there(i)), of("Delete", "delete"), of("Keep as it is", "mine")].filter(Boolean), tia = [of("Write", "push"), of("DELETE", "drop")].filter(Boolean);
+  if (!known.length) return paintCompare(context, view);
+  if (known.every(i => i.side === "mine")) return carry(context, view, known);  // nothing changes
+  const detail = [mine.length && `YOUR FILES\n${mine.join("\n")}\nWhat is replaced or deleted is kept in .tia-sync/replaced, and Undo puts it back.`,
+    tia.length && `TIA PROJECT\n${tia.join("\n")}\nIt is backed up first, and saved only if it compiles.`, "Nothing is downloaded to a PLC."].filter(Boolean).join("\n\n");
+  if (context.extensionMode !== vscode.ExtensionMode.Test && await vscode.window.showWarningMessage("Synchronize?", { modal: true, detail }, "Synchronize") !== "Synchronize") return paintCompare(context, view);
+  const sends = known.filter(i => ["push", "drop"].includes(i.side));
+  // sent although TIA's version is another one: noted as decided, or the push would refuse it
+  const local = [...known.filter(i => !sends.includes(i)), ...sends.filter(i => ["both", "tia", "only-tia"].includes(rowOf(i).status)).map(i => ({ file: i.file, side: "mine" }))];
+  const done = local.length ? await carry(context, view, local) : undefined;
+  if (!sends.length || done?.failed) return done;
+  const wrong = new Set(done?.settled.filter(s => s.error).map(s => s.file));
+  const result = await push(context, sends.filter(i => !wrong.has(i.file)).map(i => under(root, i.file).fsPath), true, "all");
+  if (!result?.saved) return paintCompare(context, view), result && { ...result, settled: done?.settled };
+  await compare(context);
+  return { ...result, settled: done?.settled };
+}
+
+async function decide(context, view, { side, file, text }) {
+  const { root, other } = view, mine = shown(root, file), name = path.basename(mine.fsPath);
+  if (!await vscode.workspace.saveAll(false)) return;
+  if (side === "text") {  // put together in the panel, from the file as it was shown
+    if (view.loaded?.get(file) !== fs.readFileSync(mine.fsPath, "utf8")) {
+      vscode.window.showWarningMessage(`${name} was changed since it was shown, so it was not replaced. It is shown anew.`);
+      return paintCompare(context, view);
+    }
+    const result = under(root, `.tia-sync/merge/result/${file}`).fsPath;
+    fs.mkdirSync(path.dirname(result), { recursive: true });
+    fs.writeFileSync(result, text);
+    return settle(context, view, file, "merged", result);
+  }
+  if (side === "merge") {
+    const ready = merging.waiting(mine.fsPath);
+    if (ready) {
+      const choice = await vscode.window.showInformationMessage(`${name} was merged already, and not used yet.`, "Use Merged Text", "Merge Again");
+      if (choice === "Use Merged Text") return merging.use(ready);
+      if (!choice) return;
+    }
+    const files = await guarded(() => bridge(["merge", "--root", root, ...(other ? ["--other"] : []), file], () => {}));
+    if (!files || files.failed) return files;
+    return merging.merge(files, { mine: "Your file", theirs: other ? other.label : "TIA project" }, result => settle(context, view, file, "merged", result));
+  }
+  const row = view.rows.find(r => r.file === file);
+  if (side === "tia" && ["here", "both"].includes(row?.status) && !row.absent && context.extensionMode !== vscode.ExtensionMode.Test && await vscode.window.showWarningMessage(
+    `Replace your ${name}?`, { modal: true, detail: `What you changed in it goes away. The file as it is now is kept in .tia-sync/replaced/${file}.` }, "Replace") !== "Replace") return paintCompare(context, view);
+  return settle(context, view, file, side);
+}
+
+async function answer(context, view, message) {
+  const { root, other } = view;
+  if (message.select) {
+    const row = view.rows.find(r => r.file === message.select), mine = shown(root, row.file);
+    try { (view.loaded ||= new Map()).set(row.file, fs.readFileSync(mine.fsPath, "utf8")); } catch { /* not here */ }
+    const detail = await merging.detail(row, { mine, theirs: under(root, `.tia-sync/${other ? "compare-other" : "compare"}/${row.file}`), base: under(root, `.tia-sync/base/${row.file}`) },
+      { mine: "Your file", theirs: other ? other.label : "TIA project", short: other ? other.side === "PLC" ? "the PLC's" : "theirs" : "TIA's" });
+    return compareView.post({ detail });
+  }
+  if (message.apply) return applyAll(context, view, message.apply);
+  if (message.undo) return view.undo && undoLast(context, view);
+  if (message.side) return decide(context, view, message);
   if (message.diff) {
-    const theirs = under(root, `.tia-sync/compare/${message.diff}`), mine = shown(root, message.diff);
+    const theirs = under(root, `.tia-sync/${other ? "compare-other" : "compare"}/${message.diff}`), mine = shown(root, message.diff);
     if (!fs.existsSync(mine.fsPath)) return vscode.window.showTextDocument(theirs, { preview: true });
     if (!fs.existsSync(theirs.fsPath)) return vscode.window.showTextDocument(mine, { preview: true });
-    return diff(theirs, mine, `${path.basename(mine.fsPath)}: TIA project ↔ your file`);
+    return merging.show(theirs, mine, `${path.basename(mine.fsPath)}: ${other ? other.label : "TIA project"} ↔ your file`, message.diff);
   }
-  if (message.again) return compare(context);
+  if (message.files) return compare(context);
+  if (message.again) return other ? compareOther(context, other.projectFile, other.label, other.side) : compare(context);
+  if (message.more) return compareMerge(context);
   if (message.plc) return comparePlc(context);
   if (message.deploy) return deploy(context);
   if (message.pull) await pull(context);
@@ -619,6 +871,25 @@ async function answer(context, root, message) {
   return compare(context);  // show what is left
 }
 
+// ---- one place to compare and merge the software: files, TIA project, PLC ----
+async function compareMerge(context, wanted) {
+  const ip = context.workspaceState.get("ip"), last = context.workspaceState.get("lastUpload");
+  const ways = [
+    { id: "project", label: "Your files \u2194 TIA project", detail: "Every block, type and tag table. Merge, take a side, pull or push." },
+    { id: "plc", label: `Your files \u2194 PLC${ip ? ` ${ip}` : ""}`, detail: "Uploads the PLC's code into a new TIA project, then shows it line by line. The PLC is only read." },
+    ...(last ? [{ id: "last", label: `Your files \u2194 last upload from ${last.ip}`, detail: `${last.when}: no new upload` }] : []),
+    { id: "online", label: "TIA project \u2194 PLC", detail: "Which objects differ. TIA does not say how." },
+    { id: "other", label: "Your files \u2194 another TIA project\u2026", detail: "A colleague's copy, or a backup. That project is not changed." }];
+  const way = typeof wanted === "string" ? wanted : (await vscode.window.showQuickPick(ways, { title: "Compare and merge software", placeHolder: "Nothing changes until you decide" }))?.id;
+  if (way === "project") return compare(context);
+  if (way === "online") return comparePlc(context);
+  if (way === "plc") return vscode.commands.executeCommand("tiaScl.upload", undefined, "compare");
+  if (way === "last") return compareOther(context, last.project, `PLC ${last.ip} (${last.when})`, "PLC");
+  if (way !== "other") return;
+  const file = await askProject("TIA project to compare your files with");
+  return file && compareOther(context, file, path.win32.basename(file));
+}
+
 // ---- the PLC against the project: resolve by download or upload, then go on to the files ----
 const comparePlc = context => guarded(async () => {
   if (!context.workspaceState.get("ip")) await vscode.commands.executeCommand("tiaScl.setTarget");
@@ -626,8 +897,9 @@ const comparePlc = context => guarded(async () => {
   if (!ip) return;
   const projectFile = await chooseProject(context);
   if (!projectFile) return;
-  const report = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "Comparing the PLC with the project" },
-    progress => bridge(["plcdiff", ...deviceArgs(), "--project", projectFile, "--address", ip], message => progress.report({ message })));
+  const report = await forPlc(device => vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "Comparing the PLC with the project" },
+    progress => bridge(["plcdiff", "--root", projectFiles.folder(), ...device, "--project", projectFile, "--address", ip], message => progress.report({ message }))));
+  if (!report) return;
   chain.plc = report.error ? undefined : !report.differences.length;
   compareView.showOnline(context, report, message => answerPlc(context, report, message));
   return report;
@@ -740,6 +1012,7 @@ async function deploy(context, plc) {
     };
     return await reports.run(context, `Deploy to the PLC at ${ip}`, async page => {
     const stopped = why => (page.verdict(false, `Not deployed: ${why}`, true), { deployed: false, why });
+    jobs.phase("compare");
     page.step("Comparing files, project and PLC…");
     let found = await look(false);
     if (!found) return;
@@ -750,6 +1023,7 @@ async function deploy(context, plc) {
     if (stuck.length) return stopped(`${stuck.map(r => r.name).join(", ")} cannot be pushed from a file.`);
     if (found.plc?.error) return stopped(found.plc.error);
     if (mine.length) {
+      jobs.phase("push");
       const pushed = await push(context, mine.map(r => under(root, r.file).fsPath), true, true);
       if (!pushed?.saved) {
         page.verdict(false, "Not deployed: the push did not save the project. Nothing was sent to the PLC.");
@@ -769,10 +1043,11 @@ async function deploy(context, plc) {
     chain.plc = undefined;
     if (!sent || sent.failed || sent.errors) {
       refresh();
-      const why = !sent ? "the download was not confirmed; the project is saved, the PLC unchanged" : "the download failed";
-      page.verdict(false, `Not deployed: ${why}.`);
+      const why = !sent ? "the download was not confirmed. Your files are in the TIA project; the PLC is unchanged" : sent.failed ? failures.short(sent.failed) : "the download failed: see what TIA says";
+      page.verdict(false, `Not deployed: ${why.replace(/\.$/, "")}.`);
       return { deployed: false, why };
     }
+    jobs.phase("check");
     page.step("Checking the PLC against the project…");
     found = await look(false);
     if (chain.plc) page.verdict(true, `Deployed: the PLC at ${ip} runs this version.`);
@@ -781,7 +1056,7 @@ async function deploy(context, plc) {
     });
   } catch (error) {
     output.appendLine(error.message);
-    vscode.window.showErrorMessage(`TIA: ${error.message.split("\n")[0]}`);
+    vscode.window.showErrorMessage(`TIA: ${failures.short(error.message)}`);
     return { failed: error.message };
   } finally {
     deploying = false;
@@ -790,6 +1065,9 @@ async function deploy(context, plc) {
 }
 
 // ---- code from elsewhere goes through the TIA source: the only place that is pushed ----
+// A click on a row that was just being drawn anew comes without its file. The file in the editor is another one: not taken.
+const lost = args => args.length && !args[0]
+  && (vscode.window.showWarningMessage("The list was just being updated, so the file you clicked is not known. Nothing was done: click again."), { again: true });
 const uriOf = target => target instanceof vscode.Uri ? target : target?.path ? vscode.Uri.file(target.path)
   : vscode.window.activeTextEditor?.document.uri;
 
@@ -799,10 +1077,10 @@ const stage = (context, target, answer) => guarded(async root => {
   if (!source) return void vscode.window.showWarningMessage("Open or select a source file first.");
   if (!await vscode.workspace.saveAll(false)) return;
   const staged = [];
-  const device = vscode.workspace.getConfiguration("tiaScl").get("device");
-  const into = ["stage", "--root", root, ...(device ? ["--device", device] : [])];
   for (const file of filesUnder(source)) {
-    let result = await bridge([...into, file], () => {});
+    let result = await forPlc(device => bridge(["stage", "--root", root, ...device, file], () => {}));
+    if (!result) return;
+    const into = ["stage", "--root", root, ...deviceArgs()];
     while (result.differing.length) {
       const names = result.differing.map(name => path.basename(name)).join(", ");
       const choice = context.extensionMode === vscode.ExtensionMode.Test ? answer : await vscode.window.showWarningMessage(
@@ -882,10 +1160,10 @@ function views(context) {
   let tree, soft, sources;
   const changed = () => { loose.refresh(); tree?.refresh(); source.refresh(); };
   const needRoot = () => { if (!root()) throw new Error("open a folder, or choose the working folder, first"); return root(); };
-  const command = (name, run) => context.subscriptions.push(vscode.commands.registerCommand(name, async (...args) => {
+  const command = (name, run) => context.subscriptions.push(failures.command(name, async (...args) => {
     try { return await run(...args); } catch (error) {
       output.appendLine(error.message);
-      vscode.window.showErrorMessage(error.message.split("\n")[0].slice(0, 300));
+      vscode.window.showErrorMessage(failures.short(error.message));
       return { failed: error.message };
     }
   }));
@@ -960,6 +1238,31 @@ function views(context) {
     tree.refresh();
     return { name: plc.name };
   };
+  // the PLC a row of the PLC stage is about: the current one, when the chosen address is its own; otherwise it is asked for
+  const current = () => {
+    const name = vscode.workspace.getConfiguration("tiaScl").get("device"), ip = context.workspaceState.get("ip");
+    const there = projectFiles.read(needRoot()).plcs.filter(p => ip && p.address === ip);
+    return (there.find(p => p.name === name) || (there.length === 1 ? there[0] : undefined))?.name;
+  };
+  command("tiaScl.downloadSoftware", async node => vscode.commands.executeCommand("tiaScl.download", "changes", node?.plc || current()));
+  command("tiaScl.downloadSoftwareAll", async node => vscode.commands.executeCommand("tiaScl.download", "all", node?.plc || current()));
+  command("tiaScl.pullSoftware", async node => {
+    const chosen = await selectPlc(node?.plc || current(), false);
+    if (!chosen) return;
+    const { plcs } = projectFiles.read(root()), plc = plcs.find(p => p.name === chosen.name) || (plcs.length === 1 ? plcs[0] : undefined);
+    if (plc && blocks.under(plc.folder).length) {
+      const { pulled } = await bridge(["status", "--root", root()], () => {});
+      if (!pulled.includes(plc.name)) {  // code of its own that was never this project's: nothing is mixed into it unasked
+        vscode.window.showInformationMessage(`${plc.name} has code that never came from this TIA project, so nothing was copied yet. Choose for each object, or for all, and press Apply.`);
+        return compare(context);
+      }
+    }
+    const report = await pull(context, true);
+    if (report?.conflicts?.length) await compare(context);  // to merge them
+    return report;
+  });
+  command("tiaScl.compareMerge", async way => compareMerge(context, way));
+  command("tiaScl.compareOther", async (file, label, side) => compareOther(context, file, label, side));
   for (const [name, run] of Object.entries({
     plcDeploy: chosen => deploy(context, chosen),
     plcDownloadChanges: chosen => vscode.commands.executeCommand("tiaScl.download", "changes", chosen),
@@ -967,8 +1270,8 @@ function views(context) {
     plcDownloadHardware: chosen => vscode.commands.executeCommand("tiaScl.download", "hardware", chosen),
     plcDownloadFirst: chosen => vscode.commands.executeCommand("tiaScl.download", "first", chosen)
   })) command(`tiaScl.${name}`, async node => run(node?.plc));  // download and deploy choose for themselves
-  const OFFLINE = new Set(["plcCompare", "plcPull", "plcCompile", "plcPullSettings", "plcPushSettings", "plcPutGet", "plcOpcUa"]);  // the project only
-  for (const [name, target] of Object.entries({ plcCompare: "compare", plcCompareOnline: "comparePlc", plcPull: "pull",
+  const OFFLINE = new Set(["plcCompare", "plcCompile", "plcPullSettings", "plcPushSettings", "plcPutGet", "plcOpcUa"]);  // the project only
+  for (const [name, target] of Object.entries({ plcCompare: "compare", plcCompareOnline: "comparePlc",
     plcCompile: "compileProject", plcPullSettings: "pullSettings", plcPushSettings: "pushSettings",
     plcPutGet: "enablePutGet", plcOpcUa: "enableOpcUa", plcTarget: "" })) {
     command(`tiaScl.${name}`, async node => {
@@ -991,12 +1294,33 @@ function views(context) {
   };
   const NAME = text => /^[^<>:"/\\|?*]+$/.test(text.trim()) && !/^[ .]|[ .]$/.test(text) ? undefined : "a name that can be a folder's too";
   const projectFile = () => path.join(needRoot(), "plc-project.json");
-  async function askAddress(name, value) {
-    const address = await vscode.window.showInputBox({ title: `Address of ${name}`, value: value || "192.168.0.1", prompt: "Kept in plc-project.json",
-      validateInput: v => /^(\d{1,3}\.){3}\d{1,3}$/.test(v) ? undefined : "an IPv4 address" });
-    if (!address) return;
+  // the other PLC of the project that has this address: then both are read from, and loaded into, one PLC
+  const sameAddress = (name, address) => projectFiles.read(root()).plcs.find(p => p.name !== name && p.address === address)?.name;
+  // the one after the last in the project
+  const freeAddress = () => {
+    const used = projectFiles.read(root()).plcs.map(p => p.address).filter(Boolean);
+    const [, net, host] = /^(.*\.)(\d+)$/.exec(used[used.length - 1] || "192.168.0.0");
+    for (let n = Number(host) + 1; n < 255; n++) if (!used.includes(net + n)) return net + n;
+    return "192.168.0.1";
+  };
+  // the box for an address. optional: may be left empty
+  const typeAddress = (name, value, optional) => vscode.window.showInputBox({ title: `Address of ${name}`, value: value || freeAddress(), ignoreFocusOut: true,
+    prompt: `The PLC's or PLCSIM's IP address. Kept in plc-project.json; it does not change the PLC or the TIA project.${optional ? " Leave it empty to set it later." : ""}`,
+    validateInput: v => {
+      if (!v && optional) return;
+      if (!/^(\d{1,3}\.){3}\d{1,3}$/.test(v) || v.split(".").some(n => n > 255)) return "an IPv4 address, such as 192.168.0.1";
+      const other = sameAddress(name, v);
+      if (other) return { message: `${other} has this address too: both would show and load the same PLC`, severity: vscode.InputBoxValidationSeverity.Warning };
+    } });
+  async function setAddress(name, address) {
     if (!fs.existsSync(projectFile())) await edit("--create");
-    await edit("--plc", name, "--address", address);
+    const done = await edit("--plc", name, "--address", address);
+    if (vscode.workspace.getConfiguration("tiaScl").get("device") === name) await connection.setIp(address);  // the PLC stage follows
+    return done;
+  }
+  async function askAddress(name, value) {
+    const address = await typeAddress(name, value);
+    if (address) await setAddress(name, address);
     return address;
   }
   // names: the PLCs to make, or true to take what the folders say
@@ -1027,19 +1351,54 @@ function views(context) {
     if (!Array.isArray(names) && names !== true) await vscode.window.showTextDocument(vscode.Uri.file(projectFile()));
     return done;
   });
-  command("tiaScl.addPlc", async wanted => {
+  // wanted, address: instead of asking, for whoever calls it
+  command("tiaScl.addPlc", async (wanted, address) => {
     if (!fs.existsSync(projectFile())) return vscode.commands.executeCommand("tiaScl.projectSetup");
     const taken = new Set(projectFiles.read(root()).plcs.map(p => p.name.toLowerCase()));
     let free = taken.size + 1;
     while (taken.has(`plc_${free}`)) free++;
     const name = typeof wanted === "string" ? wanted : await vscode.window.showInputBox({ title: "Name of the new PLC, and of its folder", value: `PLC_${free}`,
       validateInput: t => NAME(t) || (taken.has(t.trim().toLowerCase()) ? "there is a PLC with this name" : undefined) });
-    return name && edit("--add-plc", name.trim());
+    if (!name) return;
+    const asked = typeof wanted !== "string", at = asked ? await typeAddress(name.trim(), undefined, true) : address;
+    if (asked && at === undefined) return;
+    const done = await edit("--add-plc", name.trim());
+    return at ? setAddress(name.trim(), at) : done;
+  });
+  for (const kind of ["OB", "FB", "FC", "UDT"]) command(`tiaScl.new${kind}`, async node => vscode.commands.executeCommand("tiaScl.newBlock", node, { kind }));
+  command("tiaScl.newBlock", async (node, given) => {
+    const project = projectFiles.read(needRoot());
+    const made = await blocks.ask(vscode, { plcs: project.plcs, folder: root(), plc: node?.plc || node?.ofPlc }, given);
+    if (!made) return;
+    tree.refresh();
+    source.refresh();
+    if (made.block.language === "LAD") await vscode.commands.executeCommand("tiaScl.showLadder", vscode.Uri.file(made.file));
+    else await vscode.window.showTextDocument(vscode.Uri.file(made.file));
+    return made;
+  });
+  // a folder with code that the project file does not list: such as one that an earlier pull made
+  command("tiaScl.strayPlc", async (node, way) => {
+    const stray = projectFiles.strays(needRoot()).find(s => s.name === node?.stray?.name);
+    if (!stray) return;
+    way ||= (await vscode.window.showQuickPick([
+      { id: "add", label: `Add ${stray.name} as a PLC of this project`, detail: "Its code stays where it is" },
+      { id: "show", label: "Show it in the Explorer", detail: stray.folder },
+      { id: "remove", label: "Move the folder to the trash", detail: "What came from the TIA project is still there" }], { title: `${stray.name}: code that is no PLC of this project` }))?.id;
+    if (way === "show") return vscode.commands.executeCommand("revealInExplorer", vscode.Uri.file(stray.folder));
+    if (way === "add") return edit("--add-plc", stray.name);
+    if (way !== "remove") return;
+    const changed = (await bridge(["status", "--root", root()], () => {})).changed.filter(f => projectFiles.inside(stray.folder, under(root(), f).fsPath));
+    if (context.extensionMode !== vscode.ExtensionMode.Test && await vscode.window.showWarningMessage(`Move ${stray.name} to the trash?`, { modal: true,
+      detail: changed.length ? `${changed.length} file(s) in it differ from the TIA project or were never in it:\n${changed.slice(0, 10).join("\n")}` : "Every file in it is as the TIA project had it at the last sync." }, "Move to Trash") !== "Move to Trash") return;
+    await bridge(["project", "--root", root(), "--forget", stray.name], () => {});  // or the next push would delete its blocks in TIA
+    try { await vscode.workspace.fs.delete(vscode.Uri.file(stray.folder), { recursive: true, useTrash: true }); }
+    finally { projectChanged(); refresh(); }
+    return { removed: stray.name };
   });
   command("tiaScl.plcAddress", async (node, address) => {
     const plc = projectFiles.read(needRoot()).plcs.find(p => p.name === node?.plc);
     if (!plc) throw new Error("choose a PLC of the Project stage");
-    if (typeof address === "string") return edit("--plc", plc.name, "--address", address);
+    if (typeof address === "string") return setAddress(plc.name, address);
     return askAddress(plc.name, plc.address);
   });
   // target: a PLC's row (only that PLC gets it), a folder of the library, a path, or nothing: asked for
@@ -1058,7 +1417,11 @@ function views(context) {
         defaultUri: vscode.Uri.file(path.dirname(root())) }))?.[0].fsPath;
       if (!folder) return;
     }
-    return edit("--add-library", folder, ...(plc ? ["--plc", plc] : []));
+    try { return await edit("--add-library", folder, ...(plc ? ["--plc", plc] : [])); }
+    catch (error) {
+      if (!/ is listed already/.test(error.message)) throw error;
+      vscode.window.showInformationMessage(`${path.basename(folder)} is a library of this project already: its blocks are used where they are.`);
+    }
   });
   command("tiaScl.removeLibrary", async node => {
     if (!node?.reference) throw new Error("choose a library of the project");
@@ -1071,6 +1434,7 @@ function views(context) {
   context.subscriptions.push(...["plc-project.json", "tia-project.json"].map(name => {
     const watcher = vscode.workspace.createFileSystemWatcher(`**/${name}`);
     watcher.onDidChange(projectChanged); watcher.onDidCreate(projectChanged); watcher.onDidDelete(projectChanged);
+    watcher.onDidChange(uri => sourceChanges.changed(uri, 2)); watcher.onDidCreate(uri => sourceChanges.changed(uri, 1)); watcher.onDidDelete(uri => sourceChanges.changed(uri, 3));
     return watcher;
   }));
 
@@ -1082,8 +1446,11 @@ function views(context) {
     if (root() && fs.existsSync(path.join(root(), ".tia-sync"))) {
       try {
         const status = await bridge(["status", "--root", root()], () => {});
-        chain.waiting = status.changed.length + (status.deleted?.length || 0);
-        for (const [list, mark] of [[status.changed, "M"], [status.conflicts, "C"]]) {
+        // before the first pull there is nothing that the files could have changed from
+        const fresh = new Set(status.fresh);
+        status.changed = status.changed.filter(f => !fresh.has(f));
+        chain.waiting = status.synced ? status.changed.length + (status.deleted?.length || 0) : 0;
+        for (const [list, mark] of status.synced ? [[status.changed, "M"], [status.conflicts, "C"]] : []) {
           for (const file of list) source.marks.set(under(root(), file).fsPath.toLowerCase(), mark);
         }
       } catch (error) { output.appendLine(error.message); }
@@ -1097,10 +1464,23 @@ function views(context) {
   let timer;
   const later = () => { clearTimeout(timer); timer = setTimeout(() => refresh(), 500); };
   const touched = uri => results.touched(uri.fsPath);
+  const kept = uri => /[\\/](\.tia-sync|\.softplc|\.git|node_modules|backups)([\\/]|$)/.test(uri.fsPath);  // copies, no sources
+  // a folder that is made or deleted with files in it is told as the folder alone
+  const folders = vscode.workspace.createFileSystemWatcher("**/*", false, true, false);
+  const named = uri => /\.[^\\/.]+$/.test(uri.fsPath);
+  context.subscriptions.push(folders, folders.onDidDelete(uri => { if (!named(uri) && !kept(uri)) { sourceChanges.changed(uri, 3); later(); } }),
+    folders.onDidCreate(async uri => {
+      if (named(uri) || kept(uri) || !fs.statSync(uri.fsPath, { throwIfNoEntry: false })?.isDirectory()) return;
+      const inside = await vscode.workspace.findFiles(new vscode.RelativePattern(uri, "**/*.{scl,udt,db,awl,xml}"), "**/{.tia-sync,.softplc,node_modules,backups}/**", 3000);
+      for (const file of inside) sourceChanges.changed(file, 1);
+      if (inside.length) later();
+    }));
+  context.subscriptions.push(vscode.workspace.onDidSaveTextDocument(d => /\.(scl|udt|db|awl|xml)$/i.test(d.uri.fsPath) && !kept(d.uri) && sourceChanges.changed(d.uri, 2)),
+    ...[["onDidCreate", 1], ["onDidChange", 2], ["onDidDelete", 3]].map(([when, type]) => watcher[when](uri => kept(uri) || sourceChanges.changed(uri, type))));
   context.subscriptions.push(watcher, watcher.onDidChange(later), watcher.onDidCreate(later), watcher.onDidDelete(later),
     watcher.onDidChange(touched), watcher.onDidCreate(touched), watcher.onDidDelete(touched),
-    vscode.commands.registerCommand("tiaScl.refresh", () => { vscode.commands.executeCommand("tiaScl.refreshBridge"); return refresh(); }),
-    vscode.commands.registerCommand("tiaScl.audit", async quiet => {
+    failures.command("tiaScl.refresh", () => { vscode.commands.executeCommand("tiaScl.refreshBridge"); return refresh(); }),
+    failures.command("tiaScl.audit", async quiet => {
       if (!projectFiles.folder()) return vscode.window.showWarningMessage("Open the folder to check first.");
       try {
         await vscode.workspace.saveAll(false);
@@ -1126,7 +1506,7 @@ function views(context) {
         return { failed: error.message };
       }
     }),
-    vscode.commands.registerCommand("tiaScl.release", async () => {
+    failures.command("tiaScl.release", async () => {
       try {
         await viewer.release();
         vscode.window.showInformationMessage("TIA Portal is closed; the project can be opened elsewhere.");
@@ -1136,11 +1516,11 @@ function views(context) {
         return { failed: error.message };
       }
     }),
-    vscode.commands.registerCommand("tiaScl.editBlock", (name, type) => fromViewer({ edit: { name, type } })),
-    vscode.commands.registerCommand("tiaScl.stage", (target, answer) => stage(context, target, answer)),
-    vscode.commands.registerCommand("tiaScl.pushNow", target => pushNow(context, target)),
+    failures.command("tiaScl.editBlock", (name, type) => fromViewer({ edit: { name, type } })),
+    failures.command("tiaScl.stage", (...args) => lost(args) || stage(context, ...args)),
+    failures.command("tiaScl.pushNow", (...args) => lost(args) || pushNow(context, args[0])),
     ...[["openViewer"], ["openTags", "tags"], ["openWatch", "watch"], ["openTrends", "trends"]].map(([name, to]) =>
-      vscode.commands.registerCommand(`tiaScl.${name}`, async () => {
+      failures.command(`tiaScl.${name}`, async () => {
         try {
           const chosen = vscode.workspace.getConfiguration("tiaScl").get("project") || context.workspaceState.get("project");
           return await viewer.open(context, start, chosen, output, to, fromViewer, context.workspaceState.get("ip"));
@@ -1153,23 +1533,25 @@ function views(context) {
 
   const chosenProject = () => vscode.workspace.getConfiguration("tiaScl").get("project") || context.workspaceState.get("project");
   // "project" above is the tree section; chooseProject is the command's file dialog
-  connection = online.register(context, { bridge, output, chosenProject, pickProject: () => chooseProject(context),
+  connection = online.register(context, { bridge, output, typed, versions: (...given) => merging.detail(...given), diff: (...given) => merging.show(...given), chosenProject, pickProject: () => chooseProject(context), askProject,
     plcChanged: () => { chain.plc = undefined; },
     choosePlc: plc => selectPlc(plc), device: () => vscode.workspace.getConfiguration("tiaScl").get("device"),
     targetChanged: ip => { viewer.tell({ ip }); plcStatus.watch(ip); sources?.changed(); },
-    downloaded: () => plcStatus.refresh(),
+    downloaded: () => { plcStatus.refresh(); monitor.loaded(); },
     projectChanged: file => useProject(context, file) });
-  const plcStatus = new Status({ start, output, bridgeUrl,
-    target: () => context.workspaceState.get("ip"), lastDownload: () => context.workspaceState.get("lastDownload") });
-  plcStatus.start(context);
+  const plcStatus = new Status({ start, output, bridgeUrl, may: () => license.active(),
+    window: WINDOW, target: () => context.workspaceState.get("ip"), lastDownload: () => context.workspaceState.get("loads")?.[context.workspaceState.get("ip")] });
   const projects = new BridgeProjects(async () => (await bridge(["projects"], () => {})).projects, chosenProject, bridgeUrl);
   context.subscriptions.push(
-    vscode.commands.registerCommand("tiaScl.openProject", async file => { await useProject(context, file); projects.refresh(); }),
-    vscode.commands.registerCommand("tiaScl.refreshProjects", () => projects.refresh()),
-    vscode.commands.registerCommand("tiaScl.refreshStatus", () => plcStatus.refresh()));
+    failures.command("tiaScl.openProject", async file => { await useProject(context, file); projects.refresh(); }),
+    failures.command("tiaScl.refreshProjects", () => projects.refresh()),
+    failures.command("tiaScl.openConfirmation", id => { const waits = plcStatus.open.get(id) || [...plcStatus.open.values()][0]; if (waits) plcStatus.ask(waits); else vscode.window.showInformationMessage("Nothing waits for your confirmation."); }),
+    failures.command("tiaScl.showResult", () => { if (!reports.again(context)) vscode.window.showInformationMessage("Nothing has run in this window yet."); }),
+    failures.command("tiaScl.restartStatus", () => plcStatus.start(context)),
+    failures.command("tiaScl.refreshStatus", () => plcStatus.refresh()));
   soft = softplc.register(context, { start, bridge, output, memory: context.workspaceState,
     tested: (ok, text, at) => results.set("tests", ok, text, at) });
-  const verifying = verify.register(context, { results, soft, output, root, project: chosenProject, compile: () => tia(context, "compile") });
+  const verifying = verify.register(context, { results, soft, output, root, project: chosenProject, compile: hardware => tia(context, "compile", undefined, hardware) });
   tagtable.register(context, { bridge, output });
   // monitoring, in the editors and on the Monitor pages: each PLC from its simulation or through the bridge
   sources = new liveMonitor.Sources({ memory: context.workspaceState, bridgeUrl, askAddress,
@@ -1182,46 +1564,82 @@ function views(context) {
   editorMonitor = liveMonitor.register(context, { start, output, memory: context.workspaceState, sources,
     request: (method, params) => server ? server.request(method, params) : Promise.resolve(null) });
   // wanted: a PLC's name or node; else the PLC of the file in front, the only one, or the one picked
-  command("tiaScl.openMonitor", async wanted => {
-    const { plcs } = projectFiles.read(needRoot()), name = typeof wanted === "string" ? wanted : wanted?.plc;
+  // show: which of its watch tables or trends, or a new one (monitor.js)
+  command("tiaScl.openMonitor", async (wanted, show) => {
+    const { plcs } = projectFiles.read(needRoot()), name = typeof wanted === "string" ? wanted : wanted?.plc || wanted?.monitored?.name;
     const front = vscode.window.activeTextEditor?.document.uri.fsPath;
     const plc = name ? plcs.find(p => p.name === name) : plcs.length < 2 ? plcs[0] : front && projectFiles.plcOf(root(), front)
       || (await vscode.window.showQuickPick(plcs.map(p => ({ label: p.name, description: p.address, plc: p })), { title: "Monitor which PLC?" }))?.plc;
     if (!plc && (name || plcs.length)) { if (name) throw new Error(`${name} is not a PLC of this folder`); return; }
-    monitor.open(context, plc || { name: "", folder: root() }, { start, output, memory: context.workspaceState, sources, plc,
+    monitor.open(context, plc || { name: "", folder: root() }, { loads: () => context.workspaceState.get("loads") || {}, saved: () => tree?.refresh(), start, output, memory: context.workspaceState, sources, plc,
       setAddress: async address => {
         if (!plc) return connection.setIp(address);  // nothing names a PLC: the online target
-        if (!fs.existsSync(projectFile())) await edit("--create");
-        await edit("--plc", plc.name, "--address", address);
+        await setAddress(plc.name, address);
+        const other = sameAddress(plc.name, address);
+        if (other) vscode.window.showWarningMessage(`${plc.name} and ${other} have the same address now, ${address}: both show the same PLC.`);
       },
-      instances: async () => {  // PLCSIM's addresses; none without PLCSIM or a bridge
-        if (!bridgeUrl() && process.platform !== "win32") return [];
-        try { return (await bridge(["plc", "list"], () => {})).instances?.flatMap(i => i.addresses || []) || []; }
-        catch { return []; }
-      } });
+      bridgeUrl,
+      scan: async way => {
+        if (way === "bridge") return bridge(["find-plcs"], () => {});
+        const own = await Promise.all(projectFiles.read(root()).plcs.map(async p => ({ address: (await sources.current(p, "simulation")).url, label: `simulation of ${p.name}` })));
+        return require("./directscan").servers(own);
+      } }, show && ("table" in show || "trend" in show || show.add) ? show : undefined);
   });
+  command("tiaScl.newWatchTable", node => vscode.commands.executeCommand("tiaScl.openMonitor", node?.monitored?.name || "", { add: "table" }));
+  command("tiaScl.newTrend", node => vscode.commands.executeCommand("tiaScl.openMonitor", node?.monitored?.name || "", { add: "trend" }));
   const link = new Bridge(bridgeUrl, () => bridge(["bridge-status"], () => {}), () => plcStatus.confirmations(), WINDOW);
-  const asked = setInterval(() => link.refresh(), 10000);  // the login and the bridge's start happen elsewhere
-  link.refresh();
+  userChanged = link.userChanged = () => { plcStatus.start(context); monitor.again(); };  // what runs with the old login begins anew with the new one
+  const asked = setInterval(() => license.active() && link.refresh(), 10000);  // the login and the bridge's start happen elsewhere
+  // without a login nothing runs and nothing else is shown: no confirmation, no monitor, no assistant
+  let active;
+  const unlock = () => {
+    if (active === license.active()) return;
+    active = license.active();
+    vscode.commands.executeCommand("setContext", "tiaScl.active", active);
+    if (active) { link.refresh(); plcStatus.start(context); } else { plcStatus.stop(); monitor.closeAll(); }
+  };
+  unlock();
+  license.onDidChange(unlock);
   context.subscriptions.push({ dispose: () => clearInterval(asked) },
     plcStatus.onDidChangeTreeData(() => link.changed.fire()),  // who confirms is told by the same helper
-    vscode.commands.registerCommand("tiaScl.bridgeActivity", () => activity.open(() => bridge(["bridge-activity"], () => {}))
-      .catch(error => { vscode.window.showErrorMessage(`Bridge activity: ${error.message}`); return { failed: error.message }; })),
-    vscode.commands.registerCommand("tiaScl.refreshBridge", () => link.refresh()));
-  tree = new TiaTree({ files: source, shared, monitoring: new Monitoring(() => soft.ladderBlocks(), plc => sources.about(undefined, plc)), device: () => vscode.workspace.getConfiguration("tiaScl").get("device") });
-  context.subscriptions.push(vscode.window.registerTreeDataProvider("tiaScl.main", new Sections(stages({
+    failures.command("tiaScl.bridgeActivity", () => activity.open(() => bridge(["bridge-activity"], () => {}))
+      .catch(error => { vscode.window.showErrorMessage(`Bridge activity: ${failures.short(error.message)}`); return { failed: error.message }; })),
+    failures.command("tiaScl.refreshBridge", () => link.refresh()),
+    failures.command("tiaScl.opcuaAuto", async () => {  // the bridge asks a person before it is on
+      if (!bridgeUrl()) throw new Error("No bridge is set: OPC UA writes to a PLC go through the bridge only.");
+      const on = !link.state?.opcua_auto, result = await bridge(["opcua-auto", on ? "on" : "off"], () => {});
+      await link.refresh();
+      if (result.for_all && !on) vscode.window.showWarningMessage("The bridge was started with -OpcUaWrites auto: nobody's OPC UA writes are confirmed until it is started without that, at the TIA PC.");
+      return result;
+    }),
+    failures.command("tiaScl.bridgeSwitchUser", () => { link.switching = !link.switching; link.changed.fire(); }),
+    failures.command("tiaScl.bridgeLogout", async () => {
+      await bridge(["bridge-logout"], () => {});
+      link.switching = false;
+      await link.refresh();
+      vscode.commands.executeCommand("tiaScl.refreshProjects");
+    }),
+    failures.command("tiaScl.deployHardware", async () => {
+      const load = "Download the Hardware\u2026";
+      if (await vscode.window.showWarningMessage("Hardware can't be deployed from files yet: nothing was changed. Change the device configuration in TIA Portal and save it, then download it from there.", load) === load)
+        await vscode.commands.executeCommand("tiaScl.plcDownloadHardware");
+    }));
+  tree = new TiaTree({ files: source, shared, monitoring: new Monitoring(plc => sources.about(undefined, plc)), device: () => vscode.workspace.getConfiguration("tiaScl").get("device") });
+  context.subscriptions.push(vscode.window.registerWebviewViewProvider("tiaScl.main", new SideBar(context, new Sections(stages({ license,
     results, soft, tree, loose, library, shared, link, projects, plcStatus, connection, chain, bridgeUrl,
-    projectFile: chosenProject, target: () => context.workspaceState.get("ip") }))));
+    projectFile: chosenProject, target: () => context.workspaceState.get("ip"), loads: () => context.workspaceState.get("loads") || {} }), () => !license.active()), { login: given => logIn(given), bridge: given => bridgeForm(link, given) }), { webviewOptions: { retainContextWhenHidden: true } }));
   return assistant(context, mcptools.tools({ root, soft, results, verify: verifying, chain, link, bridgeUrl, start, output,
     project: chosenProject, target: () => context.workspaceState.get("ip"), compile: () => vscode.commands.executeCommand("tiaScl.compileProject") }));
 }
 
 // ---- AI: the chat in the side bar, and the same tools for other programs over MCP ----
 function assistant(context, toolset) {
+  const need = () => { if (!license.active()) throw new Error("PLC Proof is not activated: a person has to log in, in the User panel of its side bar."); };
+  toolset.tools = toolset.tools.map(tool => ({ ...tool, run: (...given) => { need(); return tool.run(...given); } }));
   const tokens = { tia: mcp.newToken(), person: mcp.newToken() };
   let served;
   const root = () => projectFiles.folder() || "";
-  const chat = new Chat({ context, root, output, tokens, toolset, url: name => {
+  const chat = new Chat({ need, context, root, output, tokens, toolset, url: name => {
     if (!served) throw new Error("The extension's tools are not ready yet: try again in a moment.");
     return `http://127.0.0.1:${served.port}/${name}`;
   } });
@@ -1234,12 +1652,19 @@ function assistant(context, toolset) {
       if (served && vscode.workspace.getConfiguration("tiaScl").get("mcpServer") !== false)
         mcp.note({ url: `http://127.0.0.1:${served.port}/tia`, token: tokens.tia, folder: root() });
       else mcp.forget();
-    } catch (error) { output.appendLine(`MCP: other programs can't find this window: ${error.message}`); }
+      failures.clear("mcp");
+    } catch (error) {
+      output.appendLine(`MCP: other programs can't find this window: ${error.message}`);
+      failures.note("mcp", error.message, { title: "Tools for other AI programs: not shared" });
+    }
   };
   mcp.serve({ "/tia": { token: tokens.tia, toolset }, "/person": { token: tokens.person, toolset: chat.person() } })
-    .then(found => { served = found; share(); }, error => output.appendLine(`MCP: ${error.message}`));
+    .then(found => { served = found; share(); }, error => {
+      output.appendLine(`MCP: ${error.message}`);
+      failures.note("mcp", error.message, { title: "Tools for the AI chat: not started" });
+    });
   shareTools = share;
-  const command = (name, run) => vscode.commands.registerCommand(name, run);
+  const command = (name, run) => failures.command(name, run);
   context.subscriptions.push(chat, { dispose: () => { served?.close(); mcp.forget(); } },
     vscode.window.registerWebviewViewProvider("tiaScl.chat", chat, { webviewOptions: { retainContextWhenHidden: true } }),
     vscode.window.onDidChangeActiveTextEditor(() => chat.showContext()), vscode.window.onDidChangeTextEditorSelection(() => chat.showContext()),
@@ -1267,20 +1692,71 @@ function assistant(context, toolset) {
   return chat;
 }
 
+// ---- activation (license.js) ----
+let license;
+const testing = context => context.extensionMode === vscode.ExtensionMode.Test && process.env.SCL_TEST_LICENSE;
+function activation(context) {
+  license = new License({ folder: context.globalStorageUri.fsPath, place: `${vscode.env.appName} on ${require("os").hostname()}`, log: text => output.appendLine(text),
+    build: BUILD || (testing(context) ? JSON.parse(process.env.SCL_TEST_LICENSE) : null) });
+  let told = 0;  // several commands may be refused at once
+  failures.lock(() => !license.active(), async () => {
+    if (Date.now() - told < 1000) return;
+    told = Date.now();
+    if (await vscode.window.showWarningMessage(`PLC Proof: ${license.why || "log in first."}`, "Log in\u2026") === "Log in\u2026") vscode.commands.executeCommand("tiaScl.login");
+  });
+  context.subscriptions.push(
+    failures.command("tiaScl.login", logInAsked),
+    failures.command("tiaScl.logout", () => license.logout()),
+    failures.command("tiaScl.renewLicense", () => license.renew()));
+  if (!license.needed) return;
+  // once when the editor starts, and once a day in one that is left open: what the administrator changed
+  const renew = () => license.renew().catch(error => output.appendLine(`license: ${error.message}`));
+  renew();
+  const timers = [setInterval(() => license.look(), 10000), setInterval(renew, 86400000)];
+  context.subscriptions.push({ dispose: () => timers.forEach(clearInterval) });
+}
+async function logIn({ user, password }) {
+  try { await license.login(user, password); }
+  catch (error) {
+    if (error.place) vscode.window.showWarningMessage(`PLC Proof: ${error.message}`);
+    return { failed: error.message };
+  }
+  failures.clear("login");
+  return {};
+}
+async function logInAsked() {  // without the side bar's form
+  if (!license.needed) return void vscode.window.showInformationMessage("PLC Proof: this build has no activation, so no login is needed.");
+  const user = (await vscode.window.showInputBox({ title: "Log in to PLC Proof", prompt: "User name", value: license.user, ignoreFocusOut: true }))?.trim();
+  const password = user && await vscode.window.showInputBox({ title: "Log in to PLC Proof", prompt: `Password of ${user}. It is not stored.`, password: true, ignoreFocusOut: true });
+  if (!password) return;
+  await license.login(user, password);
+  vscode.window.showInformationMessage(`PLC Proof: logged in as ${license.user}, license until ${new Date(license.expires).toISOString().slice(0, 10)}.`);
+}
+
 function activate(context) {
   projectFiles.use(context.workspaceState);
   output = vscode.window.createOutputChannel("PLC Proof");
+  merging = mergeView.register(context, { bridge: args => bridge(args, () => {}), output });
+  failures.register(context, () => output.show(true));
   proxy.use({ remote: !!vscode.env.remoteName, log: text => output.appendLine(text) });
+  activation(context);
   live = vscode.languages.createDiagnosticCollection("sclang");
   tiaProblems = vscode.languages.createDiagnosticCollection("tia");
   audited = vscode.languages.createDiagnosticCollection("sclang audit");
   context.subscriptions.push(audited, vscode.workspace.onDidOpenTextDocument(document => audited.delete(document.uri)));
-  try {
-    server = new LanguageServer();
-  } catch (error) {
-    vscode.window.showErrorMessage(`PLC Proof: ${error.message}`);
-  }
-  vscode.workspace.textDocuments.forEach(open);
+  const serve = () => {  // the checks while you type, while there is a license
+    if (!license.active()) { server?.stop(); server = undefined; live.clear(); editorMonitor?.stop(); return; }
+    if (server) return;
+    try {
+      server = new LanguageServer();
+    } catch (error) {
+      vscode.window.showErrorMessage(`PLC Proof: ${error.message}`);
+      failures.note("languageServer", error.message, { title: "SCL language server: not started", stage: "verify" });
+    }
+    vscode.workspace.textDocuments.forEach(open);
+  };
+  serve();
+  license.onDidChange(serve);
   // the ladder button follows what the file is, not where it lies
   const ladderButton = editor => vscode.commands.executeCommand("setContext", "tiaScl.isLadder",
     !!editor && editor.document.uri.fsPath.toLowerCase().endsWith(".xml") && softplc.isLadder(editor.document.getText()));
@@ -1296,42 +1772,62 @@ function activate(context) {
       tiaProblems.delete(document.uri);  // TIA saw the text before this change
       server?.send({ method: "textDocument/didChange", params: {
         textDocument: { uri: document.uri.toString(), version: document.version }, contentChanges: [{ text: document.getText() }] } });
+      sourceChanges.changed(document.uri);
+    }),
+    // what a change means for the other files: typed (the server has the text), or on the disk
+    sourceChanges.onChange(batch => {
+      server?.send({ method: "sclang/settled" });
+      const changes = batch.filter(c => c.type).map(c => ({ uri: c.uri.toString(), type: c.type }));
+      if (changes.length) server?.send({ method: "workspace/didChangeWatchedFiles", params: { changes } });
     }),
     vscode.workspace.onDidCloseTextDocument(document => isChecked(document) &&
       server?.send({ method: "textDocument/didClose", params: { textDocument: { uri: document.uri.toString() } } })),
-    vscode.commands.registerCommand("tiaScl.checkFile", async uri => {
+    failures.command("tiaScl.checkFile", async uri => {
       const document = uri instanceof vscode.Uri ? await vscode.workspace.openTextDocument(uri) : vscode.window.activeTextEditor?.document;
       if (!document || !isScl(document)) return vscode.window.showWarningMessage("Open an SCL file first.");
       if (document.isDirty && !await document.save()) return;  // TIA reads the file
       return tia(context, "check", document);
     }),
-    vscode.commands.registerCommand("tiaScl.pull", () => context.extensionMode === vscode.ExtensionMode.Test ? pull(context) : compare(context)),
-    vscode.commands.registerCommand("tiaScl.compare", () => compare(context)),
-    vscode.commands.registerCommand("tiaScl.deploy", () => deploy(context)),
-    vscode.commands.registerCommand("tiaScl.importProject", source => importProject(context, source)),
-    vscode.commands.registerCommand("tiaScl.buildProject", () => buildProject(context)),
-    vscode.commands.registerCommand("tiaScl.comparePlc", () => comparePlc(context)),
-    vscode.commands.registerCommand("tiaScl.resolvePlc", async (report, side) => {  // the page's buttons, for tests
+    failures.command("tiaScl.pull", () => context.extensionMode === vscode.ExtensionMode.Test ? pull(context) : compare(context)),
+    failures.command("tiaScl.compare", () => compare(context)),
+    failures.command("tiaScl.deploy", () => deploy(context)),
+    failures.command("tiaScl.importProject", source => importProject(context, source)),
+    failures.command("tiaScl.buildProject", () => buildProject(context)),
+    failures.command("tiaScl.comparePlc", () => comparePlc(context)),
+    failures.command("tiaScl.resolvePlc", async (report, side) => {  // the page's buttons, for tests
       await answerPlc(context, report, { [side]: true });
     }),
-    vscode.commands.registerCommand("tiaScl.push", () => compareFirst(context)),
-    vscode.commands.registerCommand("tiaScl.resolve", resolve),
-    vscode.commands.registerCommand("tiaScl.selectProject", () => chooseProject(context, true)),
-    vscode.commands.registerCommand("tiaScl.setBridge", setBridge),
-    vscode.commands.registerCommand("tiaScl.enablePutGet", () => enableSetting(context, "putget")),
-    vscode.commands.registerCommand("tiaScl.enableOpcUa", () => enableSetting(context, "opcua")),
-    vscode.commands.registerCommand("tiaScl.pullSettings", () => pullSettings(context)),
-    vscode.commands.registerCommand("tiaScl.showLadder", async uri => {
-      const target = uri instanceof vscode.Uri ? uri : vscode.window.activeTextEditor?.document.uri;
-      if (!target || !target.fsPath.toLowerCase().endsWith(".xml")) throw new Error("open a LAD/FBD block's .xml first");
-      return ladder.show(target, args => bridge(args, () => {}), output, editorMonitor);
+    failures.command("tiaScl.push", () => compareFirst(context)),
+    failures.command("tiaScl.resolve", resolve),
+    failures.command("tiaScl.selectProject", () => chooseProject(context, true)),
+    failures.command("tiaScl.setBridge", setBridge),
+    failures.command("tiaScl.enablePutGet", () => enableSetting(context, "putget")),
+    failures.command("tiaScl.enableOpcUa", () => enableSetting(context, "opcua")),
+    failures.command("tiaScl.pullSettings", () => pullSettings(context)),
+    // from the Explorer, the side bar or an editor: a ladder block's drawing or an SCL source, with its values on or off
+    failures.command("tiaScl.monitorBlock", async uri => {
+      const target = uriOf(uri) || vscode.window.activeTextEditor?.document.uri;
+      if (!target) throw new Error("choose an SCL source or a ladder block first");
+      if (/\.xml$/i.test(target.fsPath)) return ladder.show(target, args => bridge(args, () => {}), output, editorMonitor, { here: true, monitor: true });
+      const on = editorMonitor.has(target.fsPath), seen = vscode.window.visibleTextEditors.some(e => e.document.uri.fsPath === target.fsPath);
+      await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(target), { preview: false });
+      if (!on || seen) await editorMonitor.toggle(target);  // on, but in a tab behind: only shown
+      return editorMonitor.has(target.fsPath);
     }),
-    vscode.commands.registerCommand("tiaScl.pushSettings", () => pushSettings(context)),
-    vscode.commands.registerCommand("tiaScl.bridgeLogin", () => bridgeLogin()),
-    vscode.commands.registerCommand("tiaScl.bridgeCheck", () => bridgeCheck()),
+    failures.command("tiaScl.openXml", node => vscode.window.showTextDocument(uriOf(node), { preview: true })),
+    failures.command("tiaScl.showLadder", async (uri, here) => {
+      const target = uriOf(uri) || vscode.window.activeTextEditor?.document.uri;
+      if (!target || !target.fsPath.toLowerCase().endsWith(".xml")) throw new Error("open a LAD/FBD block's .xml first");
+      return ladder.show(target, args => bridge(args, () => {}), output, editorMonitor, { here: here === true || Array.isArray(here) || !(uri instanceof vscode.Uri) && !!uri });
+    }),
+    failures.command("tiaScl.pushSettings", () => pushSettings(context)),
+    failures.command("tiaScl.bridgeLogin", () => bridgeLogin()),
+    failures.command("tiaScl.bridgeCheck", () => bridgeCheck()),
     vscode.workspace.onDidChangeConfiguration(async event => {
       if (!event.affectsConfiguration("tiaScl.bridge")) return;
       refresh();
+      userChanged();
+      if (connecting) return;
       // the helper processes got the bridge URL when they started
       const choice = await vscode.window.showInformationMessage(
         bridgeUrl() ? `PLC Proof now works through the bridge at ${bridgeUrl()}.` : "PLC Proof now uses TIA Portal on this machine.",

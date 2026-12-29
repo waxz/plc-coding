@@ -2,6 +2,7 @@
 // The Verify stage's commands: what can be known of the program without TIA Portal. "Check the Program" looks at
 // every source file and lets each PLC's program run one cycle; "Verify" does that and then runs the tests.
 const vscode = require("vscode");
+const failures = require("./failures");
 
 const many = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const counts = findings => {
@@ -43,11 +44,11 @@ function register(context, deps) {
       if (pick === "Show Problems") vscode.commands.executeCommand("workbench.actions.view.problems");
       if (pick === "Compare and Sync") vscode.commands.executeCommand("tiaScl.compare");
     });
-  const command = (name, title, run) => context.subscriptions.push(vscode.commands.registerCommand(name, async () => {
+  const command = (name, title, run) => context.subscriptions.push(failures.command(name, async () => {
     try { return await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title }, run); }
     catch (error) {
       output.appendLine(error.message);
-      vscode.window.showErrorMessage(error.message.split("\n")[0].slice(0, 300));
+      vscode.window.showErrorMessage(failures.short(error.message));
       return { failed: error.message };
     }
   }));
@@ -66,11 +67,11 @@ function register(context, deps) {
       [...(!ok || tests?.reports ? ["Show Problems"] : []), ...(ok && deps.project() ? ["Compare and Sync"] : [])]);
     return { ok, check: checked, tests };
   });
-  context.subscriptions.push(vscode.commands.registerCommand("tiaScl.compileProject", async () => {
-    const at = Date.now(), found = await deps.compile();
+  for (const [name, hardware] of [["compileProject", false], ["compileHardware", true]]) context.subscriptions.push(failures.command(`tiaScl.${name}`, async () => {
+    const at = Date.now(), found = await deps.compile(hardware);
     if (found?.findings) {
       const { errors, text } = counts(found.findings);
-      results.set("compile", !errors, text, at);
+      results.set(hardware ? "compileHardware" : "compile", !errors, text, at);
     }
     return found;
   }));

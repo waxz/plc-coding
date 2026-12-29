@@ -157,6 +157,50 @@ class LoginTests(unittest.TestCase):
         command.sign_in(self.url, "anna", GOOD + "2")
         self.assertEqual([], old.projects())
 
+    def test_what_the_form_says(self):
+        """The editor's form: a user or the token, and the Access keys, which are kept only when the bridge answers."""
+        self.assertEqual({"user": "anna"}, command.connect(self.url, "anna", GOOD, "id.access", "s1"))
+        first = credentials.load(self.url)
+        self.assertEqual(("id.access", "s1"), (first["cf_access_client_id"], first["cf_access_client_secret"]))
+        self.assertTrue(command.status(self.url)["access"])
+        self.assertEqual({"user": "anna"}, command.connect(self.url, access_secret="s2"))  # only a key: the login stays
+        second = credentials.load(self.url)
+        self.assertEqual((first["bridge_token"], "s2"), (second["bridge_token"], second["cf_access_client_secret"]))
+        for given, said in ((("anna", "wrong", "x", "y"), "wrong user name or password"), (("", "wrong", "x", "y"), "refuses this token"),
+                            (("", "a\nX-Lease: b"), "copy it again"), (("", "", "x\n\ty"), "copy it again")):
+            with self.assertRaisesRegex(ValueError, said):
+                command.connect(self.url, *given)
+            self.assertEqual(second, credentials.load(self.url))
+        self.assertEqual({"user": ""}, command.connect(self.url, secret=self.token))
+        self.assertIsNone(self.bridge.users.user_of(first["bridge_token"]))  # the token took its place
+        credentials.forget(self.url)
+        with self.assertRaisesRegex(ValueError, "type a user"):
+            command.connect(self.url)
+
+    def test_what_is_no_bridge(self):
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        answers = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                status, body = answers[-1]
+                self.send_response(status)
+                self.send_header("Location", "/login")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_):
+                pass
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        for answer, said in (((302, b"<html>"), "Cloudflare Access refuses"), ((403, b"<html>"), "Cloudflare Access refuses"), ((200, b"<html>"), "does not answer as a bridge")):
+            answers.append(answer)
+            with self.assertRaisesRegex(ValueError, said):
+                command.connect(f"http://127.0.0.1:{server.server_address[1]}", "anna", GOOD, "id", "s")
+
     def test_who_is_in_the_way(self):
         os.environ["PLC_CLIENT"] = json.dumps({"id": "abc123", "program": "PLC Proof 1.2", "folder": "bridge-test"})
         command.sign_in(self.url, "anna", GOOD)
@@ -192,8 +236,8 @@ class LoginTests(unittest.TestCase):
             done = subprocess.run([sys.executable, "-I", str(HERE / "vscode_bridge.py"), *words], input=say.encode(),
                                   capture_output=True, env={**os.environ, "PLC_BRIDGE_URL": self.url}, timeout=60)
             return json.loads(done.stdout.splitlines()[-1])
-        self.assertEqual({"error": "wrong user name or password"}, run("bridge-login", "--user", "anna", say="no\n"))
-        self.assertEqual({"result": {"user": "anna"}}, run("bridge-login", "--user", "anna", say=GOOD + "\n"))
+        self.assertEqual({"error": "wrong user name or password"}, run("bridge-login", "--url", self.url, say=json.dumps({"user": "anna", "secret": "no"}) + "\n"))
+        self.assertEqual({"result": {"user": "anna"}}, run("bridge-login", "--url", self.url, say=json.dumps({"user": "anna", "secret": GOOD}) + "\n"))
         self.assertEqual("anna", run("bridge-status")["result"]["user"])
         self.assertEqual({"result": {"ended": True}}, run("bridge-logout"))
 

@@ -24,12 +24,12 @@ async function check() {
     assert.ok(fs.existsSync(path.join(extension.extensionPath, "installed.json")), "not the packaged extension");
     const said = [], inputs = [url, "anna", "only for the test"];
     w.showErrorMessage = w.showWarningMessage = w.showInformationMessage = async text => { said.push(text); };
-    w.showQuickPick = async items => (await items).find(i => i.id === "user");
+    w.showQuickPick = async items => (await items).find(i => ["bridge", "user"].includes(i.id));
     w.showInputBox = async () => inputs.shift();
     w.showOpenDialog = async () => [vscode.Uri.file(root)];
     let tree;
-    const keep = w.registerTreeDataProvider.bind(w);
-    w.registerTreeDataProvider = (id, provider) => { if (id === "tiaScl.main") tree = provider; return keep(id, provider); };
+    const keep = w.registerWebviewViewProvider.bind(w);
+    w.registerWebviewViewProvider = (id, provider, more) => { if (id === "tiaScl.main") tree = provider.tree; return keep(id, provider, more); };
     await settings().update("bridge", undefined, true);
     await extension.activate();
 
@@ -43,7 +43,7 @@ async function check() {
     await vscode.commands.executeCommand("tiaScl.bridgeLogin");  // no address yet: it asks for that first
     assert.ok(said.includes(`Logged in to ${url} as anna.`), said.join("\n"));
     assert.strictEqual(await vscode.commands.executeCommand("tiaScl.setFolder"), root);
-    assert.deepStrictEqual((await tree.getChildren()).map(s => s.id), ["project", "verify", "tia", "plc"]);
+    assert.deepStrictEqual((await tree.getChildren()).map(s => s.id), ["user", "project", "verify", "tia", "plc"]);
     return "PASSED";
   } catch (error) {
     return `FAILED: ${error.stack}`;

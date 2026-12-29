@@ -4,14 +4,18 @@ written to a Bool); the check finds them first. It is not TIA's compile."""
 from pathlib import Path
 
 from . import _frontend  # noqa: F401  (finds sclang)
+from sclang import organization
 from sclang.audit import audit
+from sclang.project import Workspace
 
 from .program import folders_of
 
 
 def check(folder):
     """[{file, line, column, severity, message}], errors first."""
-    found = audit([Path(p) for p in folders_of(folder)])["findings"]
+    folders = [Path(p) for p in folders_of(folder)]
+    found = audit(folders)["findings"]
+    found += organization.missing([(path, block) for path, blocks, _ in Workspace(folders).contents() for block in blocks])
     return sorted(found, key=lambda f: (f["severity"] != "error", str(f["file"]), f["line"]))
 
 

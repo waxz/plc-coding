@@ -1,0 +1,8 @@
+{
+  // the whole server on Pages: npm run deploy:pages. Its users are in the Worker's Durable Object, which Pages
+  // can't hold: deploy the Worker first. Both have the same users
+  "name": "plc-proof",  // not the Worker's name: Pages would look for the object in itself
+  "pages_build_output_dir": "../public",
+  "compatibility_date": "2026-12-01",
+  "durable_objects": { "bindings": [{ "name": "USERS", "class_name": "Users", "script_name": "plc-proof-login" }] }
+}

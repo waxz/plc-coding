@@ -16,7 +16,7 @@ from sclang.project import Workspace
 
 def block(extra, body):
     return (f'DATA_BLOCK "Data"\nVAR\n  {extra} : Int;\nEND_VAR\nBEGIN\nEND_DATA_BLOCK\n',
-            f'ORGANIZATION_BLOCK "Main"\nBEGIN\n  "Data".{body} := 1;\nEND_ORGANIZATION_BLOCK\n')
+            f'ORGANIZATION_BLOCK "Main" {{ S7_Optimized_Access := \'TRUE\' }}\nBEGIN\n  "Data".{body} := 1;\nEND_ORGANIZATION_BLOCK\n')
 
 
 class TwoPlcs(unittest.TestCase):

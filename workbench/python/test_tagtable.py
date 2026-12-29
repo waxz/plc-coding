@@ -197,6 +197,33 @@ class Memory(unittest.TestCase):
                                 {"name": "H", "type": '"User_data_type_1"', "address": "%MW20"}], types=self.types())
         self.assertLessEqual({(0, "type"), (1, "type"), (2, "address")}, {(f["row"], f["field"]) for f in found})
 
+    def test_a_type_without_its_quotes_is_named_and_written_in_quotes(self):
+        rows = [{"name": "U", "type": "user_data_type_1", "address": "%M4.0"}, {"name": "B", "type": "Bool", "address": "%M0.0"}]
+        found = tagtable.check(rows, types=self.types())
+        self.assertEqual([(0, "type", "error")], [(f["row"], f["field"], f["severity"]) for f in found])
+        self.assertIn('"User_data_type_1"', found[0]["message"])
+        self.assertEqual(['"User_data_type_1"', "Bool"], [r["type"] for r in tagtable.quoted(rows, self.types())])
+
+    def test_a_udt_tag_in_bit_memory_is_an_error(self):  # TIA stores it, and compiles no block that uses it
+        rows = [{"name": a, "type": '"User_data_type_1"', "address": f"%{a}4.0"} for a in "MIQ"]
+        self.assertEqual([(0, "address", "error")], [(f["row"], f["field"], f["severity"]) for f in tagtable.check(rows, types=self.types())])
+
+    def test_a_udt_tag_becomes_a_data_block(self):
+        rows = [{"name": "Motor", "type": '"User_data_type_1"', "address": "%M4.0"}]
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        table = Path(folder.name) / "tags" / "IO.xml"
+        file = tagtable.to_block(table, rows, "Motor")
+        self.assertIn('DATA_BLOCK "Motor"', file.read_text())
+        with self.assertRaises(ValueError):
+            tagtable.to_block(table, rows, "Motor")
+
+    def test_the_unsaved_text_of_a_type_counts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "t.udt"
+            path.write_text(self.UDT, encoding="utf-8")
+            self.assertEqual(32, tagtable.udts(folder, {str(path): self.UDT.replace("      b : Real;\n", "")})["USER_DATA_TYPE_1"]["bits"])
+
 
 if __name__ == "__main__":
     unittest.main()

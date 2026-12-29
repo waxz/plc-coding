@@ -19,6 +19,7 @@ import sys
 import uuid
 import urllib.error
 import urllib.request
+from urllib.parse import urlparse
 
 from . import credentials, identity
 
@@ -36,38 +37,95 @@ def headers_for(url, token=True):
     return headers
 
 
-def sign_in(url, user, password):
-    """Trades a user name and its password for a login of this machine, and keeps that. ValueError: why not."""
-    request = urllib.request.Request(credentials.key(url) + "/v1/login", method="POST",
-                                     data=json.dumps({"user": user, "password": password}).encode(),
-                                     headers={**headers_for(url, token=False), "Content-Type": "application/json"})
+class _Stay(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_):
+        return None  # a password goes where it was sent, and nowhere else
+
+
+def _login_of(url):
+    """The headers of the login that is stored, None without one."""
+    return headers_for(url) if credentials.user(url) else None
+
+
+def _end(url, headers):
+    """Ends a login that another one took the place of: programs that still run with it then take up the new one."""
+    if headers:
+        try:
+            urllib.request.urlopen(urllib.request.Request(credentials.key(url) + "/v1/logout", method="POST", data=b"{}",
+                                                          headers=headers), timeout=20).close()
+        except (urllib.error.URLError, OSError):
+            pass  # unused, it ends by itself
+
+
+def _ask(url, path, headers, body=None):
+    """One request that a login is made of. A redirect is not followed: it is Cloudflare Access's own login page."""
+    request = urllib.request.Request(credentials.key(url) + path, data=None if body is None else json.dumps(body).encode(),
+                                     headers={**headers, "Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            said = json.loads(response.read())
+        with urllib.request.build_opener(_Stay).open(request, timeout=20) as response:
+            return json.loads(response.read())
     except urllib.error.HTTPError as error:
         try:
             why = json.loads(error.read())["error"]
         except (ValueError, KeyError, TypeError):
-            why = f"HTTP {error.code}" + (": Cloudflare Access refuses this machine; log in once with the token first"
-                                          if error.code == 403 else "")
-        if why == "missing or wrong token":
-            why = "this bridge is older than logins: update it on the TIA PC and restart it"
+            why = "Cloudflare Access refuses this machine: its client ID or secret is missing or wrong" if error.code in (302, 303, 307, 403) \
+                else f"HTTP {error.code}"
         raise ValueError(why) from None
+    except ValueError:
+        raise ValueError("this address does not answer as a bridge") from None
     except (urllib.error.URLError, OSError) as error:
         raise ValueError(f"not reachable: {getattr(error, 'reason', error)}{credentials.not_running_hint(url)}") from None
-    credentials.save(url, {"bridge_token": said["token"]}, user=said["user"])
+
+
+def _with(headers, access):
+    """The headers with new Cloudflare Access keys, before those are stored."""
+    names = {"cf_access_client_id": "CF-Access-Client-Id", "cf_access_client_secret": "CF-Access-Client-Secret"}
+    return {**headers, **{names[k]: v for k, v in access.items() if v}}
+
+
+def sign_in(url, user, password, access=None):
+    """Trades a user name and its password for a login of this machine, and keeps that. ValueError: why not.
+    access: new Cloudflare Access keys, kept when the login works."""
+    before = _login_of(url)
+    try:
+        said = _ask(url, "/v1/login", _with(headers_for(url, token=False), access or {}), {"user": user, "password": password})
+    except ValueError as error:
+        raise ValueError("this bridge is older than logins: update it on the TIA PC and restart it"
+                         if str(error) == "missing or wrong token" else str(error)) from None
+    credentials.save(url, {**(access or {}), "bridge_token": said["token"]}, user=said["user"])
+    _end(url, before)
     return said["user"]
+
+
+def connect(url, user="", secret="", access_id="", access_secret=""):
+    """What the editor's form says: a user and a password, or the bridge's token, and the Cloudflare Access keys.
+    Nothing is kept unless the bridge takes it. Returns {"user"}."""
+    access = {"cf_access_client_id": access_id.strip(), "cf_access_client_secret": access_secret.strip()}
+    secret = secret if user else secret.strip()
+    if not all(v.isascii() and v.isprintable() for v in [*access.values(), "" if user else secret]):
+        raise ValueError("a token or key holds a character that none has: copy it again")
+    if user:
+        return {"user": sign_in(url, user, secret, access)}
+    before, headers = _login_of(url), _with(headers_for(url), access)
+    if secret:
+        headers["Authorization"] = f"Bearer {secret}"
+    if "Authorization" not in headers:
+        raise ValueError("type a user and the password, or the bridge's token")
+    try:
+        _ask(url, "/v1/health", headers)
+    except ValueError as error:
+        raise ValueError("the bridge refuses this token" if str(error) == "missing or wrong token" else str(error)) from None
+    credentials.save(url, {**access, "bridge_token": secret} if secret else access)
+    if secret:
+        _end(url, before)
+    return {"user": credentials.user(url)}
 
 
 def sign_out(url):
     """Ends the login at the bridge and forgets it here; the Cloudflare Access secrets stay. False: there was none."""
     if not credentials.user(url):
         return False
-    try:
-        urllib.request.urlopen(urllib.request.Request(credentials.key(url) + "/v1/logout", method="POST", data=b"{}",
-                                                      headers=headers_for(url)), timeout=20).close()
-    except (urllib.error.URLError, OSError):
-        pass  # unused, it ends by itself; here it is gone in any case
+    _end(url, headers_for(url))  # here it is gone in any case
     kept = {k: v for k, v in credentials.load(url).items() if k != "bridge_token" and v}
     credentials.forget(url)
     if kept:
@@ -141,6 +199,7 @@ def status(url, timeout=5):
     Without a token the bridge answers 401, which still shows it is there."""
     try:
         headers, user = headers_for(url), credentials.user(url)
+        access = "CF-Access-Client-Id" in headers
     except credentials.CredentialsError as error:
         return {"token": "missing", "connected": False, "detail": str(error)}
     token = "Authorization" in headers
@@ -149,8 +208,8 @@ def status(url, timeout=5):
         with urllib.request.urlopen(urllib.request.Request(credentials.key(url) + "/v1/health", headers=headers),
                                     timeout=timeout) as response:
             said = json.loads(response.read())
-        found = {"token": "ok" if token else "missing", "connected": True, "detail": "", "user": user,
-                 "role": said.get("role", "")}
+        found = {"token": "ok" if token else "missing", "connected": True, "detail": "", "user": user, "access": access,
+                 "role": said.get("role", ""), **({"opcua_auto": said["opcua_auto"]} if "opcua_auto" in said else {})}
         if "holder" in said:
             found["holder"] = said["holder"]
         elif "lease" in said:  # an older bridge says only whether, not who
@@ -158,10 +217,10 @@ def status(url, timeout=5):
         return found
     except urllib.error.HTTPError as error:
         if error.code == 401 and "missing or wrong token" in error.read().decode("utf-8", "replace"):
-            return {"token": "wrong" if token else "missing", "connected": True, "detail": "", "user": user}
-        return {"token": unproven, "connected": False, "detail": f"HTTP {error.code}"}
+            return {"token": "wrong" if token else "missing", "connected": True, "detail": "", "user": user, "access": access}
+        return {"token": unproven, "connected": False, "access": access, "detail": f"HTTP {error.code}"}
     except (urllib.error.URLError, OSError, ValueError) as error:
-        return {"token": unproven, "connected": False, "detail": str(getattr(error, "reason", error))}
+        return {"token": unproven, "connected": False, "access": access, "detail": str(getattr(error, "reason", error))}
 
 
 def check(url):

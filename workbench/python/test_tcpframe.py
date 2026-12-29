@@ -84,7 +84,7 @@ BEGIN
 END_DATA_BLOCK
 """,
     "Rx_DB.db": 'DATA_BLOCK "Rx_DB"\nNON_RETAIN\n"TcpFrame_Receiver"\nBEGIN\nEND_DATA_BLOCK\n',
-    "Main.scl": """ORGANIZATION_BLOCK "Main"
+    "Main.scl": """ORGANIZATION_BLOCK "Main" { S7_Optimized_Access := \'TRUE\' }
 BEGIN
    "Rx_DB"(newData := "Feed".newData, rcvdLen := "Feed".rcvdLen, timeout := T#500MS,
            chunk := "Feed".chunk, payload := "Feed".payload);
@@ -182,7 +182,7 @@ class ReceiverInSoftPlc(unittest.TestCase):
 
     def test_build_and_crc_in_scl_agree_with_python(self):
         files = dict(FEED)
-        files["Main.scl"] = """ORGANIZATION_BLOCK "Main"
+        files["Main.scl"] = """ORGANIZATION_BLOCK "Main" { S7_Optimized_Access := \'TRUE\' }
 BEGIN
    "Feed".frameLen := "TcpFrame_Build"(payloadLen := "Feed".packLen, payload := "Feed".pack, frame := "Feed".frame);
 END_ORGANIZATION_BLOCK

@@ -107,7 +107,7 @@ class Completion(unittest.TestCase):
             self.assertEqual([], self.at(code), code)
 
     def test_a_dot_still_waiting_for_its_member_keeps_the_block_whole(self):
-        found = check('ORGANIZATION_BLOCK "C"\nBEGIN\n   "Motor_DB".\nEND_ORGANIZATION_BLOCK\n')
+        found = check('ORGANIZATION_BLOCK "C" { S7_Optimized_Access := \'TRUE\' }\nBEGIN\n   "Motor_DB".\nEND_ORGANIZATION_BLOCK\n')
         self.assertEqual([(3, 'a name is missing after "."')], [(f["line"], f["message"]) for f in found])
 
     def test_block_snippets_between_blocks(self):

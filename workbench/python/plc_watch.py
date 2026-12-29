@@ -3,13 +3,15 @@
     opc.tcp://127.0.0.1:4841     an OPC UA server: softplc, or a PLC / PLCSIM reached from this machine
     bridge:192.168.10.20         the PLC at that address, read through the bridge (PLC_BRIDGE_URL), over OPC UA
 
-Run as "vscode_bridge.py watch --source URL [--root FOLDER]". JSON lines in: {"watch": [names]},
-{"write": {"name": ..., "value": ...}}, {"browse": true}. JSON lines out: {"names": [{name, address}]},
+Run as "vscode_bridge.py watch --source URL [--root FOLDER] [--write]". JSON lines in: {"watch": [names]},
+{"write": {"name": ..., "value": ...}} or a list of those, {"browse": true},
+{"names": true} (read the folder again). JSON lines out: {"names": [{name, address}]},
 {"source": {...}}, {"values": {...}, "errors": {...}, "t": seconds}, {"browse": [{name, type}]},
 {"error": why there is no connection}, {"message": what else went wrong}.
 
-Only softplc can be written here. A PLC is read only: a write to one waits for a person to confirm it, which the
-project viewer's watch table does, and this monitor doesn't.
+softplc is written directly. A PLC is read only, except through the bridge with --write, which the editor gives for the
+page where a person types values, and for nothing else (not for the AI's tools). The bridge then checks the user's role,
+has the write confirmed, and logs it, as for every other write.
 """
 import json
 import queue
@@ -70,9 +72,13 @@ class Direct:
         self.server = next(iter(servers), "")
         self.writable = servers == {SOFTPLC}
         self.what = "softplc" if self.writable else "OPC UA server (read only)"
+        self.why = "" if self.writable else "read only: values are changed through the bridge (choose Bridge) or in the simulation"
 
     def read(self, names):
         return self.link.read(names)
+
+    def read_all(self, names):
+        return self.link.read_each(names)
 
     def ping(self):
         from asyncua import ua
@@ -113,7 +119,7 @@ class Direct:
 
     def write(self, name, value):
         if not self.writable:
-            raise ValueError("only softplc is written from here: use the project viewer's watch table for a PLC")
+            raise ValueError("only softplc is written directly: a PLC is written through the bridge")
         self.link.write({name: value})
 
     def close(self):
@@ -126,18 +132,43 @@ class Direct:
 class Bridged:
     """A PLC read through the bridge."""
     period = 1.0
-    writable = False
+    KEEP = 600  # seconds that the connection for writing stays open unused: as long as "allow for 10 minutes" lasts
 
-    def __init__(self, address):
+    def __init__(self, address, write=False):
         import tia
         if not tia.bridge_url():
             raise ValueError("no bridge is set (PLC Proof: Set Bridge URL…)")
         self.session = tia.bridge_session(lease=False)  # reading a PLC takes nobody's turn
         self.plc = self.session.connect_plc("opcua", address)
-        self.what = f"PLC {address} through the bridge (read only)"
+        self.old = False  # a bridge that cannot say which names are wrong
+        self.address = address
+        self.writable, self.why = False, "read only here"
+        if write:
+            role = self._role()
+            self.writable = role != "viewer"
+            self.why = "" if self.writable else "your user has the role viewer: it may look, and change nothing"
+        self.what = f"PLC {address} through the bridge" + ("" if self.writable else " (read only)")
+        self.writer, self.writing, self.wrote = None, threading.Lock(), 0.0
+
+    def _role(self):
+        from bridge.__main__ import status
+        return status(self.session.url).get("role", "")  # "" from an older bridge: it says so itself when asked to write
 
     def read(self, names):
         return self.plc.read(*names)
+
+    def read_all(self, names):
+        if self.writer and time.monotonic() - self.wrote > self.KEEP and self.writing.acquire(blocking=False):
+            try:
+                self._close_writer()  # a PLC has only a few sessions
+            finally:
+                self.writing.release()
+        if not self.old:
+            try:
+                return self.plc.read_each(*names)
+            except Exception:  # an older bridge, or a lost connection: read_each() below finds out which
+                self.old = True
+        raise NotImplementedError
 
     def ping(self):
         self.plc.read("ns=0;i=2258")  # the server's clock
@@ -145,10 +176,52 @@ class Bridged:
     def browse(self):
         return None  # the bridge reads by name only
 
-    def write(self, name, value):
-        raise ValueError("a PLC is read only here: write it from the project viewer's watch table")
+    def write_later(self, values, tell):
+        """Writes in a thread of its own and over a connection of its own: it may wait for a person, and the values go on
+        meanwhile. tell(error): "" when it was done. All values are one request, so they are confirmed once."""
+        def work():
+            with self.writing:
+                try:
+                    self._write(values)
+                    error = ""
+                except Exception as problem:
+                    error = re.sub(r"^bridge: (HTTP \d+ )?", "", str(problem)) or type(problem).__name__
+                    # one after the other: the first ones may be there when a later one fails
+                    if len(values) > 1 and not re.search(r"HTTP 40[0-9]|not confirmed|decided elsewhere|not reachable", str(problem)):
+                        error += " (of these values, the ones before it may have been written)"
+                self.wrote = time.monotonic()
+            tell(error)
+        if not self.writable:
+            return tell(self.why)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _write(self, values):
+        import tia
+        for again in (True, False):
+            if self.writer is None:
+                session = tia.bridge_session(lease=False)
+                self.writer = (session.connect_plc("opcua", self.address), session)
+            try:
+                return self.writer[0].write(values)
+            except Exception as error:
+                if not again or "no such connection" not in str(error):
+                    raise
+                self.writer = None  # the bridge closed it, being unused: nothing was written
+
+    def _close_writer(self):
+        for thing in self.writer or ():
+            try:
+                thing.close()
+            except Exception:
+                pass
+        self.writer = None
 
     def close(self):
+        if self.writing.acquire(blocking=False):  # else a write waits for a person: the bridge closes that connection
+            try:
+                self._close_writer()
+            finally:
+                self.writing.release()
         for thing in (self.plc, self.session):
             try:
                 thing.close()
@@ -156,11 +229,11 @@ class Bridged:
                 pass
 
 
-def open_source(url):
+def open_source(url, write=False):
     if url.startswith("opc.tcp://"):
         return Direct(url)
     if url.startswith("bridge:") and url[7:].strip():
-        return Bridged(url[7:].strip())
+        return Bridged(url[7:].strip(), write)
     raise ValueError(f"not a data source: {url!r}: opc.tcp://host:port, or bridge:PLC-address")
 
 
@@ -198,6 +271,11 @@ def read_each(source, names):
     if not names:
         source.ping()  # a lost connection shows with an empty table too
         return {}, {}
+    if hasattr(source, "read_all"):
+        try:
+            return source.read_all(list(dict.fromkeys(names)))
+        except NotImplementedError:
+            pass
     if not hasattr(source, "good"):
         source.good, source.refused, source.unsure = set(), {}, []
     begin, wanted = time.monotonic(), dict.fromkeys(names)
@@ -233,11 +311,14 @@ def read_each(source, names):
     return values, {n: source.refused[n][0] for n in wanted if n in source.refused}
 
 
-def run(url, root, commands=None, out=None, opener=open_source):
+def run(url, root, commands=None, out=None, opener=None, write=False):
     out = out or sys.stdout
+    opener = opener or (lambda where: open_source(where, write))
+    speaking = threading.Lock()  # a write tells its end from its own thread
 
     def emit(**message):
-        print(json.dumps(message), file=out, flush=True)
+        with speaking:
+            print(json.dumps(message), file=out, flush=True)
 
     inbox = queue.Queue()
 
@@ -253,7 +334,7 @@ def run(url, root, commands=None, out=None, opener=open_source):
     watched, source, started, said = [], None, time.monotonic(), None
     while True:
         try:
-            line = inbox.get(timeout=source.period if source else 2 if said else 0.01)
+            line = inbox.get(timeout=(0.01 if getattr(source, "unsure", None) else source.period) if source else 2 if said else 0.01)
         except queue.Empty:
             line = ""
         if line is None:
@@ -264,18 +345,29 @@ def run(url, root, commands=None, out=None, opener=open_source):
             command = {}
         if "watch" in command:
             watched = [str(n) for n in command["watch"]]
+        if "names" in command and root:  # the sources changed
+            offered = names_of(root)
+            emit(names=offered)
         try:
             if source is None:
                 source = opener(url)
                 said = None
-                emit(source={"url": url, "what": source.what, "writable": source.writable})
-            if "write" in command:
-                name = command["write"]["name"]
-                try:
-                    source.write(name, command["write"]["value"])
-                    emit(written={"name": name, "error": ""})
-                except Exception as error:  # said on the row that was written, not for the whole page
-                    emit(written={"name": name, "error": str(error)[:200] or type(error).__name__})
+                emit(source={"url": url, "what": source.what, "writable": source.writable, "why": getattr(source, "why", ""),
+                             "simulation": isinstance(source, Direct) and source.writable})
+            asked = command.get("write") or []
+            asked = {str(w["name"]): w["value"] for w in ([asked] if isinstance(asked, dict) else asked)}
+            if asked and hasattr(source, "write_later"):
+                def tell(error, names=tuple(asked)):
+                    for name in names:
+                        emit(written={"name": name, "error": error[:300]})
+                source.write_later(asked, tell)
+            else:
+                for name, value in asked.items():
+                    try:
+                        source.write(name, value)
+                        emit(written={"name": name, "error": ""})
+                    except Exception as error:  # said on the row that was written, not for the whole page
+                        emit(written={"name": name, "error": str(error)[:200] or type(error).__name__})
             if "browse" in command:
                 try:
                     there = source.browse()

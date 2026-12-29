@@ -11,8 +11,19 @@
   $("tablename").value = state.name;
 
   // ---- data types and addresses ----
-  const udts = Object.fromEntries(state.udts.map(u => [u.name.toUpperCase(), u]));
-  const TYPES = [...state.types, ...state.udts.map(u => `"${u.name}"`)];
+  let udts, TYPES;
+  function learn(list) {
+    state.udts = list;
+    udts = Object.fromEntries(list.map(u => [u.name.toUpperCase(), u]));
+    TYPES = [...state.types, ...list.map(u => `"${u.name}"`)];
+    // a type written before it was there: in quotes now, as TIA has it
+    let wrote = false;
+    for (const row of state.rows) {
+      const known = udts[String(row.type || "").trim().toUpperCase()];
+      if (known) { row.type = `"${known.name}"`; if (!row.constant) retype(row); wrote = true; }
+    }
+    return wrote;
+  }
   const sizes = Object.fromEntries(state.types.map(t => [t.toUpperCase(), state.sizes[t]]));
   const udtOf = type => String(type).startsWith('"') ? udts[String(type).slice(1, -1).toUpperCase()] : undefined;
   const bitsOf = type => udtOf(type) ? udtOf(type).bits || undefined : sizes[String(type).toUpperCase()];
@@ -28,7 +39,10 @@
     return { area, peripheral, first: +m[3] * 8 + (WIDTH[size] === 1 ? +(m[4] || 0) : 0), bits: WIDTH[size] };
   }
 
-  // the address as TIA writes it for this type: %M1.0, %MB1, %MW1, %MD1; 64 bits and PLC data types as %M1.0
+  // TIA compiles a tag of a PLC data type only in %I and %Q
+  const misplaced = row => !row.constant && !!udtOf(row.type) && parse(row.address)?.area === "M";
+
+  // the address as TIA writes it for this type: %M1.0, %MB1, %MW1, %MD1; 64 bits as %M1.0, PLC data types as %I1.0
   function written(area, first, type, peripheral = "") {
     const byte = Math.floor(first / 8), bits = udtOf(type) ? 0 : bitsOf(type);
     const size = { 8: "B", 16: "W", 32: "D" }[bits];
@@ -130,10 +144,12 @@
         cell(row, n, row.constant ? "value" : "address", row.constant ? row.value : row.address, row.constant ? "value" : "%M0.0, or I, Q, M") +
         cell(row, n, "comment", row.comment, "") + flag(row, n, "visible") + flag(row, n, "accessible") + flag(row, n, "writable") +
         `<td><button class="secondary" data-delete="${n}" title="delete this row">✕</button></td></tr>` +
+        (misplaced(row) ? `<tr class="member"><td></td><td colspan="8">A PLC data type works only in %I or %Q. <button data-area="I" data-of="${n}">Move to %I</button> <button data-area="Q" data-of="${n}">Move to %Q</button> <button data-block="${n}" title="saves the table; the code that uses the name stays as it is">Make it a data block</button></td></tr>` : "") +
         (udt && open.has(n) ? members(row) : "");
     }).join("");
     const errors = findings.filter(f => f.severity === "error").length, warnings = findings.length - errors;
-    $("status").innerHTML = (dirty ? '<span class="dirty">● not saved</span> · ' : "") + `${state.rows.length} entries · ${errors} errors · ${warnings} warnings`;
+    $("status").innerHTML = (dirty ? '<span class="dirty">● not saved</span> · ' : "") + `${state.rows.length} entries · ${errors} errors · ${warnings} warnings` +
+      (overtaken ? ' · <span class="dirty">the file was changed by someone else meanwhile: saving replaces that</span>' : "");
     $("findings").innerHTML = findings.map(f => `<div class="${f.severity}" data-goto="${f.row}:${f.field}">row ${f.row + 1} ` +
       `(${esc(state.rows[f.row]?.name || "?")}), ${f.field}: ${esc(f.message)}</div>`).join("");
     assignment();
@@ -179,6 +195,14 @@
   }
 
   // ---- changes ----
+  // what the file holds, to tell a change by someone else from this page's own save
+  const plain = (name, rows) => JSON.stringify([name, rows.map(r => [r.name, r.type, r.constant ? r.value : r.address, r.comment || "",
+    ...(r.constant ? [] : [r.visible !== false, r.accessible !== false, r.writable !== false])])]);
+  let disk, sent, overtaken = false;
+  function save() {
+    sent = plain(state.name, state.rows);
+    vscode.postMessage({ save: true, rows: state.rows, name: state.name });
+  }
   let quiet = false, pending;
   // draw again without losing the field the person is in (Tab has moved on by then). Not while they are typing
   // there: taking the field away would report half of it. Their change draws again.
@@ -186,7 +210,7 @@
     clearTimeout(pending);
     pending = undefined;
     const now = document.activeElement, at = now?.dataset?.row !== undefined ? { ...now.dataset } : null;
-    if (at && now.type === "text" && now.value !== now.defaultValue && now.value.trim() !== now.done) return;
+    if (at && now.type === "text" && now.value !== now.defaultValue && now.value.trim() !== now.done) { if (field) offer(field); return; }
     const listed = field !== null;
     render();
     const again = at && document.querySelector(`[data-row="${at.row}"][data-field="${at.field}"]`);
@@ -239,7 +263,7 @@
   document.addEventListener("focusout", e => { if (e.target === field) unsuggest(); });
   addEventListener("wheel", e => { if (!$("suggest").contains(e.target)) unsuggest(); });
   document.addEventListener("keydown", e => {
-    if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); vscode.postMessage({ save: true, rows: state.rows, name: state.name }); return; }
+    if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); save(); return; }
     if (e.target !== field) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
@@ -254,13 +278,15 @@
     if (isType(t) && !field) offer(t);
     if (t.dataset.open !== undefined) { const n = +t.dataset.open; open.has(n) ? open.delete(n) : open.add(n); render(); }
     else if (t.dataset.delete !== undefined) { state.rows.splice(+t.dataset.delete, 1); findings = []; open.clear(); changed(); }
+    else if (t.dataset.of !== undefined) { const n = +t.dataset.of; setAddress(state.rows[n], n, t.dataset.area); findings = findings.filter(f => f.row !== n); changed(); }
+    else if (t.dataset.block !== undefined) { const row = state.rows[+t.dataset.block]; if (row.name) vscode.postMessage({ toBlock: row.name, rows: state.rows, name: state.name }); }
     else if (t.id === "add") {
       const last = [...state.rows].reverse().find(r => !r.constant && parse(r.address)?.first !== undefined);
       const at = last && parse(last.address), type = "Bool", area = at?.area || "M";
       add({ name: "", type, address: written(area, free(area, type, at ? at.first : 0, -1), type), comment: "", accessible: true, visible: true, writable: true });
     }
     else if (t.id === "addconst") add({ name: "", type: "Int", value: "", comment: "", constant: true });
-    else if (t.id === "save") vscode.postMessage({ save: true, rows: state.rows, name: state.name });
+    else if (t.id === "save") save();
     else if (t.id === "import") vscode.postMessage({ importFile: true });
     else if (t.id === "export") vscode.postMessage({ exportCsv: true });
     else if (t.id === "xml") vscode.postMessage({ openXml: true });
@@ -271,9 +297,17 @@
   });
   addEventListener("message", ({ data: m }) => {
     if (m.findings && (m.seq === undefined || m.seq === seq)) { findings = m.findings; spots = m.spots || spots; }
-    if (m.saved) dirty = false;
+    if (m.saved) { dirty = plain(state.name, state.rows) !== sent; disk = sent; overtaken = false; }
+    if (m.disk && plain(m.disk.name, m.disk.rows) !== disk) {  // written by someone else: a pull, the XML's own editor
+      disk = plain(m.disk.name, m.disk.rows);
+      if (dirty && !m.taken) overtaken = true;
+      else { state.name = $("tablename").value = m.disk.name; state.rows = m.disk.rows; findings = []; open.clear(); if (m.taken) { changed(); dirty = overtaken = false; } }
+    }
+    if (m.udts) { const was = dirty; const wrote = learn(m.udts); changed(); dirty = was || wrote; return; }
     if (m.add) { state.rows.push(...m.add); changed(); return; }
     redraw();
   });
+  disk = plain(state.name, state.rows);
+  if (learn(state.udts)) changed();
   render();
 })();

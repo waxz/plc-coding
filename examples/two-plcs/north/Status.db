@@ -1,0 +1,13 @@
+DATA_BLOCK "Status"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      high : Bool;   // written by Limits (LAD)
+      low : Bool;
+   END_VAR
+
+
+BEGIN
+
+END_DATA_BLOCK
+

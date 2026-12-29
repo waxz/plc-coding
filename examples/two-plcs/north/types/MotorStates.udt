@@ -1,0 +1,9 @@
+TYPE "MotorStates"
+VERSION : 0.1
+   STRUCT
+      enable : Bool;
+      speed : Real;   // one line for each member: name : type;
+   END_STRUCT;
+
+END_TYPE
+

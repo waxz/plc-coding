@@ -83,7 +83,7 @@ def check(text, names=None, members=None):
     text = text.replace("\r\n", "\n").lstrip("\ufeff")
     stream = list(tokens(text, report))
     opened, brackets, declared, used = [], [], set(), []
-    body = False
+    body = outside = False
     since = None  # the tokens at this level after the last ":=" of this statement
 
     def undeclared():
@@ -111,6 +111,13 @@ def check(text, names=None, members=None):
                 word = ""  # a member, whatever it is called
         if waiting and word == waiting[0]:
             waiting = None
+        if not opened and word not in BLOCKS and word not in ENDS and word != ";":
+            if not outside:  # once for each stretch of it
+                report(line, column, "code outside a block: TIA takes it only inside a FUNCTION_BLOCK (FB), a FUNCTION (FC) "
+                                     "or an ORGANIZATION_BLOCK (OB)")
+            outside = True
+        elif word in BLOCKS:
+            outside = False
 
         if word in ("(", "["):
             brackets.append((word, line, column))

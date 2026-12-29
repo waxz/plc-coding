@@ -3,12 +3,15 @@ from .parser import ELEMENTARY, parse
 
 
 def declared_type(text):
-    """The type written in a tag table: "Bool", '"MyType"' or something composite."""
+    """The type written in a tag table: "Bool", '"MyType"' or something composite. A plain word may be a PLC data type
+    without its quotes: its members are known all the same, and addresses.type_problem() says what is wrong."""
     text = (text or "").strip()
     if text.upper() in ELEMENTARY:
         return ELEMENTARY[text.upper()]
     if len(text) > 2 and text[0] == text[-1] == '"':
         return ("named", text[1:-1], True)
+    if text.isidentifier():
+        return ("named", text, False)
     return None
 
 

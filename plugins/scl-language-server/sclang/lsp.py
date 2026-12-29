@@ -40,7 +40,7 @@ def findings(text, symbols=None, path=None):
             return ladder.check(text.encode("utf-8"), symbols or Symbols())
         if "SW.Tags.PlcTagTable" in text:
             try:
-                return addresses.table_findings(text.encode("utf-8"))
+                return addresses.table_findings(text.encode("utf-8"), symbols)
             except ValueError as error:
                 return [{"line": 1, "column": 1, "severity": "error", "message": f"the XML cannot be read: {error}"}]
         return []
@@ -81,6 +81,7 @@ def split(text):
 
 
 MAX_DEPENDENTS = 300  # files re-checked after one change of an interface
+MAX_CHANGED = 50  # files changed on the disk at once that are checked for themselves too
 
 
 def interface(text, path=None):
@@ -97,9 +98,23 @@ def interface(text, path=None):
             blocks = parse(text)
     except Exception:  # noqa: BLE001 - an unreadable file declares nothing yet
         return ()
+    return declares(blocks)
+
+
+def declares(blocks):
     return tuple(sorted((b.kind, b.name.upper(), repr(b.result), repr(b.type),
                          tuple(sorted((v.name.upper(), v.section, repr(v.type)) for v in b.vars.values())))
                         for b in blocks))
+
+
+def entry_interface(entry):
+    """The same of what the workspace has read (project.py)."""
+    if entry is None:
+        return ()
+    _, blocks, tags, places = entry
+    if tags is not None:
+        return ("tags", tuple(sorted((n, repr(t), places.get(n, "")) for n, t in tags.items())))
+    return declares(blocks)
 
 
 def declared_names(found):
@@ -157,6 +172,10 @@ class Server:
         self.documents = {}  # uri -> text of an open document
         self.interfaces = {}  # uri -> what that file declared when it was last checked
         self.shown = set()  # uris whose last published diagnostics were not empty
+        # an editor that says when the typing pauses ("sclang/settled") and which files changed on the disk: what it
+        # has open counts for every other file at once, not only after a save
+        self.settles = False
+        self.unsettled = set()  # uris typed in since then
 
     def send(self, message):
         data = json.dumps(dict(message, jsonrpc="2.0")).encode("utf-8")
@@ -182,6 +201,12 @@ class Server:
         opened (Claude Code starts the server after its first edit, so there is no "before" to compare),
         and afterwards whenever its interface changes. A body change re-checks the document only."""
         self.documents[uri] = text
+        if self.settles:
+            self.workspace.opened(path_of(uri), text)
+            if not opened:
+                self._publish_one(uri, text)
+                self.unsettled.add(uri)
+                return
         self._publish_one(uri, text)
         now = interface(text, path_of(uri))
         before = self.interfaces.get(uri)
@@ -198,7 +223,75 @@ class Server:
         self.interfaces[uri] = now
         names = declared_names(now) | (declared_names(before) if before else set())
         if names:
-            self.dependents(uri, names)
+            self.dependents([uri], names)
+
+    def settled(self):
+        """The typing pauses: the files that use what the changed documents declare are checked again."""
+        names, changed = set(), [u for u in self.unsettled if u in self.documents]
+        self.unsettled.clear()
+        for uri in changed:
+            now, before = interface(self.documents[uri], path_of(uri)), self.interfaces.get(uri)
+            if now != before:
+                self.interfaces[uri] = now
+                names |= declared_names(now) | declared_names(before or ())
+        if names:
+            self.dependents(changed, names)
+
+    def closed(self, uri):
+        """The file counts as it is on the disk again: what was typed and not saved is gone."""
+        self.documents.pop(uri, None)
+        self.shown.discard(uri)
+        self.unsettled.discard(uri)
+        if not self.settles:
+            return
+        path, before = path_of(uri), self.interfaces.pop(uri, None)
+        self.workspace.opened(path, None)
+        try:
+            now = interface(path.read_text(encoding="utf-8-sig", errors="replace"), path)
+        except OSError:
+            now = ()
+        if before is not None and now != before:
+            self.dependents([uri], declared_names(now) | declared_names(before))
+
+    def files_changed(self, changes):
+        """Files written, made or deleted by anyone: a pull, a new block, another program."""
+        names, uris, changes = set(), [], list(changes)
+        for change in [c for c in changes if c.get("type") == 3]:  # a folder: all that was in it
+            folder = path_of(change["uri"])
+            if not folder.suffix:
+                changes.remove(change)
+                changes += [{"uri": p.resolve().as_uri(), "type": 3} for p in list(self.workspace._cache)
+                            if folder.resolve() in p.resolve().parents and not p.exists()]
+        for change in changes:
+            uri = change["uri"]
+            path = path_of(uri)
+            if path.name in ("plc-project.json", "tia-project.json"):  # which files a PLC sees
+                for shown, text in list(self.documents.items()):
+                    self._publish_one(shown, text)
+                continue
+            cached = next((p for p in {*self.workspace._cache, *self.workspace.before}
+                           if p.name.lower() == path.name.lower() and (p == path or p.resolve() == path.resolve())), path)
+            old = self.workspace.before.pop(cached, None) or self.workspace._cache.get(cached)
+            try:
+                new = self.workspace._read(cached)
+                self.workspace.before.pop(cached, None)
+            except OSError:
+                self.workspace._cache.pop(cached, None)
+                new = None
+                if uri in self.shown:
+                    self.shown.discard(uri)
+                    self.send({"method": "textDocument/publishDiagnostics", "params": {"uri": uri, "diagnostics": []}})
+            except Exception:  # noqa: BLE001 - not readable: it declares nothing
+                new = None
+            uris.append(uri)
+            was, now = entry_interface(old), entry_interface(new)
+            # a new one counts even if it is known: checking another file of the same batch reads all of them
+            if old is None or was != now or change.get("type") == 1:
+                names |= declared_names(was) | declared_names(now)
+            if new is not None and uri not in self.documents and len(uris) <= MAX_CHANGED:
+                self._publish_one(uri, cached.read_text(encoding="utf-8-sig", errors="replace"), always=False)
+        if names:
+            self.dependents(uris if len(uris) <= MAX_CHANGED else [], names)
 
     def _publish_one(self, uri, text, always=True):
         """always=False (a dependent file): published only when it has findings, or had some before."""
@@ -216,19 +309,21 @@ class Server:
     def dependents(self, changed, names):
         """Re-checks the workspace files that mention one of the names or something that holds it (holders), and
         publishes their findings (an empty list too, for a file whose findings went away)."""
-        changed_path = path_of(changed).resolve()
+        skip = {path_of(uri).resolve() for uri in changed}
+        opened = {path_of(u).resolve(): (u, t) for u, t in self.documents.items()}
         wanted = holders(self.workspace.contents(), {n.upper() for n in names if n})
         mention = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(n) for n in sorted(wanted, key=len, reverse=True)) + r")(?!\w)")
         count = 0
-        for path in self.workspace._files():
+        # what is open comes first: that is what the person looks at
+        for path in sorted(self.workspace._files(), key=lambda p: p.resolve() not in opened):
             if count >= MAX_DEPENDENTS:
                 log(f"more than {MAX_DEPENDENTS} files use {', '.join(sorted(wanted))}: the rest are checked when opened")
                 break
             try:
-                if path.resolve() == changed_path:
+                real = path.resolve()
+                if real in skip:
                     continue
-                uri = path.resolve().as_uri()
-                text = next((t for u, t in self.documents.items() if path_of(u).resolve() == path.resolve()), None)
+                uri, text = opened.get(real) or (real.as_uri(), None)
                 if text is None:
                     text = path.read_text(encoding="utf-8-sig", errors="replace")
             except OSError:
@@ -407,6 +502,7 @@ class Server:
     def initialize(self, params):
         folders = [f["uri"] for f in params.get("workspaceFolders") or []] or [params.get("rootUri")]
         self.workspace = Workspace(path_of(f) for f in folders if f)
+        self.settles = bool((params.get("initializationOptions") or {}).get("settles"))
         return {"capabilities": {"textDocumentSync": {"openClose": True, "change": 1, "save": {"includeText": True}},
                                  "definitionProvider": True, "hoverProvider": True, "documentSymbolProvider": True,
                                  "referencesProvider": True, "workspaceSymbolProvider": True,
@@ -442,9 +538,13 @@ class Server:
         elif method == "textDocument/didSave" and "text" in params:
             self.publish(params["textDocument"]["uri"], params["text"])
         elif method == "textDocument/didClose":
-            self.documents.pop(params["textDocument"]["uri"], None)
+            self.closed(params["textDocument"]["uri"])
             self.send({"method": "textDocument/publishDiagnostics",
                        "params": {"uri": params["textDocument"]["uri"], "diagnostics": []}})
+        elif method == "sclang/settled":
+            self.settled()
+        elif method == "workspace/didChangeWatchedFiles":
+            self.files_changed(params.get("changes") or [])
         return True
 
     def run(self):

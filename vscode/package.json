@@ -2,7 +2,7 @@
   "name": "tia-scl",
   "displayName": "PLC Proof",
   "description": "Write, check, test, simulate and profile PLC programs on your machine, with an AI assistant you control; then TIA Portal, the PLC and live monitoring",
-  "version": "0.46.3",
+  "version": "0.59.0",
   "publisher": "local",
   "private": true,
   "engines": {
@@ -151,7 +151,7 @@
       },
       {
         "command": "tiaScl.upload",
-        "title": "Upload from PLC…",
+        "title": "Upload Software from the PLC to a TIA Project…",
         "category": "PLC Proof",
         "icon": "$(arrow-up)"
       },
@@ -245,10 +245,52 @@
         "icon": "$(cloud)"
       },
       {
+        "command": "tiaScl.login",
+        "title": "Log In…",
+        "category": "PLC Proof",
+        "icon": "$(account)"
+      },
+      {
+        "command": "tiaScl.logout",
+        "title": "Log Out",
+        "category": "PLC Proof",
+        "icon": "$(sign-out)"
+      },
+      {
+        "command": "tiaScl.renewLicense",
+        "title": "Check the License Again",
+        "category": "PLC Proof",
+        "icon": "$(refresh)"
+      },
+      {
         "command": "tiaScl.bridgeLogin",
         "title": "Log In to Bridge…",
         "category": "PLC Proof",
         "icon": "$(key)"
+      },
+      {
+        "command": "tiaScl.bridgeSwitchUser",
+        "title": "Change the Bridge's Login or Keys…",
+        "category": "PLC Proof",
+        "icon": "$(arrow-swap)"
+      },
+      {
+        "command": "tiaScl.bridgeLogout",
+        "title": "Log Out of the Bridge",
+        "category": "PLC Proof",
+        "icon": "$(sign-out)"
+      },
+      {
+        "command": "tiaScl.compileHardware",
+        "title": "Compile the Hardware (TIA)",
+        "category": "PLC Proof",
+        "icon": "$(tools)"
+      },
+      {
+        "command": "tiaScl.deployHardware",
+        "title": "Deploy Hardware from Files (not available yet)",
+        "category": "PLC Proof",
+        "icon": "$(circle-slash)"
       },
       {
         "command": "tiaScl.bridgeActivity",
@@ -306,15 +348,39 @@
       },
       {
         "command": "tiaScl.showLadder",
-        "title": "Show Ladder",
+        "title": "Open Ladder View",
         "category": "PLC Proof",
         "icon": "$(type-hierarchy)"
+      },
+      {
+        "command": "tiaScl.openXml",
+        "title": "Open as XML",
+        "category": "PLC Proof",
+        "icon": "$(code)"
+      },
+      {
+        "command": "tiaScl.monitorBlock",
+        "title": "Monitor Values On/Off",
+        "category": "PLC Proof",
+        "icon": "$(eye)"
       },
       {
         "command": "tiaScl.openMonitor",
         "title": "Monitor: Watch Tables and Trends",
         "category": "PLC Proof",
         "icon": "$(graph-line)"
+      },
+      {
+        "command": "tiaScl.newTrend",
+        "title": "New Trend",
+        "category": "PLC Proof",
+        "icon": "$(graph-line)"
+      },
+      {
+        "command": "tiaScl.newWatchTable",
+        "title": "New Watch Table",
+        "category": "PLC Proof",
+        "icon": "$(eye)"
       },
       {
         "command": "tiaScl.softplcFolder",
@@ -383,7 +449,7 @@
       },
       {
         "command": "tiaScl.monitorSource",
-        "title": "Monitor from Simulation or Bridge…",
+        "title": "Monitor: Direct IP or Over Bridge…",
         "category": "PLC Proof"
       },
       {
@@ -445,7 +511,7 @@
       },
       {
         "command": "tiaScl.plcDownloadHardware",
-        "title": "Hardware and software",
+        "title": "Download the hardware (and software)…",
         "category": "PLC Proof"
       },
       {
@@ -462,11 +528,6 @@
       {
         "command": "tiaScl.plcCompareOnline",
         "title": "Compare PLC with Project (online)",
-        "category": "PLC Proof"
-      },
-      {
-        "command": "tiaScl.plcPull",
-        "title": "Pull from the Project",
         "category": "PLC Proof"
       },
       {
@@ -542,8 +603,14 @@
         "icon": "$(settings-gear)"
       },
       {
+        "command": "tiaScl.newBlock",
+        "title": "New Block (OB, FB, FC)…",
+        "category": "PLC Proof",
+        "icon": "$(new-file)"
+      },
+      {
         "command": "tiaScl.addPlc",
-        "title": "Add a PLC to the Project…",
+        "title": "New PLC with IP Address…",
         "category": "PLC Proof",
         "icon": "$(add)"
       },
@@ -567,57 +634,134 @@
       },
       {
         "command": "tiaScl.plcAddress",
-        "title": "Set This PLC's Address…",
+        "title": "Change This PLC's IP Address…",
+        "category": "PLC Proof",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "tiaScl.newOB",
+        "title": "New Organization Block (OB)…",
+        "category": "PLC Proof",
+        "icon": "$(play-circle)"
+      },
+      {
+        "command": "tiaScl.newFB",
+        "title": "New Function Block (FB)…",
+        "category": "PLC Proof",
+        "icon": "$(symbol-class)"
+      },
+      {
+        "command": "tiaScl.newFC",
+        "title": "New Function (FC)…",
+        "category": "PLC Proof",
+        "icon": "$(symbol-method)"
+      },
+      {
+        "command": "tiaScl.newUDT",
+        "title": "New PLC Data Type (UDT)…",
+        "category": "PLC Proof",
+        "icon": "$(add)"
+      },
+      {
+        "command": "tiaScl.downloadSoftware",
+        "title": "Download Software to the PLC (changes)…",
+        "category": "PLC Proof",
+        "icon": "$(arrow-down)"
+      },
+      {
+        "command": "tiaScl.downloadSoftwareAll",
+        "title": "Download All Software to the PLC…",
+        "category": "PLC Proof",
+        "icon": "$(arrow-down)"
+      },
+      {
+        "command": "tiaScl.pullSoftware",
+        "title": "Get Code from the TIA Project",
+        "category": "PLC Proof",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "tiaScl.compareMerge",
+        "title": "Compare and Merge Software…",
+        "category": "PLC Proof",
+        "icon": "$(git-compare)"
+      },
+      {
+        "command": "tiaScl.strayPlc",
+        "title": "Folder That Is Not in the Project…",
         "category": "PLC Proof"
+      },
+      {
+        "command": "tiaScl.opcuaAuto",
+        "title": "Confirm OPC UA Writes Automatically, or Not (Bridge)…",
+        "category": "PLC Proof",
+        "icon": "$(unlock)"
+      },
+      {
+        "command": "tiaScl.openConfirmation",
+        "title": "Answer the Waiting Confirmation…",
+        "category": "PLC Proof",
+        "icon": "$(shield)"
+      },
+      {
+        "command": "tiaScl.showResult",
+        "title": "Show the Last Result",
+        "category": "PLC Proof",
+        "icon": "$(output)"
       }
     ],
     "menus": {
       "editor/title": [
         {
           "command": "tiaScl.toggleOnline",
-          "when": "editorLangId == scl",
+          "when": "editorLangId == scl && tiaScl.active",
+          "group": "navigation"
+        },
+        {
+          "command": "tiaScl.monitorBlock",
+          "when": "tiaScl.isLadder && tiaScl.active",
           "group": "navigation"
         },
         {
           "command": "tiaScl.checkFile",
-          "when": "editorLangId == scl",
+          "when": "editorLangId == scl && tiaScl.active",
           "group": "navigation"
         },
         {
           "command": "tiaScl.compileProject",
-          "when": "editorLangId == scl",
+          "when": "editorLangId == scl && tiaScl.active",
           "group": "navigation"
         },
         {
           "command": "tiaScl.pushNow",
-          "when": "resourceLangId == scl && resourcePath =~ /tia-source/",
+          "when": "resourceLangId == scl && resourcePath =~ /tia-source/ && tiaScl.active",
           "group": "navigation"
         },
         {
           "command": "tiaScl.showLadder",
-          "when": "tiaScl.isLadder",
+          "when": "tiaScl.isLadder && tiaScl.active",
           "group": "navigation"
         },
         {
           "command": "tiaScl.softplcTest",
-          "when": "resourceExtname == .plctest || resourceExtname == .txt && resourcePath =~ /[\\\\/]tests[\\\\/]/",
+          "when": "resourceExtname == .plctest && tiaScl.active || resourceExtname == .txt && resourcePath =~ /[\\\\/]tests[\\\\/]/ && tiaScl.active",
           "group": "navigation"
         },
         {
           "command": "tiaScl.softplcProfile",
-          "when": "resourceExtname == .plctest || resourceExtname == .txt && resourcePath =~ /[\\\\/]tests[\\\\/]/",
+          "when": "resourceExtname == .plctest && tiaScl.active || resourceExtname == .txt && resourcePath =~ /[\\\\/]tests[\\\\/]/ && tiaScl.active",
           "group": "navigation"
         },
         {
           "command": "tiaScl.editTagTable",
-          "when": "resourceExtname == .xml && resourcePath =~ /[\\\\/]tags[\\\\/]/",
+          "when": "resourceExtname == .xml && resourcePath =~ /[\\\\/]tags[\\\\/]/ && tiaScl.active",
           "group": "navigation"
         }
       ],
       "view/title": [
         {
           "command": "tiaScl.verify",
-          "when": "view == tiaScl.main",
+          "when": "view == tiaScl.main && tiaScl.active",
           "group": "navigation@1"
         },
         {
@@ -632,81 +776,81 @@
         },
         {
           "command": "tiaScl.setSourceFolder",
-          "when": "view == tiaScl.main",
+          "when": "view == tiaScl.main && tiaScl.active",
           "group": "1_project@2"
         },
         {
           "command": "tiaScl.newTagTable",
-          "when": "view == tiaScl.main",
+          "when": "view == tiaScl.main && tiaScl.active",
           "group": "1_project@3"
         },
         {
           "command": "tiaScl.selectProject",
-          "when": "view == tiaScl.main",
+          "when": "view == tiaScl.main && tiaScl.active",
           "group": "2_tia@1"
         },
         {
           "command": "tiaScl.importProject",
-          "when": "view == tiaScl.main",
+          "when": "view == tiaScl.main && tiaScl.active",
           "group": "2_tia@2"
         },
         {
           "command": "tiaScl.buildProject",
-          "when": "view == tiaScl.main",
+          "when": "view == tiaScl.main && tiaScl.active",
           "group": "2_tia@3"
         },
         {
           "command": "tiaScl.release",
-          "when": "view == tiaScl.main",
+          "when": "view == tiaScl.main && tiaScl.active",
           "group": "2_tia@4"
         },
         {
           "command": "tiaScl.setBridge",
-          "when": "view == tiaScl.main",
+          "when": "view == tiaScl.main && tiaScl.active",
           "group": "3_bridge@1"
         },
         {
           "command": "tiaScl.bridgeLogin",
-          "when": "view == tiaScl.main",
+          "when": "view == tiaScl.main && tiaScl.active",
           "group": "3_bridge@2"
         },
         {
           "command": "tiaScl.chatOpen",
-          "when": "view == tiaScl.main",
+          "when": "view == tiaScl.main && tiaScl.active",
           "group": "navigation@2"
         },
         {
           "command": "tiaScl.chatNew",
-          "when": "view == tiaScl.chat",
+          "when": "view == tiaScl.chat && tiaScl.active",
           "group": "navigation@1"
         },
         {
           "command": "tiaScl.chatChoose",
-          "when": "view == tiaScl.chat",
+          "when": "view == tiaScl.chat && tiaScl.active",
           "group": "navigation@2"
         },
         {
           "command": "tiaScl.copyMcp",
-          "when": "view == tiaScl.chat",
+          "when": "view == tiaScl.chat && tiaScl.active",
           "group": "1_mcp@1"
         },
         {
+          "command": "tiaScl.newBlock",
+          "when": "view == tiaScl.main && tiaScl.active",
+          "group": "1_project@0"
+        },
+        {
           "command": "tiaScl.addPlc",
-          "when": "view == tiaScl.main",
+          "when": "view == tiaScl.main && tiaScl.active",
           "group": "1_project@4"
         },
         {
           "command": "tiaScl.projectSetup",
-          "when": "view == tiaScl.main",
+          "when": "view == tiaScl.main && tiaScl.active",
           "group": "1_project@5"
         }
       ],
       "view/item/context": [
-        {
-          "command": "tiaScl.openMonitor",
-          "when": "view == tiaScl.main && viewItem == tiaPlc",
-          "group": "inline@3"
-        },
         {
           "command": "tiaScl.stage",
           "when": "viewItem =~ /^library/",
@@ -719,8 +863,8 @@
         },
         {
           "command": "tiaScl.pushNow",
-          "when": "viewItem == source",
-          "group": "inline"
+          "when": "viewItem =~ /^source/",
+          "group": "inline@9"
         },
         {
           "command": "tiaScl.useDevice",
@@ -801,11 +945,6 @@
           "command": "tiaScl.plcCompare",
           "when": "view == tiaScl.main && viewItem == tiaPlc",
           "group": "2_compare@1"
-        },
-        {
-          "command": "tiaScl.plcPull",
-          "when": "view == tiaScl.main && viewItem == tiaPlc",
-          "group": "2_compare@2"
         },
         {
           "command": "tiaScl.plcCompareOnline",
@@ -903,11 +1042,6 @@
           "group": "inline@2"
         },
         {
-          "command": "tiaScl.plcCompare",
-          "when": "view == tiaScl.main && viewItem == tiaPlc",
-          "group": "inline@3"
-        },
-        {
           "command": "tiaScl.plcDeploy",
           "when": "view == tiaScl.main && viewItem == tiaPlc",
           "group": "inline@4"
@@ -943,6 +1077,11 @@
           "group": "inline@0"
         },
         {
+          "command": "tiaScl.newBlock",
+          "when": "view == tiaScl.main && viewItem =~ /^(tiaPlc|workFolder)$/",
+          "group": "0_new@1"
+        },
+        {
           "command": "tiaScl.addPlc",
           "when": "view == tiaScl.main && viewItem == workFolder",
           "group": "1@0"
@@ -951,6 +1090,151 @@
           "command": "tiaScl.projectSetup",
           "when": "view == tiaScl.main && viewItem == workFolder",
           "group": "inline@2"
+        },
+        {
+          "command": "tiaScl.newBlock",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "inline@0"
+        },
+        {
+          "command": "tiaScl.newOB",
+          "when": "view == tiaScl.main && viewItem == programBlocks",
+          "group": "inline@1"
+        },
+        {
+          "command": "tiaScl.newOB",
+          "when": "view == tiaScl.main && viewItem == programBlocks",
+          "group": "0_new@1"
+        },
+        {
+          "command": "tiaScl.newFB",
+          "when": "view == tiaScl.main && viewItem == programBlocks",
+          "group": "inline@2"
+        },
+        {
+          "command": "tiaScl.newFB",
+          "when": "view == tiaScl.main && viewItem == programBlocks",
+          "group": "0_new@2"
+        },
+        {
+          "command": "tiaScl.newFC",
+          "when": "view == tiaScl.main && viewItem == programBlocks",
+          "group": "inline@3"
+        },
+        {
+          "command": "tiaScl.newFC",
+          "when": "view == tiaScl.main && viewItem == programBlocks",
+          "group": "0_new@3"
+        },
+        {
+          "command": "tiaScl.downloadSoftware",
+          "when": "view == tiaScl.main && viewItem == stagePlc",
+          "group": "inline@2"
+        },
+        {
+          "command": "tiaScl.upload",
+          "when": "view == tiaScl.main && viewItem == stagePlc",
+          "group": "inline@3"
+        },
+        {
+          "command": "tiaScl.pullSoftware",
+          "when": "view == tiaScl.main && viewItem == stagePlc",
+          "group": "inline@4"
+        },
+        {
+          "command": "tiaScl.compareMerge",
+          "when": "view == tiaScl.main && viewItem == stagePlc",
+          "group": "inline@5"
+        },
+        {
+          "command": "tiaScl.downloadSoftware",
+          "when": "view == tiaScl.main && viewItem == plcSoftware",
+          "group": "1@1"
+        },
+        {
+          "command": "tiaScl.downloadSoftwareAll",
+          "when": "view == tiaScl.main && viewItem == plcSoftware",
+          "group": "1@2"
+        },
+        {
+          "command": "tiaScl.pullSoftware",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "2_compare@2"
+        },
+        {
+          "command": "tiaScl.openMonitor",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "inline@3"
+        },
+        {
+          "command": "tiaScl.plcAddress",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "inline@-1"
+        },
+        {
+          "command": "tiaScl.addPlc",
+          "when": "view == tiaScl.main && viewItem == workFolder",
+          "group": "inline@0"
+        },
+        {
+          "command": "tiaScl.newUDT",
+          "when": "view == tiaScl.main && viewItem == plcTypes",
+          "group": "inline@1"
+        },
+        {
+          "command": "tiaScl.newUDT",
+          "when": "view == tiaScl.main && viewItem == plcTypes",
+          "group": "0_new@1"
+        },
+        {
+          "command": "tiaScl.monitorBlock",
+          "when": "view == tiaScl.main && viewItem =~ /-(scl|lad)$/",
+          "group": "inline@1"
+        },
+        {
+          "command": "tiaScl.monitorBlock",
+          "when": "view == tiaScl.main && viewItem =~ /-(scl|lad)$/",
+          "group": "1_open@2"
+        },
+        {
+          "command": "tiaScl.showLadder",
+          "when": "view == tiaScl.main && viewItem =~ /-lad$/",
+          "group": "inline@2"
+        },
+        {
+          "command": "tiaScl.showLadder",
+          "when": "view == tiaScl.main && viewItem =~ /-lad$/",
+          "group": "1_open@1"
+        },
+        {
+          "command": "tiaScl.openXml",
+          "when": "view == tiaScl.main && viewItem =~ /-lad$/",
+          "group": "1_open@3"
+        },
+        {
+          "command": "tiaScl.pushNow",
+          "when": "view == tiaScl.main && viewItem =~ /^source/",
+          "group": "2_tia@1"
+        },
+        {
+          "command": "tiaScl.newWatchTable",
+          "when": "view == tiaScl.main && viewItem == plcMonitor",
+          "group": "inline@1"
+        },
+        {
+          "command": "tiaScl.newTrend",
+          "when": "view == tiaScl.main && viewItem == plcMonitor",
+          "group": "inline@2"
+        },
+        {
+          "command": "tiaScl.newWatchTable",
+          "when": "view == tiaScl.main && viewItem == plcMonitor",
+          "group": "0_new@1"
+        },
+        {
+          "command": "tiaScl.newTrend",
+          "when": "view == tiaScl.main && viewItem == plcMonitor",
+          "group": "0_new@2"
         }
       ],
       "commandPalette": [
@@ -992,10 +1276,6 @@
         },
         {
           "command": "tiaScl.plcCompareOnline",
-          "when": "false"
-        },
-        {
-          "command": "tiaScl.plcPull",
           "when": "false"
         },
         {
@@ -1069,37 +1349,62 @@
         {
           "command": "tiaScl.plcAddress",
           "when": "false"
+        },
+        {
+          "command": "tiaScl.strayPlc",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.openXml",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.newWatchTable",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.newTrend",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.opcuaAuto",
+          "when": "tiaScl.active"
         }
       ],
       "explorer/context": [
         {
           "command": "tiaScl.showLadder",
-          "when": "resourceExtname == .xml",
-          "group": "navigation"
+          "when": "resourceExtname == .xml && !(resourcePath =~ /[\\\\/](tags|watch)[\\\\/]/) && tiaScl.active",
+          "group": "navigation@1"
+        },
+        {
+          "command": "tiaScl.monitorBlock",
+          "when": "resourceExtname == .scl && tiaScl.active || resourceExtname == .xml && !(resourcePath =~ /[\\\\/](tags|watch)[\\\\/]/) && tiaScl.active",
+          "group": "navigation@2"
         },
         {
           "command": "tiaScl.softplcTest",
-          "when": "resourceExtname == .plctest || resourceExtname == .txt && resourcePath =~ /[\\\\/]tests[\\\\/]/",
+          "when": "resourceExtname == .plctest && tiaScl.active || resourceExtname == .txt && resourcePath =~ /[\\\\/]tests[\\\\/]/ && tiaScl.active",
           "group": "navigation"
         },
         {
           "command": "tiaScl.softplcProfile",
-          "when": "resourceExtname == .plctest || resourceExtname == .txt && resourcePath =~ /[\\\\/]tests[\\\\/]/",
+          "when": "resourceExtname == .plctest && tiaScl.active || resourceExtname == .txt && resourcePath =~ /[\\\\/]tests[\\\\/]/ && tiaScl.active",
           "group": "navigation"
         },
         {
           "command": "tiaScl.editTagTable",
-          "when": "resourceExtname == .xml && resourcePath =~ /[\\\\/]tags[\\\\/]/",
+          "when": "resourceExtname == .xml && resourcePath =~ /[\\\\/]tags[\\\\/]/ && tiaScl.active",
           "group": "navigation"
         },
         {
           "command": "tiaScl.importTagTable",
-          "when": "resourceExtname == .csv || resourceExtname == .xlsx",
+          "when": "resourceExtname == .csv && tiaScl.active || resourceExtname == .xlsx && tiaScl.active",
           "group": "navigation"
         },
         {
           "command": "tiaScl.stage",
-          "when": "resourceExtname =~ /^\\.(scl|udt|db|awl)$/",
+          "when": "resourceExtname =~ /^\\.(scl|udt|db|awl)$/ && tiaScl.active",
           "group": "2_workspace"
         }
       ],
@@ -1119,6 +1424,13 @@
         {
           "command": "tiaScl.plcDownloadFirst",
           "group": "2@1"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "tiaScl.monitorBlock",
+          "when": "resourceExtname == .scl && tiaScl.active",
+          "group": "1_plc@1"
         }
       ]
     },
@@ -1278,7 +1590,8 @@
       "tiaScl": [
         {
           "id": "tiaScl.main",
-          "name": "Workflow"
+          "name": "Workflow",
+          "type": "webview"
         }
       ],
       "tiaSclAi": [
@@ -1286,7 +1599,7 @@
           "id": "tiaScl.chat",
           "type": "webview",
           "name": "Assistant",
-          "when": "config.tiaScl.assistant != 'kilo'"
+          "when": "config.tiaScl.assistant != 'kilo' && tiaScl.active"
         }
       ]
     },

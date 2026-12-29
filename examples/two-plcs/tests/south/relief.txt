@@ -1,0 +1,12 @@
+# the valve opens at 12 bar and closes at 8 (LAD, set and reset); the compressor waits for it (SCL)
+set "Cmd".run = true
+expect "MotorRun" == true within 1
+expect "ReliefLamp" == true within 10
+expect "MotorRun" == false within 1
+expect "Level".value > 11.9
+expect "ReliefLamp" == false within 10
+expect "Level".value < 8.1
+expect "MotorRun" == true within 1
+expect "Compressor_DB".cycles == 1
+set "Cmd".run = false
+expect "MotorRun" == false within 1

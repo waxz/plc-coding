@@ -4,15 +4,55 @@
 // saved back in the exact shape TIA exports. Tables are also made from CSV or Excel (TIA's own export
 // columns, or simpler ones). The work is done by python/tagtable.py through vscode_bridge.py.
 const vscode = require("vscode");
+const failures = require("./failures");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const sources = require("./sources");
 
 const pages = new Map();  // file -> panel
 
-function tempRows(rows) {
-  const file = path.join(os.tmpdir(), `tia-tags-${process.pid}-${Date.now()}.json`);
-  fs.writeFileSync(file, JSON.stringify(rows));
+// The tag table every PLC has, as TIA names it in its languages (project_sync.py has the same list). As in TIA it can
+// neither be deleted nor renamed.
+const DEFAULTS = ["Default tag table", "\u9ed8\u8ba4\u53d8\u91cf\u8868", "Standard-Variablentabelle", "Table de variables standard", "Tabla de variables est\u00e1ndar", "Tabella delle variabili standard"];
+const isDefault = file => /\.xml$/i.test(file) && DEFAULTS.includes(path.basename(file, path.extname(file))) && /[\\/]tags[\\/]/.test(file) && !/[\\/]\.tia-sync[\\/]/.test(file);
+
+// Deleted or renamed in the editor: put back at once, with what it held. Elsewhere, project_sync.keep_default does it.
+function keepDefault(context) {
+  const held = new Map();  // file -> its text, while it is being deleted
+  const inside = file => {
+    if (isDefault(file)) return [file];
+    if (path.basename(file) !== "tags" || !fs.existsSync(file)) return [];  // the folder of a whole PLC may go
+    return fs.readdirSync(file, { recursive: true }).map(f => path.join(file, String(f))).filter(isDefault);
+  };
+  const said = what => vscode.window.showInformationMessage(`${what}: every PLC has its default tag table, and TIA lets no one delete or rename it.`);
+  context.subscriptions.push(
+    vscode.workspace.onWillDeleteFiles(e => {
+      for (const file of e.files.flatMap(f => inside(f.fsPath))) try { held.set(file, fs.readFileSync(file)); } catch { /* a folder of that name */ }
+    }),
+    vscode.workspace.onDidDeleteFiles(e => {
+      for (const [file, text] of held) {
+        if (!e.files.some(f => file === f.fsPath || file.startsWith(f.fsPath + path.sep))) continue;
+        held.delete(file);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, text);
+        said("Put back");
+      }
+    }),
+    vscode.workspace.onDidRenameFiles(async e => {
+      for (const { oldUri, newUri } of e.files) {
+        if (!isDefault(oldUri.fsPath) || fs.existsSync(oldUri.fsPath) || !fs.existsSync(newUri.fsPath)) continue;
+        fs.mkdirSync(path.dirname(oldUri.fsPath), { recursive: true });
+        fs.renameSync(newUri.fsPath, oldUri.fsPath);
+        said("Named back");
+      }
+    }));
+}
+
+let count = 0;
+function temp(what) {
+  const file = path.join(os.tmpdir(), `tia-tags-${process.pid}-${++count}.json`);
+  fs.writeFileSync(file, JSON.stringify(what));
   return file;
 }
 
@@ -30,11 +70,33 @@ async function tagsFolder() {
 
 function register(context, deps) {
   const { bridge, output } = deps;
-  const run = args => bridge(args, () => {});
-  const command = (name, fn) => context.subscriptions.push(vscode.commands.registerCommand(name, async (...args) => {
+  // the data types count as they are in the editor, saved or not
+  const run = async args => {
+    const files = args.filter(a => typeof a === "object").map(a => [a, temp(a.json)]), texts = sources.unsaved();
+    if (["read", "check", "save"].includes(args[1]) && Object.keys(texts).length) {
+      const extra = { json: texts };
+      files.push([extra, temp(texts)]);
+      args = [...args, "--unsaved", extra];
+    }
+    try { return await bridge(args.map(a => files.find(([made]) => made === a)?.[1] ?? a), () => {}); }
+    finally { for (const [, file] of files) fs.rmSync(file, { force: true }); }
+  };
+  const tempRows = json => ({ json });
+  keepDefault(context);
+  // a type made or changed elsewhere, a table that was pulled: the open tables follow
+  context.subscriptions.push(sources.onChange(batch => {
+    const touched = new Set(batch.filter(c => c.type).map(c => path.resolve(c.uri.fsPath)));
+    for (const [file, panel] of pages) {
+      if (!fs.existsSync(file)) continue;
+      run(["tagtable", "read", "--file", file]).then(({ name, rows, udts }) =>
+        panel.webview.postMessage({ udts, ...(touched.has(path.resolve(file)) ? { disk: { name, rows } } : {}) })).catch(error => pages.has(file) && output.appendLine(`${path.basename(file)}: ${error.message}`));
+    }
+  }));
+  const command = (name, fn) => context.subscriptions.push(failures.command(name, async (...args) => {
     try { return await fn(...args); } catch (error) {
       output.appendLine(error.message);
-      vscode.window.showErrorMessage(`Tag table: ${error.message.split("\n")[0].slice(0, 300)}`);
+      vscode.window.showErrorMessage(`Tag table: ${failures.short(error.message)}`);
+      return { failed: error.message };
     }
   }));
 
@@ -56,10 +118,17 @@ function register(context, deps) {
           panel.webview.postMessage({ findings: found.findings, spots: found.spots, seq: message.seq });
         } else if (message.save) {
           const saved = await run(["tagtable", "save", "--file", file, "--rows", tempRows(message.rows), "--name", message.name]);
+          sources.changed(vscode.Uri.file(file), 2);
           panel.webview.postMessage({ saved: true, findings: saved.findings, spots: saved.spots });
           const errors = saved.findings.filter(f => f.severity === "error").length;
           vscode.window.setStatusBarMessage(`Saved ${saved.count} entries to ${path.basename(file)}` +
             (errors ? ` (${errors} errors)` : ""), 5000);
+        } else if (message.toBlock) {  // TIA compiles no tag of a PLC data type in %M
+          const made = await run(["tagtable", "to-block", "--file", file, "--rows", tempRows(message.rows), "--name", message.name, "--tag", message.toBlock]);
+          sources.changed(vscode.Uri.file(made.block), 1);
+          sources.changed(vscode.Uri.file(file), 2);
+          panel.webview.postMessage({ disk: { name: made.name, rows: made.rows }, taken: true });
+          vscode.window.showInformationMessage(`"${message.toBlock}" is a data block now: ${path.basename(made.block)}. The code that uses it stays as it is.`);
         } else if (message.importFile) {
           const picked = await vscode.window.showOpenDialog({ canSelectMany: false, title: "Add tags from CSV or Excel",
             filters: { "Tag lists": ["csv", "xlsx", "txt"] } });
@@ -78,7 +147,8 @@ function register(context, deps) {
         }
       } catch (error) {
         output.appendLine(error.message);
-        vscode.window.showErrorMessage(`Tag table: ${error.message.split("\n")[0].slice(0, 300)}`);
+        vscode.window.showErrorMessage(`Tag table: ${failures.short(error.message)}`);
+        failures.note("editTagTable", error.message, { title: "Tag table: failed" });
       }
     });
     return panel;
@@ -145,7 +215,7 @@ function page(loaded, file, uri, csp) {
 <link rel="stylesheet" href="${uri("media/tagtable.css")}">
 </head><body>
 <header>
-  <h1>Tag table</h1><input type="text" id="tablename" title="the table's name in TIA">
+  <h1>Tag table</h1><input type="text" id="tablename" title="${isDefault(file) ? "TIA's default tag table: it cannot be renamed or deleted" : "the table's name in TIA"}"${isDefault(file) ? " readonly" : ""}>
   <button id="add">Add tag</button><button id="addconst" class="secondary">Add constant</button>
   <button id="import" class="secondary">Add from CSV/Excel…</button><button id="export" class="secondary">Export CSV…</button>
   <button id="xml" class="secondary">Show XML</button><button id="save">Save</button>
@@ -167,4 +237,4 @@ function page(loaded, file, uri, csp) {
 </body></html>`;
 }
 
-module.exports = { register, page };
+module.exports = { register, page, isDefault };

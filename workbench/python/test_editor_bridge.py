@@ -173,9 +173,37 @@ class EditorBridgeTests(unittest.TestCase):
         self.send(first_load=True, address="192.168.0.1")
         words = self.sent()[0]
         self.assertIn("--hardware", words)
-        self.assertEqual({"ResetModule=DeleteAll", "OverwriteSystemData=Overwrite"},
+        self.assertEqual({"ResetModule=DeleteAll", "OverwriteSystemData=Overwrite", "DataBlockReinitialization=StopPlcAndReinitialize"},
                          {words[n + 1] for n, w in enumerate(words) if w == "--answer"})
         self.assertNotIn("--trust-plc", words)  # the certificate stays a question of its own
+
+    def test_data_blocks_are_reset_only_when_a_person_said_so(self):
+        self.send(address="192.168.0.1")
+        self.send(address="192.168.0.1", reinitialize=True)
+        without, allowed = self.sent()
+        self.assertNotIn("--answer", without)
+        self.assertEqual("DataBlockReinitialization=StopPlcAndReinitialize", allowed[allowed.index("--answer") + 1])
+
+    def test_the_address_says_which_of_several_plcs(self):
+        two = {"plcs": [{"name": "PLC_1"}, {"name": "PLC_2"}]}
+        import tia
+        old = tia.Tia.project_info
+        self.addCleanup(setattr, tia.Tia, "project_info", old)
+        tia.Tia.project_info = lambda _: two
+        self.send(first_load=True, address="192.168.0.1", device=None)
+        self.assertEqual(["download", "--device", "PLC_1"], self.sent()[0][:3])
+        with self.assertRaises(ValueError) as raised:
+            self.send(first_load=True, address="192.168.0.9", device=None)
+        self.assertIn("several PLCs (PLC_1, PLC_2); choose one", str(raised.exception))
+        self.assertEqual(1, len(self.sent()))
+
+    def test_an_empty_simulator_says_what_it_needs(self):
+        from unittest import mock
+        said = 'Exception calling "Run" with "0" argument(s): "Error Code: -52, IsEmpty"\nAt C:\\x\\plcsim.ps1:22 char:13'
+        with mock.patch("vscode_bridge.subprocess.run", return_value=argparse.Namespace(returncode=1, stdout="", stderr=said)):
+            with self.assertRaises(ValueError) as raised:
+                vscode_bridge.plcsim("start", "sim")
+        self.assertEqual("sim is empty (IsEmpty): it holds no hardware and no program, so it cannot go to RUN. It needs a first load", str(raised.exception))
 
     def test_nothing_goes_to_another_plc_than_the_one_chosen(self):
         with self.assertRaises(ValueError) as raised:
@@ -321,6 +349,78 @@ class EditorBridgeTests(unittest.TestCase):
         finally:
             link.close()
 
+    def watch(self, write=True):
+        """The Monitor page's helper at a PLC: (say, heard), where heard(test) waits for a message."""
+        import io
+        import json
+        import queue
+        import time
+        import plc_watch
+        lines, out = queue.Queue(), io.StringIO()
+        thread = threading.Thread(target=plc_watch.run, args=("bridge:192.168.0.1", None, iter(lines.get, None), out), kwargs={"write": write}, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 10)
+        self.addCleanup(lines.put, None)
+
+        def heard(test, seconds=15):
+            end = time.monotonic() + seconds
+            while time.monotonic() < end:
+                found = [m for m in map(json.loads, out.getvalue().splitlines()) if test(m)]
+                if found:
+                    return found
+                time.sleep(0.05)
+            self.fail(out.getvalue())
+        return lambda message: lines.put(json.dumps(message)), heard
+
+    def test_the_monitor_page_writes_after_one_confirmation_while_the_values_go_on(self):
+        asked, go = [], threading.Event()
+
+        class Person:
+            def ask(self, request):
+                asked.append(request)
+                go.wait(10)
+                return {"allow": True, "scope": "once"}
+        self.service.confirm, self.service.approver = "all", Person()
+        self.link.values.update({'"D".a': 1, '"D".b': 2})
+        say, heard = self.watch()
+        source = heard(lambda m: "source" in m)[0]["source"]
+        self.assertEqual((True, False), (source["writable"], source["simulation"]))
+        say({"watch": ['"D".a']})
+        say({"write": [{"name": '"D".a', "value": 5}, {"name": '"D".b', "value": 6}]})
+        heard(lambda m: asked)
+        before = len(heard(lambda m: "values" in m))
+        heard(lambda m: "values" in m and len(heard(lambda n: "values" in n)) > before + 1)  # they go on while it waits
+        self.assertEqual([], self.link.writes)
+        go.set()
+        self.assertEqual({'"D".a', '"D".b'}, {m["written"]["name"] for m in heard(lambda m: m.get("written", {}).get("error") == "")} | {'"D".b'})
+        self.assertEqual([{'"D".a': 5, '"D".b': 6}], self.link.writes)
+        self.assertEqual(1, len(asked))
+        self.assertRegex(asked[0]["command"], r"asked by: .*#\w+ on ")
+
+    def test_a_denied_write_and_a_page_that_may_not(self):
+        from bridge.plc import Denied
+
+        class Person:
+            def ask(self, request):
+                raise Denied("not confirmed (denied)")
+        self.service.confirm, self.service.approver = "all", Person()
+        say, heard = self.watch()
+        say({"write": {"name": '"D".a', "value": 5}})
+        self.assertIn("not confirmed", heard(lambda m: "written" in m)[0]["written"]["error"])
+        say, heard = self.watch(write=False)  # the editors and the AI's tools
+        self.assertFalse(heard(lambda m: "source" in m)[0]["source"]["writable"])
+        say({"write": {"name": '"D".a', "value": 5}})
+        self.assertEqual("read only here", heard(lambda m: "written" in m)[0]["written"]["error"])
+        self.bridge.token_role = "viewer"
+        say, heard = self.watch()
+        self.assertIn("role viewer", heard(lambda m: "source" in m)[0]["source"]["why"])
+        self.assertEqual([], self.link.writes)
+
+    def test_the_hardware_compiles_by_itself(self):
+        found = vscode_bridge.run(vscode_bridge.parser().parse_args(["compile", "--project", r"C:\Projects\Line1\Line1.ap21", "--hardware"]), lambda text: None)
+        self.assertEqual(0, found["errors"])
+        self.assertTrue(any(r[0] == "compile" and "--hardware" in r for r in self.requests()), self.requests())
+
     def test_the_web_monitor_reads_and_writes_through_the_bridge(self):
         speed = Variable("Data.speed", "Data", "Int", "DB", 1, 2, 0, "%DB1.DBW2")
         run = Variable("Data.run", "Data", "Bool", "DB", 1, 0, 3, "%DB1.DBX0.3")
@@ -336,7 +436,7 @@ class EditorBridgeTests(unittest.TestCase):
             link.write(run, b"\x00")  # what the monitor's encode gives for false
             link.write(speed, (601).to_bytes(2, "big"))
             self.assertEqual([{"%DB1.DBX0.3": False}, {"%DB1.DBW2:Int": 601}], self.link.writes)
-            self.assertIn("plcsim PLC at 192.168.0.1", link.cpu()["type"])
+            self.assertIn("PLC at 192.168.0.1", link.cpu()["type"])
         finally:
             link.close()
 

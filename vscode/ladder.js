@@ -277,7 +277,7 @@ text { fill: var(--vscode-foreground); }
 .el:hover .s, .el:hover .box { stroke: var(--vscode-focusBorder); stroke-width: 2.5; }
 .bad .s, .bad .box { stroke: var(--vscode-errorForeground); stroke-width: 2.5; }
 </style></head><body>
-<div class="bar"><button id="monitor">👓 Monitor</button><span class="kind"><button data-kind="simulation">Simulation</button><button data-kind="bridge">Bridge</button></span><span id="plc"></span><span id="state"></span></div>
+<div class="bar"><button id="monitor">👓 Monitor</button><span class="kind"><button data-kind="direct" title="this PLC's simulation, or an address this machine reaches by itself">Direct IP</button><button data-kind="bridge" title="the PLC or PLCSIM, reached by the TIA PC">Over Bridge</button></span><span id="plc"></span><span id="state"></span></div>
 ${body}
 <p class="ro">Read only: drawn from ${esc(require("path").basename(file))}. Change the block in TIA Portal and pull, or edit the XML. Click an element to see it in the XML.</p>
 <script>
@@ -285,9 +285,9 @@ const vscode = acquireVsCodeApi();
 addEventListener("message", ({ data: m }) => {
   if (m.nets) document.querySelectorAll(".net").forEach((net, n) => { if (m.nets[n] !== null) net.innerHTML = m.nets[n]; });
   if (m.source) {
-    document.querySelectorAll("[data-kind]").forEach(b => b.classList.toggle("chosen", b.dataset.kind === m.source.kind));
-    document.querySelector("[data-kind=bridge]").textContent = m.source.bridge ? "Bridge" : "PLC";
-    document.getElementById("plc").textContent = [m.source.plc, m.source.kind === "bridge" ? m.source.address || "no address yet" : ""].filter(Boolean).join(" · ");
+    document.querySelectorAll("[data-kind]").forEach(b => b.classList.toggle("chosen", b.dataset.kind === (m.source.kind === "bridge" ? "bridge" : "direct")));
+    document.querySelector("[data-kind=bridge]").disabled = !m.source.bridge;
+    document.getElementById("plc").textContent = [m.source.plc, m.source.kind === "simulation" ? "simulation" : m.source.address || "no address yet"].filter(Boolean).join(" · ");
   }
   if (m.state !== undefined) {
     document.getElementById("state").textContent = m.state;
@@ -305,19 +305,20 @@ document.addEventListener("click", event => {
 }
 
 // show(uri, run): run(args) gives the helper's result (vscode_bridge.py, run here, no TIA); live: livemonitor.js
-async function show(uri, run, output, live) {
+// here: in the place of the editor in front, not beside it; monitor: on or off, as it was not
+async function show(uri, run, output, live, { here, monitor } = {}) {
   const file = uri.fsPath;
   let panel = panels.get(file);
-  if (panel) panel.reveal(vscode.ViewColumn.Beside, true);
+  if (panel) panel.reveal(here ? panel.viewColumn : vscode.ViewColumn.Beside, true);
   else {
     panel = vscode.window.createWebviewPanel("tiaScl.ladder", `Ladder: ${require("path").basename(file, ".xml")}`,
-      { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true }, { enableScripts: true });
+      { viewColumn: here ? vscode.ViewColumn.Active : vscode.ViewColumn.Beside, preserveFocus: !here }, { enableScripts: true });
     panels.set(file, panel);
     let closed = false;
     const post = message => closed || panel.webview.postMessage(message);  // a closed page can't be told anything
     const heard = live?.onChange(() => post({ source: live.about(file) }));
     panel.onDidDispose(() => { closed = true; panels.delete(file); heard?.dispose(); live?.remove(file); subscriptions.forEach(s => s.dispose()); });
-    panel.webview.onDidReceiveMessage(async message => {
+    const answer = panel.answer = async message => {
       const source = () => { if (live) post({ source: live.about(file) }); };
       if (message.ready) source();
       if (message.ready && panel.monitoring) panel.refresh?.();
@@ -353,11 +354,12 @@ async function show(uri, run, output, live) {
       const place = new vscode.Position(message.line - 1, 0);
       editor.selection = new vscode.Selection(place, place);
       editor.revealRange(new vscode.Range(place, place), vscode.TextEditorRevealType.InCenter);
-    });
+    };
+    panel.webview.onDidReceiveMessage(answer);
     let timer;
     const later = () => { clearTimeout(timer); timer = setTimeout(() => paint(), 300); };
     const subscriptions = [
-      vscode.workspace.onDidSaveTextDocument(d => { if (d.uri.fsPath === file) later(); }),
+      require("./sources").onChange(batch => { if (batch.some(c => c.type && c.type !== 3 && c.uri.fsPath === file)) later(); }),
       vscode.languages.onDidChangeDiagnostics(e => { if (e.uris.some(u => u.fsPath === file)) later(); }),
     ];
   }
@@ -371,7 +373,8 @@ async function show(uri, run, output, live) {
       panel.webview.html = `<!doctype html><body><p>The ladder could not be drawn: ${esc(error.message)}</p></body>`;
     }
   }
-  await paint();
+  if (!monitor || !panel.drawing) await paint();
+  if (monitor && panel.drawing && live) await panel.answer({ monitor: true });
   return panel;
 }
 

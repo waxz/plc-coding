@@ -1,0 +1,13 @@
+# start and hold (LAD), the lamp's delay (LAD timer), and full (LAD compare)
+set "Cmd".start = true
+wait 0.1
+set "Cmd".start = false
+expect "PumpRun" == true
+expect "PumpLamp" == false
+expect "PumpLamp" == true within 2
+expect "Status".low == false within 5
+expect "Status".high == true within 10
+expect "PumpRun" == false within 1
+expect "PumpLamp" == false
+expect "Level".value > 79.9
+expect "Tank_DB".average > 79.9 within 2

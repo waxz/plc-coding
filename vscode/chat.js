@@ -120,7 +120,7 @@ class Chat {
       await this.showSettings();
       if (this.opening) { this.post(this.opening); this.opening = undefined; }
       if (this.state.setup !== "ready") await this.checkLogin();
-    } else if (message.send) this.send(message.send, message.attach);
+    } else if (message.send) { this.deps.need?.(); this.send(message.send, message.attach); }
     else if (message.stop) this.stop();
     else if (message.answer) this.asked.get(message.answer.id)?.(message.answer.choice);
     else if (message.login) this.login();

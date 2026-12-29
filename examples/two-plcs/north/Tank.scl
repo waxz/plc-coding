@@ -1,0 +1,49 @@
+FUNCTION_BLOCK "Tank"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// A tank for trying the program without one: its level sensor answers the pump. Ten steps a second, on any CPU.
+   VAR_INPUT 
+      pump : Bool;
+      drain : Bool;
+      level : Real;   // %
+   END_VAR
+
+   VAR_OUTPUT 
+      average : Real;   // of the last 10 steps
+   END_VAR
+
+   VAR_IN_OUT 
+      raw : Int;   // the sensor, 0..27648
+   END_VAR
+
+   VAR 
+      tick {InstructionName := 'TON_TIME'; LibVersion := '1.0'} : TON_TIME;
+      history : Array[0..9] of Real;
+      next : Int;
+   END_VAR
+
+   VAR_TEMP 
+      i : Int;
+      sum : Real;
+   END_VAR
+
+
+BEGIN
+	  #tick(IN := NOT #tick.Q, PT := T#100ms);
+	  IF #tick.Q THEN
+	     IF #pump THEN
+	        #raw := MIN(IN1 := #raw + 500, IN2 := 27648);
+	     ELSIF #drain THEN
+	        #raw := MAX(IN1 := #raw - 250, IN2 := 0);
+	     END_IF;
+	
+	     #history[#next] := #level;
+	     #next := (#next + 1) MOD 10;
+	     #sum := 0.0;
+	     FOR #i := 0 TO 9 DO
+	        #sum := #sum + #history[#i];
+	     END_FOR;
+	     #average := #sum / 10.0;
+	  END_IF;
+END_FUNCTION_BLOCK
+
