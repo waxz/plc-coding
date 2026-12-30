@@ -158,34 +158,23 @@ class LoginTests(unittest.TestCase):
         self.assertEqual([], old.projects())
 
     def test_what_the_form_says(self):
-        """The editor's form: a user or the token, and the Access keys, which are kept only when the bridge answers."""
-        self.assertEqual({"user": "anna"}, command.connect(self.url, "anna", GOOD, "id.access", "s1"))
+        """The editor's form: the token and the Access keys, kept only when the bridge takes them; what is empty stays."""
+        command.sign_in(self.url, "anna", GOOD)  # from before the form had only the token: it goes on until one is given
+        old = credentials.load(self.url)["bridge_token"]
+        self.assertEqual({"user": "anna"}, command.connect(self.url, "", "id.access", "s1"))
         first = credentials.load(self.url)
-        self.assertEqual(("id.access", "s1"), (first["cf_access_client_id"], first["cf_access_client_secret"]))
+        self.assertEqual((old, "id.access", "s1"), tuple(first[k] for k in credentials.FIELDS))
         self.assertTrue(command.status(self.url)["access"])
-        self.assertEqual({"user": "anna"}, command.connect(self.url, access_secret="s2"))  # only a key: the login stays
-        self.assertEqual({"user": "anna"}, command.connect(self.url, "Anna "))  # the form names the login of now
-        second = credentials.load(self.url)
-        self.assertEqual((first["bridge_token"], "s2"), (second["bridge_token"], second["cf_access_client_secret"]))
-        for given, said in ((("anna", "wrong", "x", "y"), "wrong user name or password"), (("", "wrong", "x", "y"), "refuses this token"),
-                            (("", "a\nX-Lease: b"), "copy it again"), (("", "", "x\n\ty"), "copy it again")):
+        for given, said in ((("wrong", "x", "y"), "refuses this token"), (("a\nX-Lease: b",), "copy it again"), (("", "x\n\ty"), "copy it again")):
             with self.assertRaisesRegex(ValueError, said):
                 command.connect(self.url, *given)
-            self.assertEqual(second, credentials.load(self.url))
-        self.assertEqual({"user": ""}, command.connect(self.url, secret=self.token))
-        self.assertIsNone(self.bridge.users.user_of(first["bridge_token"]))  # the token took its place
-        with self.assertRaisesRegex(ValueError, "type the password of anna"):
-            command.connect(self.url, "anna")  # not logged in as anna any more
-        command.connect(self.url, "anna", GOOD)
-        self.assertEqual({"user": ""}, command.connect(self.url, "anna", self.token + " "))  # a name beside the token: the token counts
-        with self.assertRaisesRegex(ValueError, "wrong user name or password"):
-            command.connect(self.url, "anna", "x" * 43)
-        self.assertEqual({"user": "anna"}, command.connect(self.url, "anna", GOOD))
-        self.bridge.users.logout(credentials.load(self.url)["bridge_token"])
-        with self.assertRaisesRegex(ValueError, "login of anna has ended: type the password"):
-            command.connect(self.url, "anna")
-        credentials.forget(self.url)
-        with self.assertRaisesRegex(ValueError, "type a user"):
+            self.assertEqual(first, credentials.load(self.url))
+        self.assertEqual({"user": ""}, command.connect(self.url, self.token + " "))
+        self.assertIsNone(self.bridge.users.user_of(old))  # the token took its place
+        self.assertTrue(command.sign_out(self.url))
+        self.assertEqual((None, "id.access", "s1"), tuple(credentials.load(self.url)[k] for k in credentials.FIELDS))
+        self.assertFalse(command.sign_out(self.url))
+        with self.assertRaisesRegex(ValueError, "type the bridge's token"):
             command.connect(self.url)
 
     def test_what_is_no_bridge(self):
@@ -194,12 +183,14 @@ class LoginTests(unittest.TestCase):
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
-                self.rfile.read(int(self.headers["Content-Length"]))
+                self.rfile.read(int(self.headers["Content-Length"] or 0))
                 status, body = answers[-1]
                 self.send_response(status)
                 self.send_header("Location", "/login")
                 self.end_headers()
                 self.wfile.write(body)
+
+            do_GET = do_POST
 
             def log_message(self, *_):
                 pass
@@ -210,7 +201,7 @@ class LoginTests(unittest.TestCase):
         for answer, said in (((302, b"<html>"), "Cloudflare Access refuses"), ((403, b"<html>"), "Cloudflare Access refuses"), ((200, b"<html>"), "does not answer as a bridge")):
             answers.append(answer)
             with self.assertRaisesRegex(ValueError, said):
-                command.connect(f"http://127.0.0.1:{server.server_address[1]}", "anna", GOOD, "id", "s")
+                command.connect(f"http://127.0.0.1:{server.server_address[1]}", self.token, "id", "s")
 
     def test_who_is_in_the_way(self):
         os.environ["PLC_CLIENT"] = json.dumps({"id": "abc123", "program": "PLC Proof 1.2", "folder": "bridge-test"})
@@ -247,9 +238,9 @@ class LoginTests(unittest.TestCase):
             done = subprocess.run([sys.executable, "-I", str(HERE / "vscode_bridge.py"), *words], input=say.encode(),
                                   capture_output=True, env={**os.environ, "PLC_BRIDGE_URL": self.url}, timeout=60)
             return json.loads(done.stdout.splitlines()[-1])
-        self.assertEqual({"error": "wrong user name or password"}, run("bridge-login", "--url", self.url, say=json.dumps({"user": "anna", "secret": "no"}) + "\n"))
-        self.assertEqual({"result": {"user": "anna"}}, run("bridge-login", "--url", self.url, say=json.dumps({"user": "anna", "secret": GOOD}) + "\n"))
-        self.assertEqual("anna", run("bridge-status")["result"]["user"])
+        self.assertEqual({"error": "the bridge refuses this token"}, run("bridge-login", "--url", self.url, say=json.dumps({"secret": "no"}) + "\n"))
+        self.assertEqual({"result": {"user": ""}}, run("bridge-login", "--url", self.url, say=json.dumps({"secret": self.token}) + "\n"))
+        self.assertEqual("ok", run("bridge-status")["result"]["token"])
         self.assertEqual({"result": {"ended": True}}, run("bridge-logout"))
 
     def test_the_simulators_are_listed_during_anothers_turn(self):

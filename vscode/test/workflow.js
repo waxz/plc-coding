@@ -41,7 +41,7 @@ async function check() {
     assert.deepStrictEqual(made.map(s => s.id), ["user", "project", "verify", "tia", "plc"]);
     for (const stage of made) for (const row of await stage.provider.getChildren()) assert.ok(row.label, stage.id);
     assert.strictEqual(made[2].provider.summary().mark, "old");
-    assert.strictEqual(made[3].provider.summary().text, "log in");
+    assert.strictEqual(made[3].provider.summary().text, "enter the token");
     const names = new Set(await vscode.commands.getCommands(true));
     for (const { command } of require("../package.json").contributes.commands) assert.ok(names.has(command), `${command} is not registered`);
     return "PASSED";

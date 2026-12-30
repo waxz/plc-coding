@@ -123,7 +123,7 @@ namespace PlcProof.Setup
             tokenRow.Controls.AddRange(new Control[] { showToken, copyToken, newToken, tokenNote });
             under(tokenRow);
             var tokenHelp = Note();
-            tokenHelp.Text = "For the extension's field \"Password, or the bridge's token\", with no user. Whoever has it can use the bridge.";
+            tokenHelp.Text = "For the extension's field \"Bridge token\". Whoever has it can use the bridge.";
             tokenHelp.Margin = new Padding(3, 0, 3, 3);
             under(tokenHelp);
             copyToken.Click += (s, e) => { Clipboard.SetText(tokenText); tokenNote.Text = "Copied."; };

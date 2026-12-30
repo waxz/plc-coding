@@ -134,21 +134,21 @@ class Bridge {
     const good = ["pass-filled", "testing.iconPassed"], bad = ["error", "testing.iconFailed"],
       unknown = ["question", "problemsWarningIcon.foreground"];
     const s = this.state;
-    const [loginIcon, loginSays] = !s ? [unknown, "checking\u2026"] : { ok: [good, `${s.user || "with the bridge's token"}${s.role ? ` \u00b7 ${s.role}` : ""}`], missing: [bad, "not logged in"],
-      wrong: [bad, "refused: log in again"], untested: [unknown, `${s.user || "token"}, not tested`] }[s.token];
+    const [loginIcon, loginSays] = !s ? [unknown, "checking\u2026"] : { ok: [good, `accepted${s.role ? ` \u00b7 ${s.role}` : ""}`], missing: [bad, "missing"],
+      wrong: [bad, "refused: enter it again"], untested: [unknown, "not tested"] }[s.token];
     const inside = s && ["ok", "untested"].includes(s.token);
-    const login = [row("Bridge login", ...loginIcon, loginSays, undefined, `${ROLES[s?.role] ? `${s.role}: ${ROLES[s.role]}\n` : ""}Every editor and program of yours on this machine uses this login: logging in here changes it for all of them.`),
+    const login = [row("Bridge token", ...loginIcon, loginSays, undefined, `${ROLES[s?.role] ? `${s.role}: ${ROLES[s.role]}\n` : ""}Every editor and program of yours on this machine uses this token: another one here changes it for all of them.`),
       ...(inside && !this.switching ? [
-        row("Change the login or the keys\u2026", "key", undefined, "", "tiaScl.bridgeSwitchUser", "Another user, another token, or other Cloudflare Access keys. The login of now ends when the new one is there."),
-        ...(s.user ? [row("Log out of the bridge", "sign-out", undefined, "", "tiaScl.bridgeLogout", "Ends this login, for every editor of yours on this machine.")] : [])] : s ? [this.form(s),
-        ...(this.switching && inside ? [row("Keep this login", "close", undefined, s.user || "the bridge's token", "tiaScl.bridgeSwitchUser")] : [])] : []),
+        row("Change the token or the keys\u2026", "key", undefined, "", "tiaScl.bridgeSwitchUser", "Another token, or other Cloudflare Access keys. The ones of now stay until the bridge takes the new ones."),
+        row("Forget the token", "sign-out", undefined, "", "tiaScl.bridgeLogout", "Removes it from this machine, for every editor of yours here. The Cloudflare Access keys stay.")] : s ? [this.form(s),
+        ...(this.switching && inside ? [row("Keep them as they are", "close", undefined, "", "tiaScl.bridgeSwitchUser")] : [])] : []),
       ...(["engineer", "commissioner"].includes(s?.role) ? [row("Activity", "history", undefined, "who did what", "tiaScl.bridgeActivity",
         "The bridge's log of logins, changes, confirmations and refusals, checked for later changes.")] : []),
       ...(inside ? this.confirmations() : []),
       ...(inside && s.connected && ["engineer", "commissioner"].includes(s.role) ? [row("OPC UA writes", ...(s.opcua_auto ? ["unlock", "problemsWarningIcon.foreground"] : ["lock", undefined]),
         s.opcua_auto ? "free: no confirmation" : "a person confirms each", "tiaScl.opcuaAuto", s.opcua_auto
-          ? "Every OPC UA write with this bridge login is done at once, by scripts and AI agents that use it too. Click to have each one confirmed again."
-          : "Click to free OPC UA writes: nobody confirms them any more, for this bridge login, until you click again or the bridge ends. Reading never asks.")] : [])];
+          ? "Every OPC UA write with the bridge's token is done at once, whoever has it, scripts and AI agents too. Click to have each one confirmed again."
+          : "Click to free OPC UA writes: nobody confirms them any more, for everybody who uses the bridge's token, until you click again or the bridge ends. Reading never asks.")] : [])];
     const [blocked, turn] = turnOf(s?.holder, this.mine);
     const [linkIcon, linkSays] = !s ? [unknown, "checking…"] : s.connected ? [good, "connected"] : [bad, `not connected${s.detail ? `: ${failures.short(s.detail)}` : ""}`];
     return [
@@ -168,8 +168,7 @@ class Bridge {
     const had = s && s.token !== "missing";
     return Object.assign(new vscode.TreeItem("Connect to the bridge"), { form: { id: "bridge", button: "Connect", fields: [
       { name: "address", label: "Bridge address", hint: "https://\u2026", value: this.url(), required: true },
-      { name: "user", label: "Bridge user", hint: "not needed with the bridge's token", value: s?.user || "", fill: "username" },
-      { name: "secret", label: "Password, or the bridge's token", secret: true, hint: had && s.token === "ok" ? "empty: keep the login, change only the keys" : "" },
+      { name: "secret", label: "Bridge token", secret: true, hint: had && s.token === "ok" ? "stored; empty keeps it" : "install.exe on the TIA PC shows it" },
       { name: "access_id", label: "Cloudflare Access client ID", hint: s?.access ? "stored; empty keeps it" : "only behind Cloudflare Access" },
       { name: "access_secret", label: "Cloudflare Access client secret", secret: true, hint: s?.access ? "stored; empty keeps it" : "" }] } });
   }
@@ -202,7 +201,7 @@ class BridgeProjects {
       const said = error.message.split("\n")[0];
       const rows = [Object.assign(row("Could not list the projects", "warning", "tiaScl.refreshProjects", said.slice(0, 80)), { tooltip: said })];
       // no token stored, or a wrong one: the way out is the login
-      if (/needs a token|\b401\b/.test(said)) rows.unshift(row("Log in to bridge…", "key", "tiaScl.bridgeLogin", "then refresh"));
+      if (/needs a token|\b401\b/.test(said)) rows.unshift(row("Enter the bridge's token…", "key", "tiaScl.bridgeLogin", "then refresh"));
       return rows;
     }
     const chosen = (this.current() || "").toLowerCase();
@@ -287,7 +286,7 @@ class Sections {
   noFolder() {
     const failed = failures.rows();
     const row = (label, image, command) => Object.assign(new vscode.TreeItem(label), { iconPath: new vscode.ThemeIcon(image), command: { command, title: label } });
-    return failed.length ? [...failed, row("Choose a project folder…", "folder-opened", "tiaScl.setFolder"), row("Log in to the bridge…", "key", "tiaScl.bridgeLogin"),
+    return failed.length ? [...failed, row("Choose a project folder…", "folder-opened", "tiaScl.setFolder"), row("Enter the bridge's token…", "key", "tiaScl.bridgeLogin"),
       row("Set the bridge's address…", "cloud", "tiaScl.setBridge")] : [];
   }
 }

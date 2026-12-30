@@ -73,7 +73,7 @@ async function check() {
     const project = require("../project"), folder = project.folder;
     assert.deepStrictEqual(await tree.noFolder(), []);
     failures.note("bridgeLogin", "bridge: HTTP 401 no");
-    assert.deepStrictEqual((await tree.noFolder()).map(r => r.label), ["Log In to Bridge: failed", "Choose a project folder…", "Log in to the bridge…", "Set the bridge's address…"]);
+    assert.deepStrictEqual((await tree.noFolder()).map(r => r.label), ["Enter the Bridge's Token: failed", "Choose a project folder…", "Enter the bridge's token…", "Set the bridge's address…"]);
     assert.strictEqual(project.folder, folder);
 
     // no command of the extension goes past this

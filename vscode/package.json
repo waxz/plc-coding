@@ -2,7 +2,7 @@
   "name": "tia-scl",
   "displayName": "PLC Proof",
   "description": "Write, check, test, simulate and profile PLC programs on your machine, with an AI assistant you control; then TIA Portal, the PLC and live monitoring",
-  "version": "0.66.0",
+  "version": "0.67.0",
   "publisher": "local",
   "private": true,
   "engines": {
@@ -264,19 +264,19 @@
       },
       {
         "command": "tiaScl.bridgeLogin",
-        "title": "Log In to Bridge…",
+        "title": "Enter the Bridge's Token…",
         "category": "PLC Proof",
         "icon": "$(key)"
       },
       {
         "command": "tiaScl.bridgeSwitchUser",
-        "title": "Change the Bridge's Login or Keys…",
+        "title": "Change the Bridge's Token or Keys…",
         "category": "PLC Proof",
         "icon": "$(arrow-swap)"
       },
       {
         "command": "tiaScl.bridgeLogout",
-        "title": "Log Out of the Bridge",
+        "title": "Forget the Bridge's Token",
         "category": "PLC Proof",
         "icon": "$(sign-out)"
       },
@@ -1722,7 +1722,7 @@
           "type": "string",
           "default": "",
           "scope": "machine",
-          "markdownDescription": "URL of the plc-coding bridge on the Windows PC with TIA Portal. **Empty:** TIA Portal on this machine (the editor runs on that Windows PC). **Set:** TIA Portal, PLCSIM and the network scan are those of the bridge's PC — for an editor on Linux or macOS, locally or over SSH, e.g. `https://tia-pc.example.com`; on the PC itself `http://127.0.0.1:8765` also works. Use **PLC Proof: Set Bridge URL…**, then **Log In to Bridge…** (a user name and password, or the bridge's token)."
+          "markdownDescription": "URL of the plc-coding bridge on the Windows PC with TIA Portal. **Empty:** TIA Portal on this machine (the editor runs on that Windows PC). **Set:** TIA Portal, PLCSIM and the network scan are those of the bridge's PC — for an editor on Linux or macOS, locally or over SSH, e.g. `https://tia-pc.example.com`; on the PC itself `http://127.0.0.1:8765` also works. Use **PLC Proof: Set Bridge URL…**, then **Enter the Bridge's Token…**."
         },
         "tiaScl.toolsPath": {
           "type": "string",
@@ -1921,7 +1921,7 @@
     "viewsWelcome": [
       {
         "view": "tiaScl.main",
-        "contents": "Write, check and test S7 programs here, then bring them into TIA Portal and the PLC.\n\nStart with a folder that holds the sources of one project, or an empty one to import a TIA project into.\n[Choose a Project Folder](command:tiaScl.setFolder)\nIs TIA Portal on another PC? Set the address of its bridge, then log in with your user name and password.\n[Log In to the Bridge](command:tiaScl.bridgeLogin)\n[Set the Bridge's Address](command:tiaScl.setBridge)"
+        "contents": "Write, check and test S7 programs here, then bring them into TIA Portal and the PLC.\n\nStart with a folder that holds the sources of one project, or an empty one to import a TIA project into.\n[Choose a Project Folder](command:tiaScl.setFolder)\nIs TIA Portal on another PC? Set the address of its bridge, then enter its token.\n[Enter the Bridge's Token](command:tiaScl.bridgeLogin)\n[Set the Bridge's Address](command:tiaScl.setBridge)"
       }
     ],
     "jsonValidation": [

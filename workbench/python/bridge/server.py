@@ -889,7 +889,8 @@ def main(argv=None):
     activity.record("bridge started", {}, what={"downloads": arguments.downloads, "confirm": arguments.confirm, "OPC UA writes": arguments.opcua_writes,
                                                 "remote approval": arguments.remote_approval, "token role": arguments.token_role})
     print(f"activity log: {activity.folder}; the bridge's own token has the role {arguments.token_role}", file=sys.stderr)
-    print("logins: " + (", ".join(f"{name} ({users.role_of(name)})" for name in users.names()) or "none yet; add one with scripts\\bridge-user.ps1 add <name>"), file=sys.stderr)
+    if users.names():
+        print("logins: " + ", ".join(f"{name} ({users.role_of(name)})" for name in users.names()), file=sys.stderr)
     bridge = Bridge(tia_starter(arguments.exe, arguments.root, downloads=arguments.downloads), token,
                     arguments.idle, plc=plc, downloads=arguments.downloads, users=users, activity=activity, token_role=arguments.token_role,
                     roots=[r.strip() for r in arguments.root.split(";") if r.strip()])

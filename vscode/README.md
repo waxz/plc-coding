@@ -56,37 +56,26 @@ An extension that was built with a [login server](../login-server/README.md) nee
 
 A build without a login server needs none of this, and says **No login needed**.
 
-## Log in to the bridge (the token)
+## The bridge's token
 
-This is the login at the bridge. The extension's own login is [Activation](#activation).
+The bridge asks for its token, and for nothing else: it has no user names or passwords. The name in its log and in its confirmations is that of your PLC Proof account ([Activation](#activation)).
 
-Only when `tiaScl.bridge` is set ([which to use](#where-tia-portal-runs-on-this-machine-or-through-the-bridge)); with it empty, no login is needed. Log in once for each bridge URL, on the machine where the editor's extension runs.
+Only when `tiaScl.bridge` is set ([which to use](#where-tia-portal-runs-on-this-machine-or-through-the-bridge)); with it empty, no token is needed. Enter it once for each bridge URL, on the machine where the editor's extension runs.
 
-1. **Set the URL:** **PLC Proof: Set Bridge URL…**, for example `http://localhost:8765` on the TIA PC itself.
-2. **Add yourself as a user,** once, on the TIA PC, from the repository root. It asks for a password of at least 10 characters; the bridge needs no restart:
+1. **Get the token:** on the TIA PC, start `install.exe` of the bridge package and click **Copy** beside the token. Or copy it to the clipboard with:
 
    ```powershell
-   .\scripts\bridge-user.ps1 add anna engineer
+   Get-Content $env:LOCALAPPDATA\plc-coding\bridge.token | Set-Clipboard
    ```
 
-3. **Log in:** without a project folder open, click **Log In to the Bridge** on the side bar's start page. With one, open **TIA PC** in the **TIA Portal** stage of the side bar and fill in the form: the bridge's address, your bridge user and the password. All of it stays on this machine. The password is not stored: this machine keeps a login, which ends after 30 days without use, with a new password, or when you log out (in the same place).
+2. **Enter it:** open **TIA PC** in the **TIA Portal** stage of the side bar, and fill in the bridge's address (`http://localhost:8765` on the TIA PC itself) and the token. Without a project folder open, click **Enter the Bridge's Token** on the side bar's start page.
 
-**Behind Cloudflare Access,** fill in the client ID and secret of its service token in the same form. An empty field keeps what is stored.
-
-**With the bridge's token instead** (for programs, or without users): `build-windows.ps1` showed it once. On the TIA PC, this copies it to the clipboard:
-
-```powershell
-Get-Content $env:LOCALAPPDATA\plc-coding\bridge.token | Set-Clipboard
-```
-
-Leave the user empty in the form and paste the token as the password. Or run **PLC Proof: Log In to the Bridge…**, choose **Bridge token…**, and paste it in the terminal (the input stays hidden; right-click if Ctrl+V does nothing). At the two **CF Access** prompts press Enter, unless the bridge is behind Cloudflare Access.
+**Behind Cloudflare Access,** fill in the client ID and secret of its service token in the same form. An empty field keeps what is stored. All of it stays on this machine.
 
 The same from a terminal, in `workbench/python` (`py` on Windows, `python3` elsewhere):
 
 ```
-python -m bridge login  http://localhost:8765 --user anna     # asks for the password
-python -m bridge logout http://localhost:8765
-python -m bridge login  http://localhost:8765                 # the token: store or replace the secrets
+python -m bridge login  http://localhost:8765                 # store or replace the token and the keys
 python -m bridge check  http://localhost:8765                 # test them, and see who has the turn
 python -m bridge forget http://localhost:8765                 # remove them
 ```
@@ -94,19 +83,18 @@ python -m bridge forget http://localhost:8765                 # remove them
 | Where the token is | |
 |---|---|
 | On the TIA PC, the bridge's own | `%LOCALAPPDATA%\plc-coding\bridge.token` |
-| Stored by the login, Windows | `%APPDATA%\plc-coding\credentials.json` |
-| Stored by the login, Linux and macOS | `~/.config/plc-coding/credentials.json` (mode 600) |
+| Stored for the editor, Windows | `%APPDATA%\plc-coding\credentials.json` |
+| Stored for the editor, Linux and macOS | `~/.config/plc-coding/credentials.json` (mode 600) |
 | Instead of the file | the environment variable `PLC_BRIDGE_TOKEN` (it wins over the file) |
 
 - **On the TIA PC itself** use the local address, not the tunnel's: it is the faster one. With versions before 0.60, write `127.0.0.1`: at `localhost` Windows waited two seconds for each request.
-- `localhost` and `127.0.0.1` count as two bridges: log in with the URL the setting has.
-- **Who may log in,** on the TIA PC: `.\scripts\bridge-user.ps1 list`, `… role <name> <role>`, `… add <name>` again for a new password, `… remove <name>`. A new role counts from the next request on; a new password or a removal ends that user's logins. After 5 wrong passwords the bridge refuses that name for 30 s, then longer each time.
-- **A new token** (the old one stops working when the bridge restarts): `.\workbench\build-windows.ps1 -SkipTests -RotateToken`, restart the bridge, log in again.
+- `localhost` and `127.0.0.1` count as two bridges: enter the token for the URL the setting has.
+- **A new token** (the old one stops working when the bridge restarts): `.\workbench\build-windows.ps1 -SkipTests -RotateToken`, or **New** in `install.exe`; then restart the bridge and enter the new one in every editor.
 - Keep the token out of the repository, chats and shared shell histories.
 
 ### Who may do what
 
-The bridge checks this for every request, whatever the editor, a script or an AI assistant sends:
+The bridge's token has one role, for everybody who uses it: commissioner, or what `-TokenRole` says when the bridge starts. The bridge checks it for every request, whatever the editor, a script or an AI assistant sends:
 
 | | viewer | engineer | commissioner |
 |---|---|---|---|
@@ -117,8 +105,8 @@ The bridge checks this for every request, whatever the editor, a script or an AI
 | Confirm from the editor, where the bridge allows that | no | for simulators | yes |
 | See the activity log | no | yes | yes |
 
-- A role is what a user may ask for. The confirmation by a person comes after it and stays as it is; the window on the TIA PC now says who asks.
-- **The bridge's token** names no person and has the role commissioner, so that existing scripts go on. To make everybody who changes something log in, start the bridge with `-TokenRole viewer`.
+- A role is what may be asked for. The confirmation by a person comes after it and stays as it is; the window on the TIA PC now says who asks.
+- The name of your PLC Proof account beside it says who asked. The bridge can't check that name: whoever has the token can do what its role allows.
 - Whoever sits at the TIA PC with that Windows account can change the users and the log's files: the roles are for what comes over the bridge.
 
 ### Who did what
@@ -448,7 +436,7 @@ The choice is the one the SCL editors and the ladder view have for this PLC: cha
 - **A PLC has only a few OPC UA sessions.** Each open Monitor page takes one, and so do the editors of a PLC together; closing or switching gives it back. If the PLC says none is free, close other clients.
 - **Variables that are not in the PLC** are named above the table with the reason: the last download failed, or the files are newer. **Deploy…** loads them.
 - **Writing to a PLC** works through the bridge as on the simulation: type a **Modify value** and press Enter, or tick several and choose **Modify selected now**, which is one request with one confirmation. The row says that it waits; the values go on meanwhile. The role decides who may (an engineer for PLCSIM, a commissioner for a real PLC), and it is in the activity log. **Allow writes for 10 minutes** on the confirmation covers this page. A viewer's inputs stay locked, as do those of an OPC UA server read directly. The AI assistant can write to the simulation only.
-- **OPC UA writes without a confirmation:** **TIA PC** → **OPC UA writes** in the side bar frees them for your bridge login. Nobody is asked, neither for the switch nor for a write. It lasts until you switch it off or the bridge ends; `-OpcUaWrites auto` at the bridge does it for everybody, for good. It counts for every program with that login, so also for scripts and AI agents that can use it. Your role still decides which PLCs, each write is in the activity log, and downloads and S7 writes are confirmed as before. Reading never asks.
+- **OPC UA writes without a confirmation:** **TIA PC** → **OPC UA writes** in the side bar frees them for the bridge's token, so for everybody who uses it. Nobody is asked, neither for the switch nor for a write. It lasts until you switch it off or the bridge ends; `-OpcUaWrites auto` at the bridge does it for everybody, for good. That includes scripts and AI agents that can use the token. The role still decides which PLCs, each write is in the activity log, and downloads and S7 writes are confirmed as before. Reading never asks.
 - **⇄ 45 ms** in the top bar is the round trip: from asking for the values to having them, over the bridge too. Green is under 0.2 s, yellow under 1 s; the tooltip has the range of the last 20.
 - **Trends** have the time of day below, and the y axis fits what is visible. Zoom or drag to look at a part: it stays there until **Back to live** or a double-click. **Clear** forgets what was recorded for this trend.
 - It needs the `asyncua` package in the Python the extension runs: `python -m pip install asyncua` (Windows; `python3` elsewhere). The same is needed to start a simulation.
@@ -655,7 +643,7 @@ The **TIA PC** row of the **TIA Portal** stage shows which applies; open it and 
 | **Connection** | the bridge answers | it doesn't (not running, tunnel down) | still checking |
 | **TIA turn** | | | another program has it |
 
-**Bridge login** is green with the user and the role, or "with the bridge's token"; red when nobody is logged in or the bridge refuses the login; yellow when the bridge can't be asked. **Change the login or the keys…** opens the form again. With the password left empty, **Connect** keeps the login and changes only the keys; with the bridge's token there, the user name is not used. **One bridge login for this machine:** every editor and program of yours here uses the same one, so changing it in one editor changes it in the others within 10 seconds. The login it replaces ends.
+**Bridge token** is green with its role when the bridge accepts it; red when it is missing or refused; yellow when the bridge can't be asked. **Change the token or the keys…** opens the form again; a field left empty keeps what is stored. **One token for this machine:** every editor and program of yours here uses the same one, so changing it in one editor changes it in the others within 10 seconds.
 
 **TIA turn** says who has the turn at TIA Portal, which serves one program at a time: *free*, *this window*, or the program, such as `PLC Proof 0.46.0 #3fa1c2 on TIA-PC (bridge-test), user anna` or `python plcc push #81b0aa on LAPTOP`. The number after `#` is one editor window, or one run of a Python program. While another has it, the **TIA PC** row says "in use by …"; compile, push and the like then fail with the same words. The projects, the simulators, the network scan and the PLC's state and values can still be read.
 
@@ -668,8 +656,8 @@ The **TIA PC** row of the **TIA Portal** stage shows which applies; open it and 
 
 Click **Connection** or **TIA turn** to check, and to see when an unused turn ends. Or run these from the command palette:
 - **PLC Proof: Set Bridge URL…:** empty means TIA Portal on this machine. A window reload applies the change.
-- **PLC Proof: Log In to Bridge…:** with a user name and password, or with the token. For the token it opens a terminal running `python -m bridge login <url>`, closing the one an earlier click opened (so don't start the bridge in it). What is kept goes to a credentials file ([where](#log-in-to-the-bridge-the-token)).
-- **PLC Proof: Check Bridge Connection:** a message says whether the bridge answers, who is logged in, and who has the turn. `python -m bridge check <url>` in a terminal says more, about Cloudflare Access and the tunnel.
+- **PLC Proof: Enter the Bridge's Token…:** asks for the token alone. It goes to a credentials file ([where](#the-bridges-token)).
+- **PLC Proof: Check Bridge Connection:** a message says whether the bridge answers, whether it accepts the token, and who has the turn. `python -m bridge check <url>` in a terminal says more, about Cloudflare Access and the tunnel.
 
 Through the bridge, every button works on the PC:
 
@@ -687,7 +675,7 @@ Through the bridge, every button works on the PC:
 **The sidebar, through the bridge:**
 - **Online:** RUN or STOP, read every few seconds without disturbing anything; whether the target is a simulator or a real PLC; the last download. **Bridge** says how confirmations work.
 - **Projects on TIA PC:** the projects under the bridge's folders. A click opens one, and the current one is marked.
-- **Confirmations:** when a download or write to a real PLC waits for a person, and the bridge allows answers from the editor (`-RemoteApproval totp` or `open`), the extension shows the same details as the PC's window, on a page. In `totp` mode it has a field for the 6-digit code from your authenticator app. The bridge sends it only to the editor window that asked. Other windows and other users don't get it, nor do older versions of the extension; a script's is shown in all windows of its user. The TIA PC's screen always shows it. An editor where nobody is logged in to PLC Proof asks nothing. It names your PLC Proof account, and beside it the **bridge login**, which is the one that proves the right to do it: two different logins.
+- **Confirmations:** when a download or write to a real PLC waits for a person, and the bridge allows answers from the editor (`-RemoteApproval totp` or `open`), the extension shows the same details as the PC's window, on a page. In `totp` mode it has a field for the 6-digit code from your authenticator app. The bridge sends it only to the editor window that asked. Other windows don't get it, nor do older versions of the extension; a script's is shown in all windows that use the token. The TIA PC's screen always shows it. An editor where nobody is logged in to PLC Proof asks nothing. It names your PLC Proof account and the role of the bridge's token.
 
 **PLC settings in the project** (right-click the PLC's node, or the project under **TIA Portal**):
 - **Enable PUT/GET** and **Enable OPC UA server:** one click each, after a dialog that says what it means. PUT/GET lets anyone on the network read and write the PLC over S7 without a login. OPC UA also chooses the runtime licence the hardware compile asks for.

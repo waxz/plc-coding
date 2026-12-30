@@ -98,42 +98,22 @@ def sign_in(url, user, password, access=None):
     return said["user"]
 
 
-def _is_token(url, secret, access):
-    """Whether the bridge takes this as its own token. ValueError when it cannot be asked."""
-    try:
-        said = _ask(url, "/v1/health", {**_with(headers_for(url, token=False), access), "Authorization": f"Bearer {secret}"})
-    except ValueError as error:
-        if str(error) == "missing or wrong token":
-            return False
-        raise
-    return not said.get("user")
-
-
-def connect(url, user="", secret="", access_id="", access_secret=""):
-    """What the editor's form says: a user and a password, or the bridge's token, and the Cloudflare Access keys.
-    The name alone decides nothing: without a secret it stands for the login that is stored, and beside the bridge's
-    token it is not used. Nothing is kept unless the bridge takes it. Returns {"user"}."""
-    user = user.strip()
+def connect(url, secret="", access_id="", access_secret=""):
+    """What the editor's form says: the bridge's token and the Cloudflare Access keys; what is empty stays as it is stored.
+    Nothing is kept unless the bridge takes it. Returns {"user"}: "" with the bridge's token."""
     access = {"cf_access_client_id": access_id.strip(), "cf_access_client_secret": access_secret.strip()}
-    secret = secret if user else secret.strip()
-    if not all(v.isascii() and v.isprintable() for v in [*access.values(), "" if user else secret]):
+    secret = secret.strip()
+    if not all(v.isascii() and v.isprintable() for v in [*access.values(), secret]):
         raise ValueError("a token or key holds a character that none has: copy it again")
-    if user and secret:
-        if not re.fullmatch(r"[!-~]{32,}", secret.strip()) or not _is_token(url, secret.strip(), access):  # no bridge's token is shorter
-            return {"user": sign_in(url, user, secret, access)}
-        secret = secret.strip()
-    elif user and credentials.user(url).lower() != user.lower():
-        raise ValueError(f"type the password of {user}, or the bridge's token")
     before, headers = _login_of(url), _with(headers_for(url), access)
     if secret:
         headers["Authorization"] = f"Bearer {secret}"
     if "Authorization" not in headers:
-        raise ValueError("type a user and the password, or the bridge's token")
+        raise ValueError("type the bridge's token")
     try:
         _ask(url, "/v1/health", headers)
     except ValueError as error:
-        why = "the bridge refuses this token" if secret or not user else f"the login of {user} has ended: type the password"
-        raise ValueError(why if str(error) == "missing or wrong token" else str(error)) from None
+        raise ValueError("the bridge refuses this token" if str(error) == "missing or wrong token" else str(error)) from None
     credentials.save(url, {**access, "bridge_token": secret} if secret else access)
     if secret:
         _end(url, before)
@@ -141,10 +121,10 @@ def connect(url, user="", secret="", access_id="", access_secret=""):
 
 
 def sign_out(url):
-    """Ends the login at the bridge and forgets it here; the Cloudflare Access secrets stay. False: there was none."""
-    if not credentials.user(url):
+    """Forgets the token here, and ends a user's login at the bridge; the Cloudflare Access secrets stay. False: there was none."""
+    if not credentials.load(url)["bridge_token"]:
         return False
-    _end(url, headers_for(url))  # here it is gone in any case
+    _end(url, _login_of(url))  # here it is gone in any case
     kept = {k: v for k, v in credentials.load(url).items() if k != "bridge_token" and v}
     credentials.forget(url)
     if kept:

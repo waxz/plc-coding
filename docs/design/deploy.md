@@ -123,7 +123,6 @@ python -m plcc pull ~/plc/line1 --project 'C:\Projects\Line1\Line1.ap21' --via h
   - the Access service token's client id (ending in `.access`) and secret (from C, step 3).
 
   It saves them to `~/.config/plc-coding/credentials.json` with mode 600, one entry per bridge, and then runs the health check. Run it in a terminal of your own: it refuses to run without one, so the secrets do not pass through an AI assistant or a log.
-- **Users instead of the shared token:** `.\scripts\bridge-user.ps1 add <name> <role>` on the PC, then `python -m bridge login <url> --user <name>` on the client, after the login above has stored the Access secrets. The PC keeps a scrypt hash of the password (`%LOCALAPPDATA%\plc-coding\bridge.users.json`); the client keeps a login that ends after 30 days without use. The bridge checks the user's role for every request ([roles](https://github.com/waxz/plc-coding/blob/main/vscode/README.md#who-may-do-what)) and logs who did what ([activity](https://github.com/waxz/plc-coding/blob/main/vscode/README.md#who-did-what)). `-TokenRole viewer` keeps the shared token from changing anything.
 - **`python -m bridge check <url>`** repeats the check, and names what fails: bridge token, Access service token, or tunnel/bridge down. **`python -m bridge forget <url>`** removes the entry.
 - **The client reads the file** whenever `PLC_BRIDGE_TOKEN`, `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` are not set; those variables win when they are. A credentials file that others can read is refused.
 - **Never in the repository** or a shared shell history; keep a copy in a password manager.
@@ -207,7 +206,6 @@ The web monitor shows trends while tests run.
 |---|---|
 | Update | `git pull`, then `.\build-windows.ps1`; restart the bridge. `tia.exe` stays identical, so no new approval |
 | Rotate the bridge token | `.\build-windows.ps1 -SkipTests -RotateToken` (prints the new token once), restart the bridge, then on each client `python -m bridge login <url>` with the new token. An upgrade from an older version **moves** the old token rather than replacing it: rotate after upgrading if the old one may have leaked |
-| Who may log in with a password | `.\scripts\bridge-user.ps1 list`, `role <name> <role>`, `add <name>` (again for a new password), `remove <name>`; the last two end that user's logins. No restart |
 | Rotate the Access service token | dashboard: create a new one, update the policy and the clients, then revoke the old one |
 | See who did what | `python -m bridge activity <url>`, or **Activity** in the editor; on the PC `py -m bridge.activity verify` |
 | See who connected | Cloudflare dashboard → Zero Trust → Logs → Access; the bridge's console shows each request |

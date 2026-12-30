@@ -17,15 +17,15 @@ async function check() {
   const fake = spawn(python, [path.join(process.env.SCL_TEST_TOOLS || require("./installed.json").tools, "python", "fake_bridge.py")], { stdio: ["pipe", "pipe", "ignore"] });
   const settings = () => vscode.workspace.getConfiguration("tiaScl");
   try {
-    const { url, home } = JSON.parse(await new Promise((done, no) => { fake.stdout.once("data", d => done(String(d))); fake.on("exit", () => no(new Error("no stand-in"))); }));
+    const { url, token, home } = JSON.parse(await new Promise((done, no) => { fake.stdout.once("data", d => done(String(d))); fake.on("exit", () => no(new Error("no stand-in"))); }));
     delete process.env.PLC_BRIDGE_TOKEN;
     process.env.PLC_CODING_CREDENTIALS = path.join(home, "cfg", "credentials.json");
     assert.ok(!vscode.workspace.workspaceFolders, "this test needs a window without a folder");
     const extension = vscode.extensions.all.find(e => e.packageJSON.contributes?.commands?.some(c => c.command === "tiaScl.setFolder"));
     assert.ok(fs.existsSync(path.join(extension.extensionPath, "installed.json")), "not the packaged extension");
-    const said = [], inputs = [url, "anna", "only for the test"];
+    const said = [], inputs = [url, token];
     w.showErrorMessage = w.showWarningMessage = w.showInformationMessage = async text => { said.push(text); };
-    w.showQuickPick = async items => (await items).find(i => ["bridge", "user"].includes(i.id));
+    w.showQuickPick = async items => (await items).find(i => i.id === "bridge");
     w.showInputBox = async () => inputs.shift();
     w.showOpenDialog = async () => [vscode.Uri.file(root)];
     let tree;
@@ -42,7 +42,7 @@ async function check() {
 
     assert.deepStrictEqual(await tree.getChildren(), []);  // the start page
     await vscode.commands.executeCommand("tiaScl.bridgeLogin");  // no address yet: it asks for that first
-    assert.ok(said.includes(`Logged in to ${url} as anna.`), said.join("\n"));
+    assert.ok(said.includes(`Connected to ${url}.`), said.join("\n"));
     assert.strictEqual(await vscode.commands.executeCommand("tiaScl.setFolder"), root);
     assert.deepStrictEqual((await tree.getChildren()).map(s => s.id), ["user", "project", "verify", "tia", "plc"]);
     return "PASSED";

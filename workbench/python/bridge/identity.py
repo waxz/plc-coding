@@ -66,13 +66,13 @@ def describe(who):
     text += f" #{who['id']}" if who.get("id") else ""
     text += f" on {who['host']}" if who.get("host") else ""
     text += f" ({who['folder']})" if who.get("folder") else ""
-    return text + (f", user {who.get('account') or who['user']}" if who.get("user") else "")
+    return text + (f", user {who.get('account') or who['user']}" if who.get("account") or who.get("user") else "")
 
 
 def person(who, role=""):
     """'anna (bridge login line1, commissioner)': the account the editor names, with the login that proves it; the login
     alone when they are the same or there is no account."""
     user, account = who.get("user") or "the bridge token", who.get("account")
-    login = f"bridge login {user}" if account and account != user else ""
+    login = "" if not who.get("user") else f"bridge login {user}" if account and account != user else ""
     inside = ", ".join(x for x in (login, role) if x)
     return (account or user) + (f" ({inside})" if inside else "")

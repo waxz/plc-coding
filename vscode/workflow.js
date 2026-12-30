@@ -144,14 +144,14 @@ function stages(deps) {
     const state = link.state, login = state && ["missing", "wrong"].includes(state.token);
     const [blocked, turn] = turnOf(state?.holder, link.mine);
     const rows = [url ? row("TIA PC", !state ? "sync" : login || !state.connected ? "bad" : blocked ? "warn" : "ok",
-      !state ? "checking…" : login ? "log in below" : !state.connected ? "not connected" : blocked ? `in use by ${turn}` : "connected",
+      !state ? "checking…" : login ? "enter the token below" : !state.connected ? "not connected" : blocked ? `in use by ${turn}` : "connected",
       login ? undefined : "tiaScl.bridgeCheck",
       { id: "tia:pc", collapsibleState: state && (login || link.switching || !state.connected) ? OPEN : CLOSED,
         tooltip: blocked ? `Connected; TIA Portal is in use by ${turn}` : "Where TIA Portal runs, and who has the turn",
         children: async () => of(link, link.getChildren()) })
       : row(process.platform === "win32" ? "On this machine" : "Connect to the TIA PC…", "vm", process.platform === "win32" ? "or set a bridge…" : "needs a bridge", undefined,
         { id: "tia:pc", collapsibleState: process.platform === "win32" ? CLOSED : OPEN, children: async () => of(link, link.getChildren()),
-          tooltip: "TIA Portal on another PC? Fill in the address of the bridge that runs there, and your login." })];
+          tooltip: "TIA Portal on another PC? Fill in the address of the bridge that runs there, and its token." })];
     rows.push(row(file ? path.win32.basename(file) : "Select a TIA project…", "server-environment", file ? "" : "to sync with", "tiaScl.selectProject",
       { tooltip: file, contextValue: file ? "tiaProject" : undefined }));
     if (url) rows.push(row("Projects on the TIA PC", "list-tree", "", undefined, { id: "tia:projects", contextValue: "projectsSection",
@@ -166,7 +166,7 @@ function stages(deps) {
       row("Project viewer", "window", "devices, hardware, code", "tiaScl.openViewer")];
   }, () => {
     const login = ["missing", "wrong"].includes(link.state?.token);
-    if (deps.bridgeUrl() && link.state && (login || !link.state.connected)) return { mark: "bad", text: login ? "log in" : "not connected" };
+    if (deps.bridgeUrl() && link.state && (login || !link.state.connected)) return { mark: "bad", text: login ? "enter the token" : "not connected" };
     if (!deps.bridgeUrl() && process.platform !== "win32") return { text: "not connected" };
     if (!deps.projectFile()) return { text: "no project selected" };
     return deps.chain.waiting ? { mark: "warn", text: `${deps.chain.waiting} to push` } : { mark: results.mark("compile"), text: "" };

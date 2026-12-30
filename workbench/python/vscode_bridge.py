@@ -3,7 +3,7 @@
     python -I vscode_bridge.py lsp
     python -I vscode_bridge.py interfaces                       (network adapters of this PC)
     python -I vscode_bridge.py bridge-status                    (token set? bridge answering? who has the turn?; with PLC_BRIDGE_URL)
-    python -I vscode_bridge.py bridge-login --user NAME         (its password as one line on stdin; keeps the login, not the password)
+    python -I vscode_bridge.py bridge-login --url URL           (the bridge's token and the Cloudflare Access keys, as one line of JSON on stdin)
     python -I vscode_bridge.py bridge-logout
     python -I vscode_bridge.py bridge-activity                  (who did what, and whether that log is intact)
     python -I vscode_bridge.py projects                         (TIA projects on the bridge's PC; with PLC_BRIDGE_URL)
@@ -986,9 +986,9 @@ def main(argv):
     if arguments.command in ("bridge-login", "bridge-logout", "bridge-activity"):
         from bridge import __main__ as client
         url = os.environ.get("PLC_BRIDGE_URL", "")
-        def signed_in():  # {"user", "secret", "access_id", "access_secret"} as one line of standard input
+        def signed_in():  # {"secret", "access_id", "access_secret"} as one line of standard input
             said = json.loads(sys.stdin.buffer.readline().decode("utf-8"))
-            return client.connect(arguments.url, **{k: said.get(k) or "" for k in ("user", "secret", "access_id", "access_secret")})
+            return client.connect(arguments.url, **{k: said.get(k) or "" for k in ("secret", "access_id", "access_secret")})
         try:
             emit(result={"ended": client.sign_out(url)} if arguments.command == "bridge-logout" else
                  client.activity(url) if arguments.command == "bridge-activity" else signed_in())

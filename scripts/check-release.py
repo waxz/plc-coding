@@ -49,7 +49,7 @@ def bridge(file, place):
     with zipfile.ZipFile(file) as packed:
         packed.extractall(place)
     home = place / "plc-proof-bridge"
-    for name in ("install-bridge.cmd", "start-bridge.cmd", "bridge-user.cmd", "install-bridge.ps1", "scripts/start-bridge.ps1", "scripts/bridge-user.ps1", "workbench/build-windows.ps1", "workbench/OpennessCli.csproj"):
+    for name in ("install-bridge.cmd", "start-bridge.cmd", "install-bridge.ps1", "scripts/start-bridge.ps1", "workbench/build-windows.ps1", "workbench/OpennessCli.csproj"):
         assert (home / name).is_file(), name
     assert "--token-file" in run("-m", "bridge.server", "--help", cwd=home / "workbench" / "python")
     if os.name == "nt":
@@ -62,8 +62,6 @@ def bridge(file, place):
         started = start("cmd", "/c", "install-bridge.cmd", "-TiaVersion", "20")  # an option reaches the script
         said = " ".join((started.stdout + started.stderr).split())
         assert started.returncode and "TIA Portal V20 is not installed" in said, started  # it ran, and this PC has no TIA Portal
-        users = start("cmd", "/c", "bridge-user.cmd", "list")
-        assert "digitally signed" not in " ".join((users.stdout + users.stderr).split()), users
     print(f"{file.name}: complete, and its server starts")
 
 

@@ -241,43 +241,41 @@ async function setBridge() {
   await vscode.workspace.getConfiguration("tiaScl").update("bridge", value.trim().replace(/\/$/, ""), vscode.ConfigurationTarget.Global);
 }
 
-// A user name and its password, or the bridge's own token. The password goes to Python on its standard input, and
-// from there to the bridge: it is on no command line, in no log and in no file.
+// The bridge's token is all it takes: who asks is told by the name of the PLC Proof account, which goes with every request.
 async function bridgeLogin() {
   if (!bridgeUrl()) await setBridge();
   const url = bridgeUrl();
-  if (!url) return;
-  const now = await bridge(["bridge-status"], () => {}).catch(() => ({}));
-  const ways = [{ id: "user", label: "$(account) User name and password", detail: "a user added on the TIA PC: .\\scripts\\bridge-user.ps1 add <name>" },
-    { id: "token", label: "$(key) Bridge token…", detail: "in a terminal; also for the Cloudflare Access secrets, needed once behind Cloudflare" },
-    ...(now.user ? [{ id: "out", label: `$(sign-out) Log out ${now.user}`, detail: "this machine then needs a new login" }] : [])];
-  const way = await vscode.window.showQuickPick(ways, { title: `Log in to ${url}`, placeHolder: now.user ? `logged in as ${now.user}` : undefined });
-  if (!way) return;
-  if (way.id === "token") return tokenLogin(url);
-  if (way.id === "out") {
-    await bridge(["bridge-logout"], () => {});
-    vscode.window.showInformationMessage(`${now.user} is logged out of ${url}.`);
-  } else if (!await passwordLogin(url, now.user)) return;
+  if (!url || !await mayGoPlain(url)) return;
+  for (let wrong = ""; ;) {
+    const token = (await vscode.window.showInputBox({ title: `Connect to ${url}`, password: true, ignoreFocusOut: true,
+      prompt: `${wrong}Paste the bridge's token. On the TIA PC, install.exe shows it. Every editor of yours on this machine then uses it.` }))?.trim();
+    if (!token) return;
+    try { await signIn(url, token); break; } catch (error) {
+      if (!/refuses this token|copy it again/.test(error.message)) throw error;
+      wrong = "The bridge refuses this token. ";
+    }
+  }
+  vscode.window.showInformationMessage(`Connected to ${url}.`);
   vscode.commands.executeCommand("tiaScl.refreshBridge");
   vscode.commands.executeCommand("tiaScl.refreshProjects");
 }
 
-// One login at the bridge. secret: the user's password, or without a user the bridge's token; access: the Cloudflare
-// Access keys, when they change. On its standard input, as above.
-const signIn = (url, user, secret, access = {}) => bridge(["bridge-login", "--url", url], () => {}, JSON.stringify({ user, secret, ...access }));
-let userChanged = () => {}, connecting = false;  // what to start anew with another login; the form is setting the address
+// The bridge's token and the Cloudflare Access keys, those that change. They go to Python on its standard input, and are
+// kept when the bridge takes them: they are on no command line and in no log.
+const signIn = (url, secret, access = {}) => bridge(["bridge-login", "--url", url], () => {}, JSON.stringify({ secret, ...access }));
+let userChanged = () => {}, connecting = false;  // what to start anew with another token; the form is setting the address
 async function mayGoPlain(url) {
   const plain = /^http:/i.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(url);
-  return !plain || await vscode.window.showWarningMessage("Send the password unencrypted?", { modal: true,
-    detail: `${url} is not HTTPS: whoever can listen on the network between here and the bridge can read the password.` }, "Send anyway") === "Send anyway";
+  return !plain || await vscode.window.showWarningMessage("Send the token unencrypted?", { modal: true,
+    detail: `${url} is not HTTPS: whoever can listen on the network between here and the bridge can read the token.` }, "Send anyway") === "Send anyway";
 }
 // the form in the side bar's TIA stage
-async function bridgeForm(link, { address, user, secret, access_id, access_secret }) {
+async function bridgeForm(link, { address, secret, access_id, access_secret }) {
   const url = (/^https?:\/\/[^\s/]+(?=\/?$)/i.exec(address) || [])[0];
   if (!url) return { failed: "The bridge's address starts with https:// (or http://) and has no path." };
   if (!await mayGoPlain(url)) return { failed: "Not connected: nothing was sent." };
-  try { await signIn(url, user, secret, { access_id, access_secret }); }
-  catch (error) { return { failed: /^wrong user name or password/.test(error.message) ? "Wrong user name or password." : error.message }; }
+  try { await signIn(url, secret, { access_id, access_secret }); }
+  catch (error) { return { failed: error.message }; }
   connecting = true;
   try { if (url !== bridgeUrl()) await vscode.workspace.getConfiguration("tiaScl").update("bridge", url, vscode.ConfigurationTarget.Global); }
   finally { connecting = false; }
@@ -287,40 +285,6 @@ async function bridgeForm(link, { address, user, secret, access_id, access_secre
   link.changed.fire();
   vscode.commands.executeCommand("tiaScl.refreshProjects");
   return {};
-}
-
-async function passwordLogin(url, before) {
-  if (!await mayGoPlain(url)) return false;
-  let user = await vscode.window.showInputBox({ title: `Log in to ${url}`, prompt: "User name", value: before || "", ignoreFocusOut: true });
-  user = user?.trim();
-  if (!user) return false;
-  for (let wrong = ""; ;) {
-    const password = await vscode.window.showInputBox({ title: `Log in to ${url}`, password: true, ignoreFocusOut: true,
-      prompt: `${wrong ? `${wrong}. ` : ""}Password of ${user}. It is not stored; this machine keeps a login that ends after 30 days without use.` });
-    if (!password) return false;
-    try {
-      const found = await signIn(url, user, password);
-      vscode.window.showInformationMessage(`Logged in to ${url} as ${found.user}.`);
-      return true;
-    } catch (error) {
-      if (!/^wrong user name or password/.test(error.message)) throw error;
-      wrong = "Wrong user name or password";
-    }
-  }
-}
-
-// One terminal for the token, however often it is asked for. The one before is closed, not typed into: it may
-// still wait at a hidden prompt, which would take the new command for the token.
-function tokenLogin(url) {
-  const { folder, python } = tools();
-  for (const old of vscode.window.terminals) if (old.name.startsWith("plc-coding bridge")) old.dispose();
-  // PowerShell runs a quoted program only after "&" (cmd does not know "&" there): on Windows, ask for PowerShell
-  const windows = process.platform === "win32";
-  const terminal = vscode.window.createTerminal(
-    { name: "plc-coding bridge login", cwd: path.join(folder, "python"), shellPath: windows ? "powershell.exe" : undefined });
-  terminal.show();
-  // typed in a terminal: the secrets go from the person to the credentials file, not through the editor
-  terminal.sendText(`${windows ? "& " : ""}"${python}" -m bridge login ${url}`);
 }
 
 // the answer as a message: no terminal for a question with a short answer
@@ -334,8 +298,8 @@ async function bridgeCheck() {
     return { failed: error.message };
   }
   vscode.commands.executeCommand("tiaScl.refreshBridge");
-  const token = { ok: found.user ? `logged in as ${found.user}${found.role ? ` (${found.role})` : ""}` : "the token is accepted", missing: "not logged in",
-    wrong: "the bridge refuses the login: it has ended, or the token was changed", untested: "the login is not tested" }[found.token];
+  const token = { ok: `the token is accepted${found.role ? ` (${found.role})` : ""}`, missing: "its token is missing here",
+    wrong: "the bridge refuses the token: it was changed on the TIA PC", untested: "the token is not tested" }[found.token];
   if (found.connected && found.token === "ok") {
     const { holder } = found;
     const turn = holder === undefined ? "" : !holder ? " TIA Portal's turn is free." : ` TIA Portal's turn: ${turnOf(holder, WINDOW)[1]}` +
@@ -343,7 +307,7 @@ async function bridgeCheck() {
     return vscode.window.showInformationMessage(`Bridge ${url}: connected, ${token}.${turn}`);
   }
   const what = found.connected ? `connected, but ${token}` : `not connected (${found.detail}); ${token}`;
-  const action = found.connected ? "Log In to Bridge…" : undefined;
+  const action = found.connected ? "Enter the Token…" : undefined;
   const choice = await vscode.window.showWarningMessage(`Bridge ${url}: ${what}.`, ...(action ? [action] : []));
   if (choice) bridgeLogin();
 }
@@ -1884,7 +1848,7 @@ function activate(context) {
       // the helper processes got the bridge URL when they started
       const choice = await vscode.window.showInformationMessage(
         bridgeUrl() ? `PLC Proof now works through the bridge at ${bridgeUrl()}.` : "PLC Proof now uses TIA Portal on this machine.",
-        "Reload Window", bridgeUrl() ? "Log In to Bridge…" : undefined);
+        "Reload Window", bridgeUrl() ? "Enter the Token…" : undefined);
       if (choice === "Reload Window") vscode.commands.executeCommand("workbench.action.reloadWindow");
       else if (choice) vscode.commands.executeCommand("tiaScl.bridgeLogin");
     }));

@@ -17,7 +17,7 @@ const STAGES = [
   [/^(bridge|setBridge|compare|compile|pull|push|open(Viewer|Tags|Watch|Trends|Project)|enable|selectProject|refreshProjects|release|buildProject|stage|resolve|fromViewer|plc(Compare|Compile|Pull|Push|PutGet|OpcUa))/, "tia"]];
 const stageOf = name => STAGES.find(([names]) => names.test(name))?.[1] || "project";
 
-const LOGIN = { label: "Log in to the bridge…", icon: "key", command: "tiaScl.bridgeLogin" };
+const LOGIN = { label: "Enter the bridge's token…", icon: "key", command: "tiaScl.bridgeLogin" };
 const CHECK = { label: "Check the bridge", icon: "plug", command: "tiaScl.bridgeCheck" };
 // known errors: [what they look like, what to say, what helps]
 const KNOWN = [
@@ -26,7 +26,7 @@ const KNOWN = [
   [/\bIsEmpty\b/, () => "The simulator is empty: it holds no hardware and no program, so it cannot go to RUN. It needs a first load: the steps are under First hardware download, in the PLC stage.",
     { label: "First load…", icon: "rocket", command: "tiaScl.download", args: ["first"] }],
   [/holds the lease: (.*?)(?:; last used|$)/, m => `TIA Portal is in use by ${m[1]}. Try again when that is done.`, CHECK],
-  [/needs a token|HTTP 401|login has ended/, () => "The bridge does not know you: log in.", LOGIN],
+  [/needs a token|HTTP 401|login has ended/, () => "The bridge needs its token.", LOGIN],
   [/bridge: HTTP 403 (.*)/, m => `Not allowed: ${m[1]}`, LOGIN],
   [/^no (tia-project\.json) in .*Import the TIA project/, () => "This folder does not hold the TIA project's settings yet: import the project into it first.",
     { label: "Import a TIA project…", icon: "repo-clone", command: "tiaScl.importProject" }],

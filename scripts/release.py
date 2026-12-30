@@ -36,7 +36,7 @@ LEFT_OUT = re.compile(r"(^|/)(test_[^/]*|fake_[^/]*|testdata/.*|tests/.*|workflo
 SETUP = "workbench/setup/Setup.csproj"  # install.exe, the bridge's setup window: it needs the .NET SDK, and nothing of TIA
 BUILT = ("tia.exe", "tia.core.dll")
 # Windows refuses unsigned .ps1 files from the internet; these start them all the same, for this one run only
-STARTERS = {"install-bridge.cmd": "install-bridge.ps1", "start-bridge.cmd": "scripts\\start-bridge.ps1", "bridge-user.cmd": "scripts\\bridge-user.ps1"}
+STARTERS = {"install-bridge.cmd": "install-bridge.ps1", "start-bridge.cmd": "scripts\\start-bridge.ps1"}
 STARTER = r"""@echo off
 rem Runs {script}. Its options can follow, as in PowerShell.
 setlocal
@@ -86,7 +86,7 @@ def setup():
 def bridge(folder):
     files = tracked("workbench/python", "workbench/library", "workbench/remote", "workbench/powershell", "workbench/src", "workbench/launcher",
                     "workbench/OpennessCli.csproj", "workbench/build-windows.ps1", "workbench/install.ps1", "workbench/README.md",
-                    "scripts/start-bridge.ps1", "scripts/bridge-user.ps1", "docs/design/deploy.md", "docs/design/siemens-adapter.md")
+                    "scripts/start-bridge.ps1", "docs/design/deploy.md", "docs/design/siemens-adapter.md")
     files["install-bridge.ps1"] = ROOT / "scripts" / "install-bridge.ps1"
     output = ROOT / "workbench" / "bin" / "Release" / "net48"
     built = all((output / name).is_file() for name in BUILT)

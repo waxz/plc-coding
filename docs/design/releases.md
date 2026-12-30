@@ -10,7 +10,7 @@ python3 scripts/release.py
 |---|---|---|
 | `plc-proof-<version>-linux-x64.vsix` | VS Code-family editors on Ubuntu and other Linux, also as the remote end of an SSH window | the extension with its Python tools inside |
 | `plc-proof-<version>-win32-x64.vsix` | the same on Windows | the same |
-| `plc-proof-bridge-<version>-windows.zip` | the PC with TIA Portal V21 | the bridge, its setup window `install.exe`, `install-bridge.cmd`, `bridge-user.cmd`, `start-bridge.cmd`, and `tia.exe` or its source |
+| `plc-proof-bridge-<version>-windows.zip` | the PC with TIA Portal V21 | the bridge, its setup window `install.exe`, `install-bridge.cmd`, `start-bridge.cmd`, and `tia.exe` or its source |
 | `SHA256SUMS.txt` | | checksums |
 
 The two extension packages hold the same code; each installs only on its system. For another processor, such as ARM, install from the repository (`scripts/install-extension.sh`).

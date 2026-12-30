@@ -69,7 +69,7 @@ Only for TIA Portal and PLCs, on the Windows PC with TIA Portal V21. Unpack `plc
 
 1. **This PC** shows which TIA Portal versions it found, and what is missing (Openness group, Python, .NET SDK).
 2. **Port** is where the bridge listens, on this PC only: `127.0.0.1`.
-3. **Access token** is for the extension's field "Password, or the bridge's token". Users you add below don't need it.
+3. **Access token** is for the extension's field **Bridge token**, under **TIA Portal**. It is the bridge's only login.
 4. **Authenticator:** scan the QR code with an authenticator app on your phone, and try its code. With such a code you can confirm changes to a PLC from the editor.
 5. Click **Install**, then **Start the bridge**.
 
@@ -77,17 +77,13 @@ Run it again to change the port, or to see the token or the QR code. Without a w
 
 If the package has no `tia.exe`, this compiles it, which needs the .NET SDK ([why](docs/design/releases.md#tiaexe)). In the repository, run `workbench\build-windows.ps1` instead.
 
-Add yourself as a user, then start it:
-
-```powershell
-.\bridge-user.cmd add <name> engineer
-```
+To start it later without the window:
 
 ```powershell
 .\start-bridge.cmd
 ```
 
-(In the repository these are `scripts\bridge-user.ps1` and `scripts\start-bridge.ps1`.)
+(In the repository this is `scripts\start-bridge.ps1`.)
 
 More: [update and options](docs/design/tia-pc.md), [access from another network](docs/design/deploy.md), [roles](vscode/README.md#who-may-do-what).
 
