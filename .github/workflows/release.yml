@@ -108,8 +108,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          NOTES: |
+            **The bridge on Windows:** before you unpack the zip, right-click it, **Properties**, tick **Unblock**, **OK**. The files are not signed. Then start `install.exe`. [How to install](https://github.com/waxz/plc-coding#install)
         run: |
           version=$(python3 -c "import json; print(json.load(open('vscode/package.json'))['version'])")
           test "$TAG" = "v$version" || { echo "the tag $TAG is not v$version of vscode/package.json"; exit 1; }
           cd dist && sha256sum *.vsix *.zip > SHA256SUMS.txt
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "PLC Proof $version" --generate-notes *.vsix *.zip SHA256SUMS.txt
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "PLC Proof $version" --generate-notes --notes "$NOTES" *.vsix *.zip SHA256SUMS.txt

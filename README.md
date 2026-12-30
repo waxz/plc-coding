@@ -65,7 +65,22 @@ Both ways give an extension for our [login server](login-server/README.md): log 
 
 ### The bridge
 
-Only for TIA Portal and PLCs, on the Windows PC with TIA Portal V21. Unpack `plc-proof-bridge-<version>-windows.zip` from [Releases](https://github.com/waxz/plc-coding/releases) into a folder that stays, and start `install.exe` in it. It is not signed: if Windows holds it back, click **More info**, then **Run anyway**.
+Only for TIA Portal and PLCs, on the Windows PC with TIA Portal V21.
+
+**Get it:**
+
+1. Download `plc-proof-bridge-<version>-windows.zip` from [Releases](https://github.com/waxz/plc-coding/releases).
+2. **Unblock it before you unpack it:** right-click the zip, **Properties**, tick **Unblock**, **OK**. The files are not signed, and Windows holds back unsigned files that are marked as coming from the internet. In PowerShell, the same is:
+
+   ```powershell
+   Unblock-File "$HOME\Downloads\plc-proof-bridge-*-windows.zip"
+   ```
+
+3. Unpack it into a folder that stays, and start `install.exe` in it.
+
+Already unpacked without that? Unblock `install.exe` itself in the same way; installing then unblocks the rest. If there is no **Unblock** in the properties, the zip has no such mark.
+
+**In its window:**
 
 1. **This PC** shows which TIA Portal versions it found, and what is missing (Openness group, Python, .NET SDK).
 2. **Port** is where the bridge listens, on this PC only: `127.0.0.1`.
