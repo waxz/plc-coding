@@ -1,6 +1,6 @@
 # The TIA PC: update, build and run the bridge
 
-For the first setup see the [deploy guide](deploy.md). With a [release](https://github.com/waxz/plc-coding/releases) instead of the repository: unpack the new one to a new folder and run its `install-bridge.ps1`; token, users and settings stay.
+For the first setup see the [deploy guide](deploy.md). With a [release](https://github.com/waxz/plc-coding/releases) instead of the repository: unpack the new one to a new folder and run its `install.exe` (or `install-bridge.cmd`); token, authenticator key, users and port stay.
 
 From the repository root, in PowerShell: pull, build `tia.exe`, start the bridge. It stops if the pull or the build fails; stop a running bridge (Ctrl+C) first.
 

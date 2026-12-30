@@ -13,7 +13,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Remove="tests\**;launcher\**" />
+    <Compile Remove="tests\**;launcher\**;setup\**" />
     <!-- Brings tia.exe into the output folder. No code here depends on it. -->
     <ProjectReference Include="launcher\Launcher.csproj" />
   </ItemGroup>

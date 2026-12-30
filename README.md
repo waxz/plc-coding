@@ -65,23 +65,29 @@ Both ways give an extension for our [login server](login-server/README.md): log 
 
 ### The bridge
 
-Only for TIA Portal and PLCs, on the Windows PC with TIA Portal V21. Unpack `plc-proof-bridge-<version>-windows.zip` from [Releases](https://github.com/waxz/plc-coding/releases) into a folder that stays, and run in it:
+Only for TIA Portal and PLCs, on the Windows PC with TIA Portal V21. Unpack `plc-proof-bridge-<version>-windows.zip` from [Releases](https://github.com/waxz/plc-coding/releases) into a folder that stays, and start `install.exe` in it. It is not signed: if Windows holds it back, click **More info**, then **Run anyway**.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\install-bridge.ps1
-```
+1. **This PC** shows which TIA Portal versions it found, and what is missing (Openness group, Python, .NET SDK).
+2. **Port** is where the bridge listens, on this PC only: `127.0.0.1`.
+3. **Access token** is for the extension's field "Password, or the bridge's token". Users you add below don't need it.
+4. **Authenticator:** scan the QR code with an authenticator app on your phone, and try its code. With such a code you can confirm changes to a PLC from the editor.
+5. Click **Install**, then **Start the bridge**.
+
+Run it again to change the port, or to see the token or the QR code. Without a window, `install-bridge.cmd` does the same (`.\install-bridge.cmd -Port 8765`). Windows says that `install-bridge.ps1` "is not digitally signed" when you run that file itself; the `.cmd` files start the scripts without changing any setting of Windows.
 
 If the package has no `tia.exe`, this compiles it, which needs the .NET SDK ([why](docs/design/releases.md#tiaexe)). In the repository, run `workbench\build-windows.ps1` instead.
 
 Add yourself as a user, then start it:
 
 ```powershell
-.\scripts\bridge-user.ps1 add <name> engineer
+.\bridge-user.cmd add <name> engineer
 ```
 
 ```powershell
-.\scripts\start-bridge.ps1
+.\start-bridge.cmd
 ```
+
+(In the repository these are `scripts\bridge-user.ps1` and `scripts\start-bridge.ps1`.)
 
 More: [update and options](docs/design/tia-pc.md), [access from another network](docs/design/deploy.md), [roles](vscode/README.md#who-may-do-what).
 

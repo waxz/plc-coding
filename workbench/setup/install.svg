@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
+  <!-- vscode/icon.svg on a tile; install.ico is made from it, 16 to 256 pixels -->
+  <rect x="0.5" y="0.5" width="23" height="23" rx="4.5" fill="#00727a" stroke="none"/>
+  <rect x="4" y="4" width="16" height="16" rx="2"/>
+  <path d="M4 8.5h16M9.5 12l-2.3 2.3L9.5 16.6M14.5 12l2.3 2.3L14.5 16.6"/>
+</svg>

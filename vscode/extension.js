@@ -275,7 +275,6 @@ async function mayGoPlain(url) {
 async function bridgeForm(link, { address, user, secret, access_id, access_secret }) {
   const url = (/^https?:\/\/[^\s/]+(?=\/?$)/i.exec(address) || [])[0];
   if (!url) return { failed: "The bridge's address starts with https:// (or http://) and has no path." };
-  if (user && !secret) return { failed: `Type the password of ${user}, or no user to change only the keys.` };
   if (!await mayGoPlain(url)) return { failed: "Not connected: nothing was sent." };
   try { await signIn(url, user, secret, { access_id, access_secret }); }
   catch (error) { return { failed: /^wrong user name or password/.test(error.message) ? "Wrong user name or password." : error.message }; }

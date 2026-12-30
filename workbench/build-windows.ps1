@@ -27,6 +27,7 @@ param(
     [string] $Root = 'C:\tia-remote;C:\Projects',
     [string] $TiaVersion = '21',
     [string] $Python = '',
+    [ValidateRange(0, 65535)] [int] $Port = 0,   # of the bridge; 0: as before, or 8765
     [switch] $SkipTests,
     [switch] $SkipPythonTests,
     [switch] $RotateToken,
@@ -183,9 +184,13 @@ else {
     Write-Host "`n   The bridge token, shown once. Keep it in a password manager; the client needs it as PLC_BRIDGE_TOKEN:"
     Write-Host "   $token" -ForegroundColor White
 }
-$config = [ordered]@{ exe = $exe; root = $Root; token_file = $tokenFile; port = 8765; python = $Python }
+if (-not $Port) {
+    $Port = 8765
+    if (Test-Path $settingsFile) { try { $kept = (Get-Content $settingsFile -Raw | ConvertFrom-Json).port; if ($kept) { $Port = $kept } } catch { Warn "$settingsFile could not be read: port 8765" } }
+}
+$config = [ordered]@{ exe = $exe; root = $Root; token_file = $tokenFile; port = $Port; python = $Python }
 $config | ConvertTo-Json | Set-Content -Encoding UTF8 $settingsFile
-Ok "settings for start-bridge.ps1: $settingsFile"
+Ok "port $Port, settings for start-bridge.ps1: $settingsFile"
 
 # ---------------------------------------------------------------- summary
 Step 'Next'

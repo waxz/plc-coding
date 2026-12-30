@@ -1,6 +1,6 @@
 # Releases
 
-`scripts/release.py` builds the files into `dist/`. It needs Python and git, nothing else:
+`scripts/release.py` builds the files into `dist/`. It needs Python and git, and for the bridge's `install.exe` the .NET SDK; without that SDK the bridge package has no `install.exe`:
 
 ```bash
 python3 scripts/release.py
@@ -10,18 +10,22 @@ python3 scripts/release.py
 |---|---|---|
 | `plc-proof-<version>-linux-x64.vsix` | VS Code-family editors on Ubuntu and other Linux, also as the remote end of an SSH window | the extension with its Python tools inside |
 | `plc-proof-<version>-win32-x64.vsix` | the same on Windows | the same |
-| `plc-proof-bridge-<version>-windows.zip` | the PC with TIA Portal V21 | the bridge, `install-bridge.ps1`, and `tia.exe` or its source |
+| `plc-proof-bridge-<version>-windows.zip` | the PC with TIA Portal V21 | the bridge, its setup window `install.exe`, `install-bridge.cmd`, `bridge-user.cmd`, `start-bridge.cmd`, and `tia.exe` or its source |
 | `SHA256SUMS.txt` | | checksums |
 
 The two extension packages hold the same code; each installs only on its system. For another processor, such as ARM, install from the repository (`scripts/install-extension.sh`).
 
 `scripts/check-release.py` unpacks what was built outside the repository and tries it: the extension's tools check and test an example, the bridge's server starts.
 
+`install.exe` (source: [`workbench/setup`](../../workbench/setup)) holds no part of the bridge: it shows what the PC has, writes the token and the authenticator key to `%LOCALAPPDATA%\plc-coding`, readable by that user, SYSTEM and administrators, and runs `install-bridge.ps1` beside it. Neither secret is put on a command line or in the log. It makes the QR code itself, so the key goes to no website. On Windows, `check-release.py` opens it and keeps a picture of its window with the run (`install-window.png`, made-up secrets).
+
+Neither `install.exe` nor the scripts are signed. SmartScreen warns about the first. Windows refuses a `.ps1` from the internet that isn't ("is not digitally signed"), so the bridge package has `.cmd` files that start them with `-ExecutionPolicy Bypass`, for that run only; installing also takes the internet mark off the package's files. Where a group policy sets the execution policy (`Get-ExecutionPolicy -List` shows one for `MachinePolicy` or `UserPolicy`), that is not enough: the administrator has to allow the scripts.
+
 ## tia.exe
 
 `tia.exe` is compiled against Siemens' Openness libraries. They come with TIA Portal and are not ours to pass on, and GitHub's machines don't have them. So there are two kinds of bridge package:
 
-- **From CI:** without `tia.exe`. `install-bridge.ps1` compiles it on the TIA PC, which needs the .NET SDK for that.
+- **From CI:** without `tia.exe`. `install.exe` or `install-bridge.cmd` compiles it on the TIA PC, which needs the .NET SDK for that.
 - **From a TIA PC:** run `workbench\build-windows.ps1`, then `python scripts\release.py bridge`. The package then holds the compiled `tia.exe`, and the PC it goes to needs no SDK.
 
 A GitHub runner on the TIA PC would close that gap, but this repository is public: a pull request could then run code on a PC that reaches PLCs. Don't.

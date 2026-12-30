@@ -164,6 +164,7 @@ class LoginTests(unittest.TestCase):
         self.assertEqual(("id.access", "s1"), (first["cf_access_client_id"], first["cf_access_client_secret"]))
         self.assertTrue(command.status(self.url)["access"])
         self.assertEqual({"user": "anna"}, command.connect(self.url, access_secret="s2"))  # only a key: the login stays
+        self.assertEqual({"user": "anna"}, command.connect(self.url, "Anna "))  # the form names the login of now
         second = credentials.load(self.url)
         self.assertEqual((first["bridge_token"], "s2"), (second["bridge_token"], second["cf_access_client_secret"]))
         for given, said in ((("anna", "wrong", "x", "y"), "wrong user name or password"), (("", "wrong", "x", "y"), "refuses this token"),
@@ -173,6 +174,16 @@ class LoginTests(unittest.TestCase):
             self.assertEqual(second, credentials.load(self.url))
         self.assertEqual({"user": ""}, command.connect(self.url, secret=self.token))
         self.assertIsNone(self.bridge.users.user_of(first["bridge_token"]))  # the token took its place
+        with self.assertRaisesRegex(ValueError, "type the password of anna"):
+            command.connect(self.url, "anna")  # not logged in as anna any more
+        command.connect(self.url, "anna", GOOD)
+        self.assertEqual({"user": ""}, command.connect(self.url, "anna", self.token + " "))  # a name beside the token: the token counts
+        with self.assertRaisesRegex(ValueError, "wrong user name or password"):
+            command.connect(self.url, "anna", "x" * 43)
+        self.assertEqual({"user": "anna"}, command.connect(self.url, "anna", GOOD))
+        self.bridge.users.logout(credentials.load(self.url)["bridge_token"])
+        with self.assertRaisesRegex(ValueError, "login of anna has ended: type the password"):
+            command.connect(self.url, "anna")
         credentials.forget(self.url)
         with self.assertRaisesRegex(ValueError, "type a user"):
             command.connect(self.url)

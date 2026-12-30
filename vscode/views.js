@@ -168,7 +168,7 @@ class Bridge {
     const had = s && s.token !== "missing";
     return Object.assign(new vscode.TreeItem("Connect to the bridge"), { form: { id: "bridge", button: "Connect", fields: [
       { name: "address", label: "Bridge address", hint: "https://\u2026", value: this.url(), required: true },
-      { name: "user", label: "Bridge user", hint: "empty: log in with the bridge's token", value: s?.user || "", fill: "username" },
+      { name: "user", label: "Bridge user", hint: "not needed with the bridge's token", value: s?.user || "", fill: "username" },
       { name: "secret", label: "Password, or the bridge's token", secret: true, hint: had && s.token === "ok" ? "empty: keep the login, change only the keys" : "" },
       { name: "access_id", label: "Cloudflare Access client ID", hint: s?.access ? "stored; empty keeps it" : "only behind Cloudflare Access" },
       { name: "access_secret", label: "Cloudflare Access client secret", secret: true, hint: s?.access ? "stored; empty keeps it" : "" }] } });

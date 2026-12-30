@@ -99,7 +99,9 @@ async function check() {
     assert.strictEqual((await row("Bridge login")).description, "anna \u00b7 engineer");
     assert.strictEqual(await form(), undefined, "the form stays");
     // only the keys: the login stays
-    assert.strictEqual((await connect({ access_id: "id.access", access_secret: "for the test" })).failed, "");
+    // the name is filled in with the login of now: with no password it stays, and another name needs one
+    assert.strictEqual((await connect({ user: "anna", access_id: "id.access", access_secret: "for the test" })).failed, "");
+    assert.match((await connect({ user: "bob" })).failed, /password of bob/);
     const stored = () => Object.values(JSON.parse(fs.readFileSync(kept, "utf8")));
     assert.deepStrictEqual(stored().map(e => [e.user, e.cf_access_client_id, e.cf_access_client_secret]), [["anna", "id.access", "for the test"]]);
     await run("bridgeLogout");
@@ -110,7 +112,7 @@ async function check() {
     await settings().update("bridge", undefined, true);
     said.length = 0;
     assert.strictEqual((await row("TIA PC")), undefined);
-    assert.strictEqual((await connect({ secret: token, access_id: "id.access", access_secret: "for the test" })).failed, "");
+    assert.strictEqual((await connect({ user: "anna", secret: token, access_id: "id.access", access_secret: "for the test" })).failed, "");
     assert.deepStrictEqual([settings().get("bridge"), said], [url, []]);
     assert.match((await row("Bridge login")).description, /^with the bridge's token/);
     assert.deepStrictEqual(stored().map(e => [e.user, e.bridge_token === token, e.cf_access_client_secret]), [[undefined, true, "for the test"]]);

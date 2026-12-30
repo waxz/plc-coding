@@ -89,6 +89,7 @@ jobs:
           path: |
             dist/*.vsix
             dist/*.zip
+            dist/install-window.png
           if-no-files-found: error
 
   release:

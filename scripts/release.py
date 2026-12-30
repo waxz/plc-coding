@@ -8,9 +8,10 @@
 plc-proof-<version>-linux-x64.vsix, plc-proof-<version>-win32-x64.vsix
     The VS Code extension with its Python tools inside: no repository needed beside it, only Python 3.9 or newer.
 plc-proof-bridge-<version>-windows.zip
-    The bridge for the TIA PC, with install-bridge.ps1. tia.exe is in it only when it was built on this machine
+    The bridge for the TIA PC, with its setup window install.exe, and the same without a window: install-bridge.cmd.
+    tia.exe is in it only when it was built on this machine
     (workbench\\build-windows.ps1, on a PC with TIA Portal): it is compiled against Siemens' Openness libraries, which
-    nobody else may pass on. Without it, install-bridge.ps1 compiles it on the TIA PC, which then needs the .NET SDK.
+    nobody else may pass on. Without it, install-bridge.cmd compiles it on the TIA PC, which then needs the .NET SDK.
 SHA256SUMS.txt
 
 Only files that git knows go in. .github/workflows/release.yml runs this for every push, and publishes a release for a tag.
@@ -18,6 +19,7 @@ Only files that git knows go in. .github/workflows/release.yml runs this for eve
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -31,7 +33,24 @@ import package  # noqa: E402
 PLATFORMS = ("linux-x64", "win32-x64")
 # tests, stand-ins and demos: they need the repository
 LEFT_OUT = re.compile(r"(^|/)(test_[^/]*|fake_[^/]*|testdata/.*|tests/.*|workflow_[^/]*|agent_probe\.py|example\.py)$")
+SETUP = "workbench/setup/Setup.csproj"  # install.exe, the bridge's setup window: it needs the .NET SDK, and nothing of TIA
 BUILT = ("tia.exe", "tia.core.dll")
+# Windows refuses unsigned .ps1 files from the internet; these start them all the same, for this one run only
+STARTERS = {"install-bridge.cmd": "install-bridge.ps1", "start-bridge.cmd": "scripts\\start-bridge.ps1", "bridge-user.cmd": "scripts\\bridge-user.ps1"}
+STARTER = r"""@echo off
+rem Runs {script}. Its options can follow, as in PowerShell.
+setlocal
+if not exist "%~dp0{script}" (
+  echo {script} is not beside this file: unpack the whole zip into a folder first.
+  pause
+  exit /b 1
+)
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0{script}" %*
+set code=%ERRORLEVEL%
+rem opened with a double click: the window stays until it is read
+echo "%CMDCMDLINE:"=%" | find /i "%~nx0" >nul && pause
+exit /b %code%
+"""
 VERSION = json.loads((ROOT / "vscode" / "package.json").read_text(encoding="utf-8"))["version"]
 
 
@@ -51,6 +70,19 @@ def extension(platform, folder, needs):
     return made.replace(folder / f"plc-proof-{VERSION}-{platform}.vsix")
 
 
+def setup():
+    """install.exe, compiled. None where there is no .NET SDK, except in CI."""
+    try:
+        there = subprocess.run(["dotnet", "--list-sdks"], capture_output=True, text=True).stdout.strip()
+    except OSError:
+        there = ""
+    if not there and not os.environ.get("CI"):
+        return None
+    output = ROOT / "workbench" / "setup" / "bin" / "release"
+    subprocess.run(["dotnet", "build", str(ROOT / SETUP), "-c", "Release", "-o", str(output), "-nologo", "-v:minimal", f"-p:Version={VERSION}"], check=True)
+    return output / "install.exe"
+
+
 def bridge(folder):
     files = tracked("workbench/python", "workbench/library", "workbench/remote", "workbench/powershell", "workbench/src", "workbench/launcher",
                     "workbench/OpennessCli.csproj", "workbench/build-windows.ps1", "workbench/install.ps1", "workbench/README.md",
@@ -63,11 +95,17 @@ def bridge(folder):
         if (output / "tia.core.dll").stat().st_mtime < newest:
             raise SystemExit("tia.core.dll is older than its source: run workbench\\build-windows.ps1 first")
         files.update({f"workbench/bin/Release/net48/{name}": output / name for name in BUILT})
+    window = setup()
+    if window:
+        files["install.exe"] = window
     target = folder / f"plc-proof-bridge-{VERSION}-windows.zip"
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as out:
         for name, file in sorted(files.items()):
             out.write(file, f"plc-proof-bridge/{name}")
-    print(f"{target.name}: {'with tia.exe' if built else 'without tia.exe: install-bridge.ps1 compiles it on the TIA PC'}")
+        for name, script in STARTERS.items():
+            out.writestr(f"plc-proof-bridge/{name}", STARTER.replace("{script}", script).replace("\n", "\r\n"))
+    print(f"{target.name}: {'with tia.exe' if built else 'without tia.exe: install-bridge.cmd compiles it on the TIA PC'}, "
+          f"{'with install.exe' if window else 'WITHOUT install.exe: no .NET SDK here'}")
     return target
 
 
