@@ -28,7 +28,8 @@ namespace PlcProof.Setup
     public static class Machine
     {
         public const int OldestTia = 21;  // Openness in Siemens.Engineering.Base and .Step7: from V21 on
-        public static readonly string Settings = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "plc-coding");
+        public static readonly string Settings = Path.Combine(
+            Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "plc-coding");
         public static string TokenFile { get { return Path.Combine(Settings, "bridge.token"); } }
         public static string KeyFile { get { return Path.Combine(Settings, "approval.totp"); } }
         public static string ConfigFile { get { return Path.Combine(Settings, "bridge.json"); } }
@@ -182,6 +183,55 @@ namespace PlcProof.Setup
         {
             long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 30;
             return new[] { now - 1, now, now + 1 }.Any(step => Code(key, step) == code.Replace(" ", ""));
+        }
+
+        // ---- which bridge: the one in this package, and the one that runs ----
+        /// <summary>The version in this package, "" when it says none.</summary>
+        public static string PackageVersion(string home)
+        {
+            try { return Text(Json(File.ReadAllText(Path.Combine(home, "workbench", "python", "release.json"))), "version"); }
+            catch (Exception error) when (error is IOException || error is SystemException) { return ""; }
+        }
+
+        /// <summary>The fingerprint of this package's bridge, as build_info.py makes it; null without Python.</summary>
+        public static string PackageCode(string home)
+        {
+            string ask = " -B -c \"import sys; sys.path.insert(0, sys.argv[1]); from build_info import code; print(code())\" " + Quote(Path.Combine(home, "workbench", "python"));
+            string said = Said("py", "-3" + ask) ?? Said("python", ask);
+            return said == null || said.Trim() == "" ? null : said.Trim();
+        }
+
+        /// <summary>What the bridge on this PC says of itself: its answer, an empty one when it refuses the token, null when nobody answers.</summary>
+        public static Dictionary<string, object> Running(int port, string token)
+        {
+            try
+            {
+                var request = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + "/v1/health");
+                request.Proxy = null;
+                request.AllowAutoRedirect = false;
+                request.Timeout = request.ReadWriteTimeout = 3000;
+                request.Headers["X-Client"] = "{\"id\": \"setup\", \"program\": \"install.exe\"}";  // bridge/identity.py
+                request.Headers["Authorization"] = "Bearer " + token;
+                using (var reply = request.GetResponse())
+                using (var reader = new StreamReader(reply.GetResponseStream()))
+                    return Json(reader.ReadToEnd());
+            }
+            catch (WebException error) { using (var refused = error.Response as HttpWebResponse) return refused != null && refused.StatusCode == HttpStatusCode.Unauthorized ? new Dictionary<string, object>() : null; }
+            catch (Exception error) when (error is IOException || error is SystemException) { return null; }
+        }
+
+        static Dictionary<string, object> Json(string text) { return new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(text) ?? new Dictionary<string, object>(); }
+        public static string Text(Dictionary<string, object> from, string name) { return from.ContainsKey(name) ? Convert.ToString(from[name]) : ""; }
+
+        /// <summary>The options of workbench\remote\start-bridge.ps1.</summary>
+        public static string[] StartOptions(bool downloads, bool editor, bool plcsimFree, bool opcuaFree, bool s7Free)
+        {
+            var options = new List<string>();
+            if (downloads) options.Add("-Downloads");
+            options.AddRange(new[] { "-RemoteApproval", editor ? "totp" : "off", "-Confirm", plcsimFree ? "real" : "all" });
+            if (opcuaFree) options.AddRange(new[] { "-OpcUaWrites", "auto" });
+            if (s7Free) options.AddRange(new[] { "-S7Writes", "auto" });
+            return options.ToArray();
         }
 
         // ---- running the scripts ----

@@ -54,6 +54,7 @@ class Connection:
         self.local_port = parameters.get("LocalPort")
         self.sock, self.listener, self.state, self.next_try = None, None, "connecting", 0.0
         self.rx, self.reported = bytearray(), False
+        self.refused = False  # already when it was asked for: said at the next call
         self.status = NOT_CONNECTED  # why it is down
         self.returning = False  # TSEND_C's, after the partner left: it goes on trying
         if self.udp:
@@ -88,13 +89,18 @@ class Connection:
                 pass
         elif self.state == "connecting":
             now = time.monotonic()
-            if self.sock is None:
+            if self.refused:
+                self.refused = False
+                return self.lost()
+            asks = self.sock is None
+            if asks:
                 if now < self.next_try:
                     return
                 self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 self.sock.setblocking(False)
-                if self.sock.connect_ex(self.remote) == errno.ECONNREFUSED:  # Linux knows at once on this machine
-                    return self.lost()
+                if self.sock.connect_ex(self.remote) == errno.ECONNREFUSED:
+                    self.refused = True
+                    return
             # Windows reports a refused connect in the third list only
             _, writable, failed = select.select([], [self.sock], [self.sock], 0)
             if writable or failed:
@@ -102,6 +108,8 @@ class Connection:
                 if error == 0 and writable:
                     self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                     self.state = "up"
+                elif error == errno.ECONNREFUSED and asks:
+                    self.refused = True  # Linux knows at once on this machine; with a PLC the call that asks never does
                 elif error == errno.ECONNREFUSED:
                     self.lost()
                 else:

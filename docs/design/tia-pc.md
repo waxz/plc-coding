@@ -27,4 +27,7 @@ git pull; cd workbench; .\build-windows.ps1 -SkipTests; .\remote\start-bridge.ps
 | `update.ps1` | the steps above; `-Extension` also reinstalls the VS Code extension, `-NoBridge` only pulls and builds |
 | `update.sh` | Ubuntu: `git pull`, then reinstall the extension |
 | `start-bridge.ps1` | starts the bridge with the three options above; any option you give replaces all three |
-| `install-extension.ps1`, `.sh` | installs the VS Code extension |
+| `install.py` | builds the VS Code extension and installs it into the editors on this machine, on Windows and Ubuntu |
+| `build.py` | builds softplc, the extension and the bridge's package (into `dist/`), and tries each; `build.py bridge` for one of them. It installs and starts nothing, so a running bridge stays as it is |
+| `release.py`, `check-release.py`, `ci-run.py` | the files of a release, a trial of them, and what CI runs its tests with ([releases](releases.md)) |
+| `install-bridge.ps1` | part of a release's bridge package, not for use in the repository |

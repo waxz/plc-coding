@@ -34,12 +34,14 @@ class PackageTests(unittest.TestCase):
 
     def test_activation_reaches_the_package(self):
         """Both scripts that build it: package.py and install.py."""
-        sys.path.insert(0, str(VSCODE))
+        folders = [str(VSCODE), str(VSCODE.parent / "scripts")]
+        sys.path[:0] = folders
         try:
             import install
             import package
         finally:
-            sys.path.remove(str(VSCODE))
+            for folder in folders:
+                sys.path.remove(folder)
         self.assertIs(package.needed, install.needed)
         with tempfile.TemporaryDirectory() as folder, unittest.mock.patch.dict(os.environ, {"PLC_LOGIN_SERVER": ""}):
             keys, none, shipped = Path(folder), Path(folder) / "none.json", Path(folder) / "shipped.json"

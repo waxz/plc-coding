@@ -5,6 +5,7 @@
 import json
 import secrets
 import shutil
+import socket
 import sys
 import tempfile
 import threading
@@ -52,6 +53,24 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(401, self.raw("GET", "/v1/health")[0])
         self.assertEqual(401, self.raw("GET", "/v1/health", token="wrong")[0])
         self.assertEqual(200, self.raw("GET", "/v1/health", token=self.token)[0])
+
+    def test_a_request_on_this_machine_does_not_wait_for_a_clock_tick(self):
+        from unittest import mock
+
+        from bridge import credentials
+        made, connect = [], socket.create_connection
+
+        def watched(address, *more, **options):
+            made.append((more, options))
+            return connect(address, *more, **options)
+        request = urllib.request.Request(self.url + "/v1/health", headers={"Authorization": f"Bearer {self.token}"})
+        with mock.patch("socket.create_connection", watched), credentials.opened(request, 7) as response:
+            self.assertEqual(200, response.status)
+        self.assertEqual([((), {})], made)  # connected without a timeout; only the answer has one
+        with socket.create_server(("127.0.0.1", 0)) as silent:
+            request = urllib.request.Request(f"http://127.0.0.1:{silent.getsockname()[1]}/")
+            with self.assertRaises(TimeoutError):
+                credentials.opened(request, 0.2)
 
     def test_commands_need_the_lease(self):
         status, _ = self.raw("POST", "/v1/commands", token=self.token, body={"words": ["info"]})

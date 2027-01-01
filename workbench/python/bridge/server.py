@@ -29,6 +29,7 @@ API (JSON):
     GET    /v1/commands/<id>?wait=<s>           {"state": "queued"|"running"|"done", "reply"?}
 """
 import argparse
+import gzip
 import hmac
 import json
 import os
@@ -494,8 +495,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def reply(self, status, body=None):
         data = json.dumps(body if body is not None else {}).encode()
+        small = gzip.compress(data, 1) if len(data) > 2000 and "gzip" in (self.headers.get("Accept-Encoding") or "") else None
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
+        if small:  # asked for by who is far away: exported blocks become a fraction of it
+            data = small
+            self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         # in one piece: a second small packet would wait until the client's system has confirmed the first one
@@ -844,6 +849,21 @@ def tia_starter(exe, root, command=None, downloads=False):
     return start
 
 
+def end_with(process, server):
+    """Stops the server when that Windows process has ended: the setup window that shows the bridge (install.exe) is gone."""
+    import ctypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.restype = ctypes.c_void_p
+    kernel.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    handle = kernel.OpenProcess(0x00100000, False, process)  # SYNCHRONIZE
+
+    def wait():
+        if handle:
+            kernel.WaitForSingleObject(handle, 0xFFFFFFFF)
+        server.shutdown()
+    threading.Thread(target=wait, daemon=True).start()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m bridge.server", description=__doc__.split("\n\n")[0])
     parser.add_argument("--exe", default=os.environ.get("TIA_CLI", r"C:\Tools\tia\tia.exe"))
@@ -920,6 +940,8 @@ def main(argv=None):
                     roots=[r.strip() for r in arguments.root.split(";") if r.strip()])
     server = make_server(bridge, arguments.port)
     print(f"bridge on http://127.0.0.1:{arguments.port}, tia: {arguments.exe}, roots: {arguments.root}", file=sys.stderr)
+    if os.name == "nt" and os.environ.get("PLC_BRIDGE_PARENT", "").isdigit():
+        end_with(int(os.environ.pop("PLC_BRIDGE_PARENT")), server)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

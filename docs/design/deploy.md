@@ -104,6 +104,8 @@ Invoke-RestMethod http://127.0.0.1:8765/v1/health                               
    ```
 5. **Install it as a service,** from an administrator prompt: `cloudflared service install`. In the dashboard, the tunnel shows as Healthy.
 
+**Speed.** A value read through the tunnel takes at least one trip to Cloudflare and from there to the TIA PC. The client keeps its connection open for reads and status (`bridge/kept.py`), which saves the TCP and TLS handshakes; writes, downloads and TIA commands each get a new connection, so that none is ever sent twice. Large answers are compressed, by a bridge that is as new as this. Behind an HTTP proxy every request has its own connection.
+
 **Never publish more than the bridge:**
 - not `tia.exe serve` as raw TCP, which has no login;
 - not the web monitor, which writes to PLCs over PUT/GET and has no login;
@@ -127,7 +129,7 @@ python -m plcc pull ~/plc/line1 --project 'C:\Projects\Line1\Line1.ap21' --via h
 - **The client reads the file** whenever `PLC_BRIDGE_TOKEN`, `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` are not set; those variables win when they are. A credentials file that others can read is refused.
 - **Never in the repository** or a shared shell history; keep a copy in a password manager.
 - **For Claude Code,** install the language-server plugin: `/plugin marketplace add waxz/plc-coding`, then `/plugin install scl-language-server@plc-coding` (see `plugins/scl-language-server/README.md`). It needs only the files and no connection.
-- **VS Code, Antigravity, Cursor** (locally, or over SSH on this machine): run `./vscode/install.sh` (Windows: `.\vscode\install.ps1`) from the repository root, then **Developer: Reload Window**. It builds the extension and installs it into an editor it finds, the editor server of a remote window included, asking which when there are several; see `vscode/README.md`. Open a pulled project folder: SCL, LAD/FBD XML and tag tables get the offline checker's findings as you type. To use TIA from that editor, run **TIA SCL: Set Bridge URL…** (`https://tia-pc.example.com`), then **Log In to Bridge…**. Leave the URL empty when the editor runs on the TIA PC itself. See `../vscode/README.md`, "Where TIA Portal runs".
+- **VS Code, Antigravity, Cursor** (locally, or over SSH on this machine): run `python3 scripts/install.py` (Windows: `py scripts\install.py`) from the repository root, then **Developer: Reload Window**. It builds the extension and installs it into an editor it finds, the editor server of a remote window included, asking which when there are several; see `vscode/README.md`. Open a pulled project folder: SCL, LAD/FBD XML and tag tables get the offline checker's findings as you type. To use TIA from that editor, run **TIA SCL: Set Bridge URL…** (`https://tia-pc.example.com`), then **Log In to Bridge…**. Leave the URL empty when the editor runs on the TIA PC itself. See `../vscode/README.md`, "Where TIA Portal runs".
 
 ## E. Acceptance
 

@@ -68,7 +68,7 @@ try {
     }
     if ($Downloads) {
         $extra += '--downloads'
-        Write-Host "Downloads ON: PLCSIM directly; a real PLC only after you type its address in the window that appears here." -ForegroundColor Yellow
+        Write-Host "Downloads ON: $(if ($Confirm -eq 'real') { 'PLCSIM directly; ' } else { 'each one waits for a person, PLCSIM too; ' })a real PLC only after you type its address in the window that appears here." -ForegroundColor Yellow
     }
     & $config.python @pythonArgs -m bridge.server --exe $config.exe --root $config.root `
         --token-file $config.token_file --port $config.port --idle $Idle @extra

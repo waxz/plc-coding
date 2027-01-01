@@ -71,6 +71,7 @@ struct Connection {
     std::chrono::steady_clock::time_point next_try{};
     std::vector<std::uint8_t> rx;
     bool reported = false, udp;
+    bool was_refused = false;  // already when it was asked for: said at the next call
     std::uint16_t status = NOT_CONNECTED;  // why it is down
 
     Connection(bool udp_, bool active, const std::uint8_t (&ip)[4], std::uint16_t remote_port, std::uint16_t local_port) : udp(udp_) {
@@ -144,11 +145,13 @@ struct Connection {
             if (found != NO_SOCKET) { sock = found; nonblocking(sock); state = UP; }
         } else if (state == CONNECTING) {
             const auto now = std::chrono::steady_clock::now();
-            if (sock == NO_SOCKET) {
+            if (was_refused) { was_refused = false; lost(); return; }
+            const bool asks = sock == NO_SOCKET;
+            if (asks) {
                 if (now < next_try) return;
                 sock = socket(AF_INET, SOCK_STREAM, 0);
                 nonblocking(sock);
-                if (connect(sock, reinterpret_cast<sockaddr*>(&remote), sizeof remote) != 0 && refused(last_error())) { lost(); return; }
+                if (connect(sock, reinterpret_cast<sockaddr*>(&remote), sizeof remote) != 0 && refused(last_error())) { was_refused = true; return; }
             }
             bool failed = false;
             if (!writable(sock, 0, &failed)) return;
@@ -159,7 +162,8 @@ struct Connection {
                 const int on = 1;
                 setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&on), sizeof on);
                 state = UP;
-            } else if (refused(error)) lost();
+            } else if (refused(error) && asks) was_refused = true;
+            else if (refused(error)) lost();
             else {
                 shut(sock);
                 sock = NO_SOCKET;

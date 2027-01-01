@@ -7,6 +7,6 @@ main() {   # in a function: bash has read it all before git pull can change this
     local here
     here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     git -C "$here/.." pull --ff-only
-    exec bash "$here/install-extension.sh" "$@"
+    exec python3 "$here/install.py" "$@"
 }
 main "$@"

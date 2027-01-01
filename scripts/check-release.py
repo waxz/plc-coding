@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Unpacks what release.py built, outside the repository, and tries it there:
 
-    python scripts/check-release.py [dist]
+    python scripts/check-release.py [dist, or one file of it]
 
 The extension's tools check, test and simulate an example, and the bridge's server starts. No TIA Portal, no PLC.
 """
@@ -59,7 +59,7 @@ def bridge(file, place):
         start = lambda *command: subprocess.run(command, capture_output=True, text=True, errors="replace", env=strict, cwd=home, stdin=subprocess.DEVNULL, timeout=120)
         refused = start("powershell", "-NoProfile", "-File", "install-bridge.ps1")
         assert "digitally signed" in " ".join(refused.stderr.split()), refused
-        started = start("cmd", "/c", "install-bridge.cmd", "-TiaVersion", "20")  # an option reaches the script
+        started = start("cmd", "/c", str(home / "install-bridge.cmd"), "-TiaVersion", "20")  # an option reaches the script
         said = " ".join((started.stdout + started.stderr).split())
         assert started.returncode and "TIA Portal V20 is not installed" in said, started  # it ran, and this PC has no TIA Portal
     print(f"{file.name}: complete, and its server starts")
@@ -70,21 +70,48 @@ def window(home, place):
     sys.path.insert(0, str(home / "workbench" / "python"))
     from bridge import totp
     report = place / "setup.json"
-    picture = ROOT / "dist" / "install-window.png"  # kept with the run, to look at
+    picture = ROOT / "dist" / "install-window.png"  # kept with the run, to look at; a second one, -bridge.png, of the other tab
     subprocess.run([home / "install.exe", "--check", report, picture], check=True, timeout=120)
     found = json.loads(report.read_text(encoding="utf-8"))
-    assert found["python"] and found["sdk"] and found["tia"] == [], found
+    assert found["python"] and found["sdk"] and (found["tia"] == [] or not os.environ.get("CI")), found
     assert len(found["token"]) == 43 and found["code"] == totp.code(found["key"], 59 * totp.STEP), found
     assert (place / "setup.json.secret").read_text().strip() == found["key"] and found["readers"] == 3, found["readers"]
+    made = json.loads((home / "workbench" / "python" / "release.json").read_text(encoding="utf-8"))["version"]
+    code = run("-c", "from build_info import code; print(code())", cwd=home / "workbench" / "python").strip()
+    assert (found["version"], found["build"]) == (made, code), (found["version"], found["build"], made, code)
+    assert found["start"] == ["-Downloads", "-RemoteApproval", "totp", "-Confirm", "all"], found["start"]
+    assert found["freed"] == ["-RemoteApproval", "off", "-Confirm", "real", "-OpcUaWrites", "auto", "-S7Writes", "auto"], found["freed"]
     rows = found["qr"]
     assert all(rows[0][i] == "1" for i in range(7)) and len(rows) == len(rows[0]) and len(rows) % 4 == 1
     assert picture.stat().st_size > 5000
-    print("install.exe: its window opens")
+    running(home, place)
+    print("install.exe: its window opens, and it starts and stops a bridge")
+
+
+def running(home, place):
+    """install.exe starts the bridge, shows what it says and stops it. Settings, token, port and folders are this test's own;
+    no tia.exe is started: the bridge does that at the first job."""
+    import socket
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    settings = place / "local" / "plc-coding"
+    (place / "root").mkdir()
+    settings.mkdir(parents=True)
+    (settings / "bridge.token").write_text("t" * 43 + "\n", encoding="ascii")
+    stand_in = place / "tia.exe"
+    stand_in.write_bytes(b"")
+    (settings / "bridge.json").write_text(json.dumps({"exe": str(stand_in), "root": str(place / "root"), "token_file": str(settings / "bridge.token"),
+                                                      "port": port, "python": "python" if os.environ.get("CI") else "py"}), encoding="utf-8")
+    report = place / "run.txt"
+    done = subprocess.run([home / "install.exe", "--check-run", report], timeout=150, env={**os.environ, "LOCALAPPDATA": str(place / "local")})
+    said = report.read_text(encoding="utf-8") if report.exists() else ""
+    assert done.returncode == 0 and f"bridge on http://127.0.0.1:{port}" in said, said
 
 
 def main():
     folder = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "dist")
-    found = sorted([*folder.glob("*.vsix"), *folder.glob("*.zip")])
+    found = [folder] if folder.is_file() else sorted([*folder.glob("*.vsix"), *folder.glob("*.zip")])
     assert found, f"nothing in {folder}: run scripts/release.py first"
     for file in found:
         with tempfile.TemporaryDirectory() as place:

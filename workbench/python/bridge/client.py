@@ -9,6 +9,7 @@ The token comes from ``token=``, PLC_BRIDGE_TOKEN, or the credentials file that 
 fills (bridge/credentials.py). Behind Cloudflare Access, a service token is sent from
 CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET, or from the same file. Files go in and out as in tia.remote.RemoteTia.
 """
+import http.client
 import json
 import os
 import time
@@ -19,7 +20,7 @@ from pathlib import PurePosixPath
 
 from tia import TiaError
 
-from . import credentials, identity
+from . import credentials, identity, kept
 from tia.remote import RemoteTia
 
 
@@ -37,6 +38,7 @@ class HttpTia(RemoteTia):
             raise TiaError(str(error), 2) from None
         self.token = token or stored["bridge_token"]
         self._given = bool(token)
+        self._kept = kept.Kept(self.url) if kept.possible(self.url) else None
         self.access = (stored["cf_access_client_id"], stored["cf_access_client_secret"])
         if not self.token:
             raise TiaError(f"the bridge needs a token: python -m bridge login {credentials.key(self.url)}, "
@@ -135,6 +137,13 @@ class HttpTia(RemoteTia):
 
     def _exchange(self, method, path, body=None):
         data = None if body is None else json.dumps(body).encode()
+        if self._kept:
+            try:
+                status, said = self._kept.ask(method, path, data, {**self._headers(), "Accept-Encoding": "gzip"}, LONG_ENOUGH,
+                                              again=method == "GET" or path == "/v1/plc/read")
+            except (OSError, http.client.HTTPException) as error:
+                raise TiaError(f"bridge not reachable at {self.url}: {error or type(error).__name__}") from None
+            return self._answer(status, said)
         request = urllib.request.Request(credentials.direct(self.url) + path, data=data, method=method, headers=self._headers())
         try:
             with credentials.opened(request, LONG_ENOUGH) as response:
@@ -147,6 +156,19 @@ class HttpTia(RemoteTia):
             raise TiaError(f"bridge: HTTP {error.code} {said}".strip(), 2 if error.code in (400, 403, 409) else 1) from None
         except (urllib.error.URLError, OSError) as error:
             raise TiaError(f"bridge not reachable at {self.url}: {error}{credentials.not_running_hint(self.url)}") from None
+
+    @staticmethod
+    def _answer(status, body):
+        try:
+            said = json.loads(body or b"{}")
+        except ValueError:
+            said = None
+        if 200 <= status < 300 and said is not None:
+            return said
+        why = said.get("error", "") if isinstance(said, dict) else ""
+        if said is None and status < 400:  # a login page of Cloudflare Access, or an address that is no bridge
+            why = "this is not the bridge's answer: is the address right (https), and does Cloudflare Access let this machine in?"
+        raise TiaError(f"bridge: HTTP {status} {why}".strip(), 2 if status in (400, 403, 409) else 1)
 
     def _request(self, words):
         return self._finished({"words": [str(w) for w in words]}, " ".join(map(str, words[:2])))
@@ -250,6 +272,13 @@ class HttpTia(RemoteTia):
         return self._job("/v1/plc/diagnose", {"plc": plc, "server": server, "port": port, **more})
 
     def close(self, turn=False):
+        try:
+            self._close(turn)
+        finally:
+            if self._kept:
+                self._kept.close()
+
+    def _close(self, turn):
         if self.lease is None:
             return
         if self._count:

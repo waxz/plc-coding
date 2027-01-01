@@ -161,7 +161,7 @@ class Bridge {
       row(`Bridge ${url.replace(/^https?:\/\//, "")}`, "cloud", undefined, "TIA PC", "tiaScl.setBridge",
         "TIA Portal, PLCSIM and the network are those of the bridge's Windows PC. Click to change."),
       row("Connection", ...linkIcon, linkSays, "tiaScl.bridgeCheck", s && !s.connected
-        ? `${s.detail}\nIs the bridge running? On the TIA PC: .\\scripts\\start-bridge.ps1. Click to check.`
+        ? `${s.detail}\nIs the bridge running? On the TIA PC: Start in install.exe, or .\\scripts\\start-bridge.ps1. Click to check.`
         : "Asked every few seconds. Click to check now."),
       ...(s?.holder === undefined ? [] : [row("TIA turn", blocked ? "lock" : s.holder ? "account" : "unlock", blocked ? "problemsWarningIcon.foreground" : undefined,
         turn, "tiaScl.bridgeCheck", `TIA Portal serves one program at a time. Now: ${turn}.\n` + (blocked

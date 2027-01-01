@@ -36,8 +36,8 @@ const KNOWN = [
     { label: "Download again\u2026", icon: "arrow-down", command: "tiaScl.downloadSoftware" }],
   [/Download configuration '(?:[\w.]*\.)?(\w+)' was unhandled/, m => `Nothing was loaded: TIA asked a question that this download has no answer to (${m[1]}). Load it once from TIA Portal itself, where the question is shown.`],
   [/not confirmed|decided elsewhere/, () => "Nothing was loaded: the confirmation was denied, or nobody answered it in time."],
-  [/bridge: HTTP 50[234]\b/, () => "The bridge's address answers, but the bridge itself does not. Is it running on the TIA PC? There: .\\scripts\\start-bridge.ps1", CHECK],
-  [/^(bridge )?not reachable/, () => "The bridge on the TIA PC does not answer. Is it running? There: .\\scripts\\start-bridge.ps1", CHECK]];
+  [/bridge: HTTP 50[234]\b/, () => "The bridge's address answers, but the bridge itself does not. Is it running on the TIA PC? There: Start in install.exe, or .\\scripts\\start-bridge.ps1", CHECK],
+  [/^(bridge )?not reachable/, () => "The bridge on the TIA PC does not answer. Is it running? There: Start in install.exe, or .\\scripts\\start-bridge.ps1", CHECK]];
 
 // {text, fixes}: the error for a person. The rest of a PowerShell or Python error says where, not what.
 function explain(message) {

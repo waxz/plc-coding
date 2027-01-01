@@ -9,10 +9,12 @@ Fill it with ``python -m bridge login <url>``, which asks without echoing. After
 password, "bridge_token" is that login's session and "user" says whose it is; the password is not kept.
 """
 import functools
+import http.client
 import json
 import urllib.request
 import re
 import os
+import socket
 import stat
 from pathlib import Path
 from urllib.parse import urlparse
@@ -47,9 +49,24 @@ def direct(url):
     return re.sub(r"^(https?://)localhost(?=[:/]|$)", r"\g<1>127.0.0.1", url.strip(), flags=re.IGNORECASE)
 
 
+class _HereConnection(http.client.HTTPConnection):
+    """To this machine. Waiting for a connection with a timeout often ends only at Windows' next clock tick, up to
+    16 ms later, where the connection itself takes 0.3 ms: it is made without one, as nothing here stays unanswered."""
+
+    def connect(self):
+        self.sock = socket.create_connection((self.host, self.port))
+        self.sock.settimeout(self.timeout)
+        self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+
+
+class _Here(urllib.request.HTTPHandler):
+    def http_open(self, request):
+        return self.do_open(_HereConnection, request)
+
+
 @functools.lru_cache(maxsize=8)  # making one takes longer than a request on this machine
 def _opener(here, handlers):
-    return urllib.request.build_opener(*([urllib.request.ProxyHandler({})] if here else []), *handlers)
+    return urllib.request.build_opener(*([urllib.request.ProxyHandler({}), _Here()] if here else []), *handlers)
 
 
 def opened(request, timeout, *handlers):

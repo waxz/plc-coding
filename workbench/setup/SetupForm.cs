@@ -11,8 +11,8 @@ using System.Windows.Forms;
 
 namespace PlcProof.Setup
 {
-    /// <summary>The bridge's setup window: what this PC has, the port, the access token and the authenticator key.
-    /// The work itself is install-bridge.ps1's; this only fills in its options and shows what it says.</summary>
+    /// <summary>The bridge's window. Setup: what this PC has, the port, the access token and the authenticator key; the work
+    /// itself is install-bridge.ps1's, this only fills in its options and shows what it says. Bridge: start, stop and its log.</summary>
     public class SetupForm : Form
     {
         static readonly Color Good = Color.FromArgb(16, 124, 16), Bad = Color.FromArgb(196, 43, 28), Quiet = Color.FromArgb(96, 96, 96);
@@ -21,21 +21,40 @@ namespace PlcProof.Setup
         readonly string home;
         readonly bool prebuilt;
         readonly ComboBox tia = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
-        readonly Label group = Note(), python = Note(), sdk = Note(), portNote = Note(), tokenNote = Note(), keyNote = Note(), codeNote = Note();
+        readonly Label group = Note(), python = Note(), sdk = Note(), running = Note(), portNote = Note(), tokenNote = Note(), keyNote = Note(), codeNote = Note();
         readonly TextBox program = new TextBox { Text = @"C:\Tools\tia" }, folders = new TextBox { Text = @"C:\tia-remote;C:\Projects" };
-        readonly NumericUpDown port = new NumericUpDown { Minimum = 1024, Maximum = 65535, Value = 8765, Width = 90 };
-        readonly TextBox token = new TextBox { ReadOnly = true }, key = new TextBox { ReadOnly = true }, code = new TextBox { MaxLength = 7, Width = 90 };
+        readonly NumericUpDown port = new NumericUpDown { Minimum = 1024, Maximum = 65535, Value = 8765, Width = S(90) };
+        readonly TextBox token = new TextBox { ReadOnly = true }, key = new TextBox { ReadOnly = true }, code = new TextBox { MaxLength = 7, Width = S(90) };
         readonly CheckBox showToken = new CheckBox { Text = "Show", AutoSize = true }, showKey = new CheckBox { Text = "Show the key and the QR code", AutoSize = true };
+        readonly CheckBox downloads = Option("Downloads to a PLC: a person confirms each one", true), editor = Option("Confirm in the editor too, with the authenticator's code", true),
+            plcsimFree = Option("PLCSIM needs no confirmation", false), opcuaFree = Option("OPC UA writes", false), s7Free = Option("S7 writes", false);
+        readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 4000 };
         readonly PictureBox qr = new PictureBox { SizeMode = PictureBoxSizeMode.CenterImage, BackColor = Color.White, BorderStyle = BorderStyle.FixedSingle };
-        readonly TextBox log = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, WordWrap = true, Font = new Font(FontFamily.GenericMonospace, 8.5f) };
-        readonly Button install = Button("Install"), start = Button("Start the bridge"), close = Button("Close"), again = Button("Check again");
-        readonly Label state = new Label { AutoSize = true, Font = new Font(SystemFonts.MessageBoxFont, FontStyle.Bold), Margin = new Padding(3, 9, 12, 3) };
+        readonly TextBox log = Log(), bridgeLog = Log();
+        readonly Button install = Button("Install"), start = Button("\u25B6  Start"), stop = Button("\u25A0  Stop"), again = Button("Check again"), copyLog = Button("Copy"), clearLog = Button("Clear");
+        readonly Label state = State(), runState = State();
+        readonly CheckBox every = Option("Show every request", false);
+        readonly TabControl tabs = new TabControl { Dock = DockStyle.Fill, Padding = new Point(14, 5) };
+        readonly TabPage bridgePage = new TabPage("Bridge") { BackColor = Color.White, Padding = new Padding(10) }, setupPage = new TabPage("Setup") { BackColor = Color.White, Padding = new Padding(10), AutoScroll = true };
+        BridgeRun run;  // the bridge that this window started, while it runs
+        bool closing;
+        static readonly Regex Request = new Regex(@"^\S+ (GET|POST|DELETE) /v1/\S* [23]\d\d\b");  // one that went well
+        const int Kept = 400000;  // characters of the log
 
         string tokenText = "", keyText = "", savedToken = "", savedKey = "", pythonFound, sdkFound;
+        string packageCode;  // of the bridge in this package: a running one with another code is another version
+        readonly string packageVersion;
+        readonly bool example;
         int savedPort;
-        bool busy, looked;
+        bool busy, looked, asking, answers;
 
         static Label Note() { return new Label { AutoSize = true, ForeColor = Quiet, Margin = new Padding(3, 6, 3, 3), UseMnemonic = false }; }
+        static Label State() { return new Label { AutoSize = true, Font = new Font(SystemFonts.MessageBoxFont, FontStyle.Bold), Margin = new Padding(3, 9, 12, 3), UseMnemonic = false }; }
+        static TextBox Log() { return new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, WordWrap = true, Dock = DockStyle.Fill, BackColor = Color.FromArgb(250, 250, 250), Font = new Font(FontFamily.GenericMonospace, 8.5f) }; }
+        static readonly float Scale96 = Dpi();
+        static float Dpi() { using (var screen = Graphics.FromHwnd(IntPtr.Zero)) return screen.DpiX / 96f; }
+        static int S(int pixels) { return (int)(pixels * Scale96); }  // a fixed size on a scaled display
+        static CheckBox Option(string text, bool on) { return new CheckBox { Text = text, Checked = on, AutoSize = true, Margin = new Padding(3, 3, 12, 1) }; }
         static Button Button(string text) { return new Button { Text = text, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(8, 2, 8, 2) }; }
 
         /// <param name="example">made-up secrets, nothing read: for the picture that the tests take</param>
@@ -43,7 +62,9 @@ namespace PlcProof.Setup
         {
             this.home = home;
             prebuilt = File.Exists(Path.Combine(home, "workbench", "bin", "Release", "net48", "tia.core.dll"));
-            Text = "PLC Proof bridge: setup";
+            this.example = example;
+            packageVersion = Machine.PackageVersion(home);
+            Text = "PLC Proof bridge" + (packageVersion == "" ? "" : " " + packageVersion);
             using (var icon = typeof(SetupForm).Assembly.GetManifestResourceStream("install.ico")) if (icon != null) Icon = new Icon(icon);
             Font = SystemFonts.MessageBoxFont;
             AutoScaleMode = AutoScaleMode.Font;
@@ -65,13 +86,27 @@ namespace PlcProof.Setup
             again.Click += (s, e) => Look();
             install.Click += (s, e) => Install();
             start.Click += (s, e) => StartBridge();
-            close.Click += (s, e) => Close();
-            Shown += (s, e) => { if (!looked) Look(); };
+            stop.Click += (s, e) => StopBridge();
+            copyLog.Click += (s, e) => { if (bridgeLog.TextLength > 0) Clipboard.SetText(bridgeLog.Text); };
+            clearLog.Click += (s, e) => bridgeLog.Clear();
+            tabs.SelectedTab = savedPort != 0 && savedToken != "" ? bridgePage : setupPage;  // installed: to start it
+            Shown += (s, e) => { if (!looked) Look(); if (!example) timer.Start(); };
+            timer.Tick += (s, e) => { if (!busy) { CheckPort(); AskRunning(); } };
+            FormClosed += (s, e) => timer.Dispose();
             FormClosing += (s, e) =>
             {
-                if (!busy) return;
-                e.Cancel = true;
-                MessageBox.Show(this, "The setup is still running. Wait until it is done.", Text);
+                if (busy)
+                {
+                    e.Cancel = true;
+                    MessageBox.Show(this, "The setup is still running. Wait until it is done.", Text);
+                }
+                else if (run != null)  // closes when the bridge has ended
+                {
+                    e.Cancel = true;
+                    if (closing || e.CloseReason == CloseReason.UserClosing && MessageBox.Show(this, "The bridge runs in this window. Stop it and close?", Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+                    closing = true;
+                    StopBridge();
+                }
             };
         }
 
@@ -80,7 +115,7 @@ namespace PlcProof.Setup
         {
             var left = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 0, 16, 0) };
             left.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            left.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 430));
+            left.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(430)));
             Action<string, Control[]> row = (label, controls) =>
             {
                 left.Controls.Add(new Label { Text = label, AutoSize = true, Margin = new Padding(3, 7, 10, 3) });
@@ -114,7 +149,7 @@ namespace PlcProof.Setup
             under(folderNote);
             head("Access token");
             var copyToken = Button("Copy"); var newToken = Button("New");
-            token.Width = 422;
+            token.Width = S(422);
             left.Controls.Add(new Label { Text = "Token", AutoSize = true, Margin = new Padding(3, 7, 10, 3) });
             token.Dock = DockStyle.Fill;
             left.Controls.Add(token);
@@ -138,12 +173,12 @@ namespace PlcProof.Setup
             var right = new TableLayoutPanel { ColumnCount = 1, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0) };
             right.Controls.Add(new Label { Text = "Authenticator (TOTP)", AutoSize = true, Font = new Font(SystemFonts.MessageBoxFont, FontStyle.Bold), Margin = new Padding(3, 0, 3, 2) });
             var what = Note();
-            what.MaximumSize = new Size(360, 0);
+            what.MaximumSize = new Size(S(360), 0);
             what.Text = "Scan this with an authenticator app on your phone. With its 6 digits you can confirm changes to a PLC from the editor, too.";
             right.Controls.Add(what);
-            qr.Size = new Size(360, 300);
+            qr.Size = new Size(S(360), S(300));
             right.Controls.Add(qr);
-            key.Width = 360;
+            key.Width = S(360);
             right.Controls.Add(key);
             right.Controls.Add(showKey);
             var copyKey = Button("Copy"); var newKey = Button("New");
@@ -167,25 +202,54 @@ namespace PlcProof.Setup
             top.Controls.Add(left);
             top.Controls.Add(right);
             var buttons = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill, Margin = new Padding(0, 6, 0, 6), WrapContents = false };
-            buttons.Controls.AddRange(new Control[] { install, start, close, state });
-            log.Dock = DockStyle.Fill;
-            log.MinimumSize = new Size(0, 90);
-            var all = new TableLayoutPanel { ColumnCount = 1, RowCount = 3, Dock = DockStyle.Fill, Padding = new Padding(14) };
-            all.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            all.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            all.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            all.Controls.Add(top);
-            all.Controls.Add(buttons);
-            all.Controls.Add(log);
+            buttons.Controls.AddRange(new Control[] { install, state });
+            log.MinimumSize = new Size(0, S(110));
+            setupPage.Controls.Add(Stack(top, buttons, log));
+            bridgePage.Controls.Add(BridgePage());
+            tabs.TabPages.AddRange(new[] { bridgePage, setupPage });
+            var all = new Panel { Dock = DockStyle.Fill, Padding = new Padding(8) };
+            all.Controls.Add(tabs);
             Controls.Add(all);
             var wanted = top.GetPreferredSize(Size.Empty);
-            ClientSize = new Size(wanted.Width + 28, wanted.Height + 48 + 150);
-            MinimumSize = new Size(700, 500);
-            var area = Screen.PrimaryScreen.WorkingArea;  // a small screen: scroll rather than hide the buttons
-            if (Height > area.Height) { Height = area.Height; all.AutoScroll = true; }
-            AcceptButton = install;
-            foreach (var pair in new Dictionary<Control, string> { { tia, "TIA Portal version" }, { port, "Port" }, { program, "Program folder" }, { folders, "Project folders" }, { token, "Access token" }, { key, "Authenticator key" }, { code, "Code of the authenticator app" }, { log, "Messages of the setup" }, { qr, "QR code of the authenticator key" } })
+            ClientSize = new Size(wanted.Width + S(60), wanted.Height + S(48 + 150 + 60));
+            MinimumSize = new Size(S(560), S(420));
+            var area = Screen.PrimaryScreen.WorkingArea;  // a small screen: the Setup tab scrolls
+            Size = new Size(Math.Min(Width, area.Width), Math.Min(Height, area.Height));
+            foreach (var pair in new Dictionary<Control, string> { { tia, "TIA Portal version" }, { port, "Port" }, { program, "Program folder" }, { folders, "Project folders" }, { token, "Access token" }, { key, "Authenticator key" }, { code, "Code of the authenticator app" }, { log, "Messages of the setup" }, { bridgeLog, "Log of the bridge" }, { qr, "QR code of the authenticator key" } })
                 pair.Key.AccessibleName = pair.Value;
+        }
+
+        // one under the other; the last takes what is left
+        static TableLayoutPanel Stack(params Control[] parts)
+        {
+            var all = new TableLayoutPanel { ColumnCount = 1, RowCount = parts.Length, Dock = DockStyle.Fill };
+            all.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            for (int i = 0; i < parts.Length; i++)
+            {
+                all.RowStyles.Add(i == parts.Length - 1 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.AutoSize));
+                all.Controls.Add(parts[i]);
+            }
+            return all;
+        }
+
+        static FlowLayoutPanel Line(params Control[] parts)
+        {
+            var line = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0), WrapContents = true, Dock = DockStyle.Fill };
+            line.Controls.AddRange(parts);
+            return line;
+        }
+
+        Control BridgePage()
+        {
+            start.Font = new Font(SystemFonts.MessageBoxFont, FontStyle.Bold);
+            running.Margin = new Padding(3, 4, 3, 6);
+            var options = new GroupBox { Text = "For the next start", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill, Padding = new Padding(8, 4, 8, 6) };
+            var free = new Label { Text = "No confirmation for:", AutoSize = true, Margin = new Padding(3, 5, 6, 1) };
+            var inside = new TableLayoutPanel { ColumnCount = 1, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill };
+            foreach (var line in new Control[] { downloads, editor, plcsimFree, Line(free, opcuaFree, s7Free) }) inside.Controls.Add(line);
+            options.Controls.Add(inside);
+            every.Margin = new Padding(12, 7, 3, 3);
+            return Stack(Line(start, stop, runState), running, options, Line(new Label { Text = "Log", AutoSize = true, Font = new Font(SystemFonts.MessageBoxFont, FontStyle.Bold), Margin = new Padding(3, 9, 10, 3) }, copyLog, clearLog, every), bridgeLog);
         }
 
         // ---- what is there already ----
@@ -208,7 +272,7 @@ namespace PlcProof.Setup
             token.Text = showToken.Checked ? tokenText : Dots;
             key.Text = showKey.Checked ? Regex.Replace(keyText, "(.{4})(?!$)", "$1 ") : Dots;
             var old = qr.Image;
-            qr.Image = showKey.Checked ? Qr.Picture(Machine.Uri(keyText, "PLC Proof bridge " + Environment.MachineName), 298) : null;
+            qr.Image = showKey.Checked ? Qr.Picture(Machine.Uri(keyText, "PLC Proof bridge " + Environment.MachineName), S(298)) : null;
             if (old != null) old.Dispose();
             CheckCode();
         }
@@ -228,10 +292,38 @@ namespace PlcProof.Setup
         {
             bool used = false;
             try { used = Machine.PortInUse((int)port.Value); } catch (SystemException) { }
+            if (used != portUsed) { portUsed = used; if (!used) { answers = false; Running(null); } }
             bool moved = savedPort != 0 && savedPort != port.Value;
             Say(portNote, used ? port.Value == savedPort ? "In use now, probably by the bridge: stop it first" : "\u2717 Another program uses it"
                 : moved ? "Change it in the extension and the tunnel too" : "Only this PC reaches it: 127.0.0.1", used ? Bad : Quiet);
             Ready();
+        }
+
+        bool portUsed;
+
+        // whether the bridge runs, and whether it is the one of this package: a replaced bridge goes on with its old code until it starts again
+        void AskRunning()
+        {
+            if (example || asking || savedPort == 0 || savedToken == "") { if (!asking && !answers) Running(null); return; }
+            asking = true;
+            int at = savedPort;
+            string with = savedToken;
+            new Thread(() =>
+            {
+                var said = Machine.Running(at, with);
+                Later(() => { asking = false; answers = said != null; Running(said); });
+            }) { IsBackground = true }.Start();
+        }
+
+        void Running(Dictionary<string, object> said)
+        {
+            if (said == null) { Say(running, savedPort == 0 || savedToken == "" ? "Not installed yet: press Install in Setup" : "Not running", Quiet); Ready(); return; }
+            if (said.Count == 0) { Say(running, "\u2717 A bridge runs with another token: stop it where it was started, then start it here", Bad); return; }
+            Ready();
+            string version = Machine.Text(said, "version"), made = Machine.Text(said, "code");
+            if (made == "") Say(running, "\u2717 An old version runs: stop it where it was started, press Install in Setup, then start it here", Bad);
+            else if (packageCode != null && made != packageCode) Say(running, "\u2717 " + version + " runs, not the version of this package: stop it, press Install in Setup, then start it here", Bad);
+            else Say(running, "\u2713 " + version + " runs" + (packageCode == null ? "" : ", the same as in this package"), Good);
         }
 
         // Python and the SDK are asked in the background: starting them takes a moment
@@ -251,10 +343,11 @@ namespace PlcProof.Setup
             CheckPort();
             ThreadStart ask = () =>
             {
-                string p = Machine.Python(), s = prebuilt ? "" : Machine.DotnetSdk();
+                string p = Machine.Python(), s = prebuilt ? "" : Machine.DotnetSdk(), c = p == null ? null : Machine.PackageCode(home);
                 Action show = () =>
                 {
-                    pythonFound = p; sdkFound = s;
+                    pythonFound = p; sdkFound = s; packageCode = c;
+                    AskRunning();
                     Say(python, p != null ? "\u2713 " + p : "\u2717 Install Python 3.9 or newer from python.org", p != null ? Good : Bad);
                     if (!prebuilt) Say(sdk, s != null ? "\u2713 " + s : "\u2717 Install the .NET SDK: dotnet.microsoft.com/download", s != null ? Good : Bad);
                     Ready();
@@ -288,10 +381,12 @@ namespace PlcProof.Setup
 
         void Ready()
         {
+            start.Enabled = !busy && run == null && !answers && savedPort != 0 && savedToken != "" && File.Exists(Machine.ConfigFile);
+            stop.Enabled = run != null && !run.Stopping;
+            foreach (var option in new[] { downloads, editor, plcsimFree, opcuaFree, s7Free }) option.Enabled = run == null;
             if (busy) return;
-            string missing = Missing();
+            string missing = run != null ? "The bridge runs: stop it before you install." : Missing();
             install.Enabled = missing == "";
-            start.Enabled = savedPort != 0 && savedToken != "" && File.Exists(Machine.ConfigFile);
             if (missing != "") Say(state, missing, Bad);
             else if (state.ForeColor == Bad) Say(state, "", Quiet);
         }
@@ -300,7 +395,7 @@ namespace PlcProof.Setup
         void Install()
         {
             string missing = Missing();
-            if (missing != "" || busy) return;
+            if (missing != "" || busy || run != null) return;
             log.Clear();
             busy = true;
             foreach (var control in new Control[] { install, start, again, tia, port, program, folders }) control.Enabled = false;
@@ -316,14 +411,14 @@ namespace PlcProof.Setup
                 begin.UseShellExecute = false;
                 begin.CreateNoWindow = true;
                 begin.RedirectStandardOutput = begin.RedirectStandardError = true;
-                var run = new Process { StartInfo = begin, EnableRaisingEvents = true };
+                var script = new Process { StartInfo = begin, EnableRaisingEvents = true };
                 DataReceivedEventHandler said = (s, e) => { if (e.Data != null) Later(() => log.AppendText(e.Data + Environment.NewLine)); };
-                run.OutputDataReceived += said;
-                run.ErrorDataReceived += said;
-                run.Start();
-                run.BeginOutputReadLine();
-                run.BeginErrorReadLine();
-                new Thread(() => { run.WaitForExit(); int result = run.ExitCode; Later(() => Done(result)); }) { IsBackground = true }.Start();
+                script.OutputDataReceived += said;
+                script.ErrorDataReceived += said;
+                script.Start();
+                script.BeginOutputReadLine();
+                script.BeginErrorReadLine();
+                new Thread(() => { script.WaitForExit(); int result = script.ExitCode; Later(() => Done(result)); }) { IsBackground = true }.Start();
             }
             catch (Exception error) when (error is SystemException || error is System.ComponentModel.Win32Exception)
             {
@@ -341,22 +436,64 @@ namespace PlcProof.Setup
             var config = Machine.Config();
             if (config.ContainsKey("port")) savedPort = Convert.ToInt32(config["port"]);
             CheckPort();
-            if (result == 0) Say(state, "\u2713 Installed. Now start the bridge.", Good);
+            if (result == 0) Say(state, "\u2713 Installed. Start it in the tab Bridge.", Good);
             else Say(state, "\u2717 Not finished: the last messages below say why.", Bad);
         }
 
-        // in a window of its own, which stays: confirmations and messages of the bridge are in it
+        // in this window: its log is below the button. Questions about a PLC still open windows of their own
         void StartBridge()
         {
+            string free = string.Join(" and ", new[] { opcuaFree, s7Free }.Where(o => o.Checked).Select(o => o.Text));
+            if (free != "" && MessageBox.Show(this, "Start without confirmation for " + free + "?\n\nEverybody with the bridge's token can then write values to every PLC it reaches, real ones too, and nobody is asked. "
+                + "It holds until the bridge ends.\n\nWithout this, each user can free them in the editor, which a person confirms once.", Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
             try
             {
-                var begin = Machine.Script(Path.Combine(home, "scripts", "start-bridge.ps1"));
-                begin.Arguments = "-NoExit " + begin.Arguments;
-                begin.UseShellExecute = true;
-                Process.Start(begin);
-                Say(state, "\u2713 The bridge runs in its own window. Closing that window stops it.", Good);
+                if (editor.Checked && savedKey == "") { Machine.WriteSecret(Machine.KeyFile, keyText); savedKey = keyText; keyNote.Text = "Saved."; }
+                Note("Starting\u2026");
+                run = new BridgeRun(home, Machine.StartOptions(downloads.Checked, editor.Checked, plcsimFree.Checked, opcuaFree.Checked, s7Free.Checked),
+                    line => Later(() => { if (every.Checked || !Request.IsMatch(line)) Note(line.Replace("Ctrl+C stops it. ", "")); }), result => Later(() => Ended(result)));
+                Say(runState, "\u2713 Started. Closing this window stops it.", Good);
             }
-            catch (Exception error) when (error is SystemException || error is System.ComponentModel.Win32Exception) { Say(state, error.Message, Bad); }
+            catch (Exception error) when (error is SystemException || error is IOException || error is System.ComponentModel.Win32Exception) { run = null; Say(runState, error.Message, Bad); }
+            Ready();
         }
+
+        void Note(string line)
+        {
+            if (bridgeLog.TextLength > Kept) bridgeLog.Text = bridgeLog.Text.Substring(bridgeLog.TextLength - Kept / 2);
+            bridgeLog.AppendText((Regex.IsMatch(line, @"^\d\d:\d\d:\d\d ") ? "" : DateTime.Now.ToString("HH:mm:ss ")) + line + Environment.NewLine);
+        }
+
+        void StopBridge()
+        {
+            if (run == null || run.Stopping) return;
+            Note("Stopping\u2026");
+            Say(runState, "Stopping\u2026 TIA Portal is closed first, if the bridge uses it.", Quiet);
+            run.Stop();
+            Ready();
+        }
+
+        void Ended(int result)
+        {
+            bool asked = run != null && run.Stopping;
+            run = null;
+            answers = false;
+            Note(asked ? "Stopped." : "The bridge ended (exit code " + result + ").");
+            Say(runState, asked ? "Stopped." : "\u2717 The bridge ended: the log says why.", asked ? Quiet : Bad);
+            Running(null);
+            CheckPort();
+            if (closing) Close();
+        }
+
+        /// <summary>For the tests: what the tab looks like while the bridge runs.</summary>
+        public void Example()
+        {
+            tabs.SelectedTab = bridgePage;
+            Say(runState, "\u2713 Started. Closing this window stops it.", Good);
+            Say(running, "\u2713 " + packageVersion + " runs, the same as in this package", Good);
+            Note("version " + packageVersion + ", code " + packageCode);
+            Note("bridge on http://127.0.0.1:8765");
+        }
+        public void ShowSetup() { tabs.SelectedTab = setupPage; }
     }
 }

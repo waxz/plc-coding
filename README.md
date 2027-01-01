@@ -52,18 +52,18 @@ git clone https://github.com/waxz/plc-coding.git
 Then from its root, on Ubuntu:
 
 ```bash
-./scripts/install-extension.sh
+python3 scripts/install.py
 ```
 
 On Windows:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\install-extension.ps1
+py scripts\install.py
 ```
 
 Both ways give an extension for our [login server](login-server/README.md): log in with the user name and password from your administrator. For one without a login, build it with `python3 scripts/release.py extension --no-login-server`.
 
-On Windows and Ubuntu alike, from this folder: `python3 scripts/build.py` builds the extension, with softplc inside, into `dist/`; `python3 scripts/install.py` builds it and installs it into the editors on this machine.
+To build without installing: `python3 scripts/build.py` makes softplc's environment, the extension and the bridge's package, and tries each. Name `softplc`, `extension` or `bridge` for only that one. The packages are in `dist/`.
 
 ### The bridge
 
@@ -88,13 +88,15 @@ Already unpacked without that? Unblock `install.exe` itself in the same way; ins
 2. **Port** is where the bridge listens, on this PC only: `127.0.0.1`.
 3. **Access token** is for the extension's field **Bridge token**, under **TIA Portal**. It is the bridge's only login.
 4. **Authenticator:** scan the QR code with an authenticator app on your phone, and try its code. With such a code you can confirm changes to a PLC from the editor.
-5. Click **Install**, then **Start the bridge**.
+5. Click **Install**. Then, in the tab **Bridge**, click **Start**.
+
+**The tab Bridge** starts and stops the bridge and shows its log; the window has to stay open while you use the bridge. It says which version runs, and when that isn't the one in this package. Before a start you choose whether downloads are allowed, whether the editor may confirm with the authenticator's code, and what needs no confirmation. Start `install.exe` again at any time: it opens on this tab once the bridge is installed.
 
 Run it again to change the port, or to see the token or the QR code. Without a window, `install-bridge.cmd` does the same (`.\install-bridge.cmd -Port 8765`). Windows says that `install-bridge.ps1` "is not digitally signed" when you run that file itself; the `.cmd` files start the scripts without changing any setting of Windows.
 
 If the package has no `tia.exe`, this compiles it, which needs the .NET SDK ([why](docs/design/releases.md#tiaexe)). In the repository, run `workbench\build-windows.ps1` instead.
 
-To start it later without the window:
+To start it without this window, in PowerShell:
 
 ```powershell
 .\start-bridge.cmd

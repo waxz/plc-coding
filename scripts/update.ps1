@@ -36,8 +36,11 @@ Run 'build tia.exe' (Join-Path $root 'workbench\build-windows.ps1') $build
 
 if ($Extension) {
     Write-Host "`n== install the VS Code extension" -ForegroundColor Cyan
-    & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'install-extension.ps1')
-    if ($LASTEXITCODE -ne 0) { Write-Host 'The extension was not installed. The bridge does not need it and starts anyway.' -ForegroundColor Red }
+    # py first: a bare "python" may be the Microsoft Store's stub
+    $python = if (Get-Command py -ErrorAction SilentlyContinue) { 'py' } else { 'python' }
+    $installed = $false
+    try { & $python (Join-Path $PSScriptRoot 'install.py'); $installed = $LASTEXITCODE -eq 0 } catch { Write-Host $_ }
+    if (-not $installed) { Write-Host 'The extension was not installed. The bridge does not need it and starts anyway.' -ForegroundColor Red }
 }
 
 if (-not $NoBridge) {
