@@ -410,7 +410,7 @@ class EditorBridgeTests(unittest.TestCase):
         finally:
             link.close()
 
-    def watch(self, write=True):
+    def watch(self, write=True, url="bridge:192.168.0.1", root=None):
         """The Monitor page's helper at a PLC: (say, heard), where heard(test) waits for a message."""
         import io
         import json
@@ -418,7 +418,7 @@ class EditorBridgeTests(unittest.TestCase):
         import time
         import plc_watch
         lines, out = queue.Queue(), io.StringIO()
-        thread = threading.Thread(target=plc_watch.run, args=("bridge:192.168.0.1", None, iter(lines.get, None), out), kwargs={"write": write}, daemon=True)
+        thread = threading.Thread(target=plc_watch.run, args=(url, root, iter(lines.get, None), out), kwargs={"write": write}, daemon=True)
         thread.start()
         self.addCleanup(thread.join, 10)
         self.addCleanup(lines.put, None)
@@ -457,6 +457,34 @@ class EditorBridgeTests(unittest.TestCase):
         self.assertEqual([{'"D".a': 5, '"D".b': 6}], self.link.writes)
         self.assertEqual(1, len(asked))
         self.assertRegex(asked[0]["command"], r"asked by: .*#\w+ on ")
+
+    def test_the_monitor_page_over_s7(self):
+        """Names go out as addresses, and a write is confirmed by a person."""
+        asked, source = [], self.here / "plc"
+
+        class Person:
+            def ask(self, request):
+                asked.append(request)
+                return {"allow": True, "scope": "once"}
+        self.service.confirm, self.service.approver = "all", Person()
+        source.mkdir()
+        (source / "D.db").write_text("DATA_BLOCK \"D\"\n{ S7_Optimized_Access := 'FALSE' }\nVERSION : 0.1\n   STRUCT\n      a : Int;\n"
+                                     "      b : Bool;\n   END_STRUCT;\nBEGIN\nEND_DATA_BLOCK\n")
+        (source / ".tia-sync").mkdir()
+        (source / ".tia-sync" / "numbers.json").write_text('{"plc": {"D": 5}}')
+        self.link.values.update({"%DB5.DBW0:Int": 3, "%DB5.DBX2.0:Bool": True, "%MB0:Byte": 0})
+        import vscode_bridge
+        vscode_bridge.softplc_package()
+        say, heard = self.watch(url="bridge+s7:192.168.0.1", root=str(source))
+        self.assertTrue(heard(lambda m: "source" in m)[0]["source"]["writable"])
+        say({"watch": ['"D".a', '"D"."b"', '"D".c']})
+        found = heard(lambda m: m.get("values"))[0]
+        self.assertEqual({'"D".a': 3, '"D"."b"': True}, found["values"])
+        self.assertIn("no such variable", found["errors"]['"D".c'])
+        say({"write": {"name": '"D".a', "value": 5}})
+        heard(lambda m: m.get("written") == {"name": '"D".a', "error": ""})
+        self.assertEqual([{"%DB5.DBW0:Int": 5}], self.link.writes)
+        self.assertEqual(1, len(asked))
 
     def test_a_denied_write_and_a_page_that_may_not(self):
         from bridge.plc import Denied

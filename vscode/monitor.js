@@ -4,7 +4,7 @@
 const vscode = require("vscode");
 const fs = require("fs");
 const path = require("path");
-const { leave } = require("./livemonitor");
+const { leave, FREE_HOURS } = require("./livemonitor");
 const readline = require("readline");
 
 const panels = new Map();  // a PLC's name -> its panel
@@ -16,6 +16,8 @@ const PAGE = (nonce, uri, csp) => `<!doctype html><html><head><meta charset="utf
 <header>
   <span id="dot" class="dot"></span><span id="status">not connected</span>
   <span id="kind"><button data-kind="direct" title="An address that this machine reaches by itself: this PLC's simulation, or a PLC in the same network (read only)">Direct IP</button><button data-kind="bridge" title="The PLC or PLCSIM at this PLC's address, reached by the TIA PC">Over Bridge</button></span>
+  <span id="protocol"><button data-protocol="opcua">OPC UA</button><button data-protocol="s7">S7</button></span>
+  <button id="lock" hidden></button>
   <span id="where"><input id="address" spellcheck="false" autocomplete="off"><button id="found" title="what the last scan found" aria-label="Results of the scan">\u25be</button></span>
   <button id="scan" title="Look for PLCs and simulators">Scan</button>
   <button id="connect" class="primary">Connect</button>
@@ -74,7 +76,7 @@ const empty = config => !config.tables.some(t => t.rows?.length) && !config.tren
 
 // plc: {name, folder}; a folder that names no PLC: {name: "", folder}.
 // deps: {start(args) -> child process, output, memory: the workspace's state, sources: a Sources, plc: undefined for no PLC,
-//        setAddress: async (address), scan: async ("direct" | "bridge") => {found: [{address, label}], note}, bridgeUrl}
+//        setAddress: async (address), scan: async ("direct" | "bridge", "opcua" | "s7") => {found: [{address, label}], note}, bridgeUrl}
 // what a PLC's Monitor has, for the side bar
 function kept(folder) {
   try { return parse(fs.readFileSync(path.join(folder, FILE), "utf8")); } catch { return { tables: [], trends: [] }; }
@@ -93,7 +95,7 @@ function open(context, plc, deps, show) {
     enableScripts: true, retainContextWhenHidden: true,
     localResourceRoots: [vscode.Uri.joinPath(here, "media"), vscode.Uri.joinPath(here, "vendor")] });
   panels.set(plc.name, panel);
-  let closed = false, child, watched = [], url;  // url: what the helper reads, undefined when disconnected
+  let closed = false, child, watched = [], url, now = {}, where = {};  // now: the last values; where: {name: address}; url: what the helper reads, undefined when disconnected
   const post = message => closed || panel.webview.postMessage(message);
   // how the last download to this PLC ended: why the PLC may lack what the files have
   panel.tellLoaded = () => post({ loaded: deps.loads?.()[deps.sources.address(deps.plc)] || null });
@@ -134,7 +136,11 @@ function open(context, plc, deps, show) {
     const run = child = deps.start(["watch", "--source", url, "--root", plc.folder, "--write"]);
     readline.createInterface({ input: run.stdout }).on("line", line => {
       if (child !== run) return;  // a source left behind has nothing to say
-      try { post(JSON.parse(line)); } catch { deps.output.appendLine(line); }
+      let said;
+      try { said = JSON.parse(line); } catch { return deps.output.appendLine(line); }
+      if (said.values) now = said.values;
+      if (said.names) where = Object.fromEntries(said.names.map(n => [n.name, n.address]));
+      post(said);
     });
     run.stderr.on("data", data => deps.output.append(String(data)));
     run.on("error", error => post({ error: error.message }));
@@ -142,6 +148,29 @@ function open(context, plc, deps, show) {
     run.stdin.on("error", () => { });
     send({ watch: watched });
   };
+
+  // Over S7 from this machine there is no bridge that asks: this page does, before each write, unless the person freed them.
+  async function write(values) {
+    const lock = deps.sources.lock(deps.plc), run = child, refuse = error => values.forEach(v => post({ written: { name: v.name, error } }));
+    if (!run || !values.length) return;
+    if (lock?.way === "direct" && !lock.free) {
+      const lines = values.map(v => `${v.name}${where[v.name] ? ` (${where[v.name]})` : ""}: ${now[v.name] ?? "?"} \u2192 ${v.value}`);
+      const go = await vscode.window.showWarningMessage(`Write to the PLC at ${lock.address} over S7?`, { modal: true,
+        detail: `${lines.slice(0, 20).join("\n")}${lines.length > 20 ? `\nand ${lines.length - 20} more` : ""}\n\nFrom this machine, without the bridge: no role is checked and nothing is logged. If this is a real PLC, a machine may move.` }, "Write");
+      if (go !== "Write") return refuse("not confirmed");
+      if (child !== run) return refuse("the source was changed meanwhile");
+    }
+    send({ write: values });
+  }
+  async function toggleLock() {
+    const lock = deps.sources.lock(deps.plc);
+    if (!lock) return;
+    if (lock.way === "bridge") return vscode.commands.executeCommand(`tiaScl.${lock.protocol}Auto`);  // a person confirms freeing it
+    if (!lock.free && await vscode.window.showWarningMessage(`Stop confirming S7 writes to ${lock.address}?`, { modal: true,
+      detail: `Every value you write on a Monitor page of this window then goes to that PLC at once, for ${FREE_HOURS} hours, or until you lock it again or the window is reloaded. ` +
+        "It goes from this machine, without the bridge: no role is checked and nothing is logged. If this is a real PLC, a machine may move." }, "Free the Writes") !== "Free the Writes") return;
+    deps.sources.freeDirect(lock.address, !lock.free);
+  }
 
   // shows the choice the editors have too, and reads from it: always, or only when something is being read
   async function follow(connect) {
@@ -185,15 +214,19 @@ function open(context, plc, deps, show) {
       const kind = message.kind === "direct" && !deps.sources.direct(deps.plc) ? "simulation" : message.kind;
       if (deps.sources.chosen(deps.plc) === kind) await follow(true);
       else await deps.sources.choose(deps.plc, kind);  // every view of this PLC follows, this one too
+    } else if (message.protocol) {
+      await deps.sources.useProtocol(deps.plc, message.protocol);
     } else if (message.watch) {
       watched = message.watch;
       send({ watch: watched });
     } else if (message.write) {
-      send({ write: message.write });
+      await write([message.write].flat());
+    } else if (message.lock) {
+      await toggleLock();
     } else if (message.browse) {
       send({ browse: true });
     } else if (message.scan) {
-      try { post({ found: await deps.scan(message.scan), of: message.scan }); }
+      try { post({ found: await deps.scan(message.scan, deps.sources.protocol(deps.plc)), of: message.scan }); }
       catch (error) { post({ found: { found: [], note: error.message.split("\n")[0] }, of: message.scan }); }
     } else if (message.config) {
       keep(message.config);

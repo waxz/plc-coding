@@ -43,10 +43,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from build_info import about
+
 from . import identity, roles
 from .activity import Activity, describe_command
 from .users import LoginRefused, Users, default_file
 
+BUILD = about()  # of this process: what lies on the disk may be newer
 MAX_BODY = 100 * 1024 * 1024  # a 64 MB file in base64, and some
 LONGEST_WAIT = 25
 REFUSED = {"download": "download is not available over the bridge: a person downloads at this machine"}
@@ -71,7 +74,7 @@ SESSIONS = "plc-coding"
 
 #: What is asked of /v1/plc/ without the lease: it changes nothing, or goes to a PLC over OPC UA or S7 and has nothing
 #: to do with TIA Portal. A write still needs the role, and the person who confirms.
-NO_LEASE = ("instances", "adapters", "scan", "connect", "read", "write", "run", "disconnect", "opcua-auto")
+NO_LEASE = ("instances", "adapters", "scan", "connect", "read", "write", "run", "disconnect", "opcua-auto", "s7-auto")
 
 
 class Bridge:
@@ -326,7 +329,7 @@ class Bridge:
             self.free.discard(job)
 
     def health(self):
-        return {"ok": True, "tia": "running" if self._tia is not None else "stopped", "lease": self.lease is not None,
+        return {"ok": True, **BUILD, "tia": "running" if self._tia is not None else "stopped", "lease": self.lease is not None,
                 "holder": self.holder()}
 
     # -- backups: a fallback to the last good state, kept on the PC, at most KEEP per project --
@@ -521,7 +524,7 @@ class Handler(BaseHTTPRequestHandler):
         parts = parts[1:]
         if self.command == "GET" and parts == ["health"]:
             return self.reply(200, {**self.bridge.health(), "user": user, "role": self.role,
-                                    **({"opcua_auto": self.bridge.plc.opcua_auto(user)} if hasattr(self.bridge.plc, "opcua_auto") else {})})
+                                    **({f"{p}_auto": self.bridge.plc.auto(p, user) for p in ("opcua", "s7")} if hasattr(self.bridge.plc, "auto") else {})})
         if self.command == "GET" and parts == ["activity"]:
             return self.activity_route(url)
         if self.command == "POST" and parts == ["logout"]:
@@ -726,7 +729,8 @@ class Handler(BaseHTTPRequestHandler):
             "read": lambda: (service.read, (body["id"], list(body["tags"])), {"each": True} if body.get("each") is True else {}),
             "write": lambda: (service.write, (body["id"], dict(body["values"])), {"by": self.asker()}),
             "run": lambda: (service.run, (body["id"], str(body["script"])), {"by": self.asker()}),
-            "opcua-auto": lambda: (service.set_opcua_auto, (body["on"] is True,), {"user": who, "by": self.asker()}),
+            "opcua-auto": lambda: (service.set_auto, ("opcua", body["on"] is True), {"user": who, "by": self.asker()}),
+            "s7-auto": lambda: (service.set_auto, ("s7", body["on"] is True), {"user": who, "by": self.asker()}),
             "disconnect": lambda: (service.disconnect, (body["id"],), {}),
             "netscan": lambda: (service.net_scan, (body["subnet"],),
                                 {"ports": body.get("ports"), "rate": body.get("rate", 20), "may": may, "by": self.asker()}),
@@ -748,7 +752,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(202, {"id": bridge.call(bridge.download, body["device"], body["interface"], tia=True,
                                                       record=record, may=may, by=self.asker(), **options)})
         if action not in calls:
-            return self.reply(404, {"error": "plc: instances, plcsim, adapters, scan, connect, read, write, run, disconnect, opcua-auto, download"})
+            return self.reply(404, {"error": "plc: instances, plcsim, adapters, scan, connect, read, write, run, disconnect, opcua-auto, s7-auto, download"})
         try:
             function, args, kwargs = calls[action]()
         except KeyError as error:
@@ -767,10 +771,11 @@ class Handler(BaseHTTPRequestHandler):
                 may(kind)
             what = {"address": where, "target": kind, **({"values": args[1]} if action == "write" else {"script": args[1]})}
             record = self.began("write" if action == "write" else "test script", what)
-        elif action == "opcua-auto":
-            self.need("engineer", "to have OPC UA writes done without asking")
-            on = f"opcua-auto {who or ''}"  # it may wait for a person: nobody else's lane
-            record = self.began("confirmations", f"OPC UA writes without asking: {'on' if args[0] else 'off'}")
+        elif action in ("opcua-auto", "s7-auto"):
+            name = "S7" if action == "s7-auto" else "OPC UA"
+            self.need("engineer", f"to have {name} writes done without asking")
+            on = f"{action} {who or ''}"  # it may wait for a person: nobody else's lane
+            record = self.began("confirmations", f"{name} writes without asking: {'on' if args[1] else 'off'}")
         elif action == "plcsim" and body["action"] != "list":
             self.need("engineer", "to start or stop a simulator")
             record = self.began("simulator", f"{body['action']} {body.get('name')}")
@@ -856,6 +861,7 @@ def main(argv=None):
     parser.add_argument("--opcua-writes", choices=("ask", "auto"), default="ask",
                         help="ask: OPC UA writes are confirmed as --confirm says, until a user has that switched off in the editor, which "
                              "is confirmed once; auto: nobody's OPC UA writes are confirmed, at real PLCs either (the roles still count)")
+    parser.add_argument("--s7-writes", choices=("ask", "auto"), default="ask", help="the same for S7 writes (PUT)")
     parser.add_argument("--remote-approval", choices=("off", "totp", "open"), default="off",
                         help="whether the editor may answer a confirmation for a real PLC: off (only this PC's window), "
                              "totp (with the code of an authenticator app on the person's phone: an AI agent on the "
@@ -891,9 +897,10 @@ def main(argv=None):
         board = ApprovalBoard(default_approver(), arguments.remote_approval, secret,
                               log=lambda text: print(time.strftime("%H:%M:%S ") + text, file=sys.stderr, flush=True))
         plc = PlcService(approver=board, confirm=arguments.confirm)
-        plc.opcua_all = arguments.opcua_writes == "auto"
-        if plc.opcua_all:
-            print("WARNING: OPC UA writes are NOT confirmed by anybody, at real PLCs either (--opcua-writes auto)", file=sys.stderr)
+        for protocol, name, chosen in (("opcua", "OPC UA", arguments.opcua_writes), ("s7", "S7", arguments.s7_writes)):
+            if chosen == "auto":
+                plc.free_for_all.add(protocol)
+                print(f"WARNING: {name} writes are NOT confirmed by anybody, at real PLCs either (--{protocol}-writes auto)", file=sys.stderr)
         print(f"tag access on; confirmed by a person: {'every PLC, PLCSIM included' if arguments.confirm == 'all' else 'real PLCs (PLCSIM goes ahead)'}; "
               f"where: this PC's window"
               + {"off": "", "totp": ", or the editor with the code from the authenticator app",
@@ -902,7 +909,9 @@ def main(argv=None):
     users = Users(arguments.users_file)
     activity = Activity(Path(arguments.users_file).parent / "activity")
     activity.record("bridge started", {}, what={"downloads": arguments.downloads, "confirm": arguments.confirm, "OPC UA writes": arguments.opcua_writes,
+                                                "S7 writes": arguments.s7_writes, "version": BUILD["version"],
                                                 "remote approval": arguments.remote_approval, "token role": arguments.token_role})
+    print(f"version {BUILD['version'] or 'not known'}, code {BUILD['code']}", file=sys.stderr)
     print(f"activity log: {activity.folder}; the bridge's own token has the role {arguments.token_role}", file=sys.stderr)
     if users.names():
         print("logins: " + ", ".join(f"{name} ({users.role_of(name)})" for name in users.names()), file=sys.stderr)

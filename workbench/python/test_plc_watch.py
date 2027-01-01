@@ -5,6 +5,7 @@ import unittest
 from unittest import mock
 
 import plc_watch
+import s7_names
 
 
 class Plc:
@@ -137,6 +138,174 @@ class ReadEach(unittest.TestCase):
             return [json.loads(line) for line in out.getvalue().splitlines()]
         self.assertTrue(any("by name only" in m.get("message", "") for m in said([])))
         self.assertFalse(any("message" in m or "browse" in m for m in said([{"name": "a"}])))
+
+
+TAGS = """<?xml version="1.0" encoding="utf-8"?>
+<Document><SW.Tags.PlcTagTable ID="0"><AttributeList><Name>IO</Name></AttributeList><ObjectList>
+<SW.Tags.PlcTag ID="1" CompositionName="Tags"><AttributeList><DataTypeName>Int</DataTypeName><LogicalAddress>%MW10</LogicalAddress><Name>Level</Name></AttributeList></SW.Tags.PlcTag>
+<SW.Tags.PlcTag ID="2" CompositionName="Tags"><AttributeList><DataTypeName>Bool</DataTypeName><LogicalAddress>%M0.3</LogicalAddress><Name>Lamp</Name></AttributeList></SW.Tags.PlcTag>
+</ObjectList></SW.Tags.PlcTagTable></Document>"""
+PLAIN = """DATA_BLOCK "Plain"
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+   STRUCT
+      on : Bool;
+      n : Array[1..3] of Int;
+      text : String[5];
+      pause : LTime;
+      part : "Part";
+   END_STRUCT;
+BEGIN
+END_DATA_BLOCK
+"""
+PART = """TYPE "Part"
+VERSION : 0.1
+   STRUCT
+      c : Char;
+      x : Real;
+   END_STRUCT;
+END_TYPE
+"""
+FAST = PLAIN.replace("Plain", "Fast").replace("{ S7_Optimized_Access := 'FALSE' }\n", "")
+
+
+class OverS7(unittest.TestCase):
+    """Names become addresses, from the folder's files and TIA's block numbers; what has none says why."""
+
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        import vscode_bridge
+        vscode_bridge.softplc_package()
+        held = tempfile.TemporaryDirectory()
+        self.addCleanup(held.cleanup)
+        self.root = Path(held.name)
+        self.files = {"src/Plain.db": PLAIN, "src/Fast.db": FAST, "src/Part.udt": PART, "src/tags/IO.xml": TAGS}
+        for name, text in self.files.items():
+            for path in (self.root / name, self.root / ".tia-sync" / "base" / name):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+        (self.root / "plc-project.json").write_text(json.dumps({"version": 1, "sourceFolder": ".", "plcs": [{"name": "one", "folder": "src"}]}))
+        (self.root / ".tia-sync" / "manifest.json").write_text(json.dumps({"device": "one", "objects": {
+            n: {"name": n.split("/")[-1].split(".")[0], "kind": "tag" if "tags" in n else "type" if n.endswith("udt") else "block"} for n in self.files}}))
+        self.number(7)
+
+    def number(self, n):
+        s7_names.keep_numbers(self.root / ".tia-sync", "one", {"Plain": n, "Fast": 8})
+
+    def names(self):
+        return s7_names.Names(self.root / "src")
+
+    def test_addresses(self):
+        found = {v["name"]: v["address"] for v in self.names().listed}
+        self.assertEqual({'"Plain"."on"': "%DB7.DBX0.0", '"Plain"."n"[0]': "%DB7.DBW2", '"Plain"."n"[1]': "%DB7.DBW4", '"Plain"."n"[2]': "%DB7.DBW6", '"Plain"."text"': "%DB7.DBB8",
+                          '"Plain"."pause"': "%DB7.DBL16", '"Plain"."part"."c"': "%DB7.DBB24", '"Plain"."part"."x"': "%DB7.DBD26",
+                          '"Level"': "%MW10", '"Lamp"': "%M0.3"}, {k: v for k, v in found.items() if not k.startswith('"Fast"')})
+        self.assertEqual({""}, {v for k, v in found.items() if k.startswith('"Fast"')})
+        self.assertEqual("%DB7.DBW4", self.names().find("plain.N[1]").address)
+
+    def test_no_address_says_why(self):
+        def why(name):
+            with self.assertRaises(ValueError) as caught:
+                self.names().find(name)
+            self.assertTrue(str(caught.exception).startswith(s7_names.NONE))
+            return str(caught.exception)
+        self.assertIn("optimized", why('"Fast".on'))
+        self.assertIn("no such variable", why('"Plain".gone'))
+        self.assertIn("this type", why("%MW10:Banana"))
+        (self.root / ".tia-sync" / "numbers.json").unlink()
+        self.assertIn("compare with TIA", why('"Plain".on'))
+
+    def test_what_was_edited_and_not_deployed_is_not_read_at_its_new_address(self):
+        part = self.root / "src" / "Part.udt"
+        part.write_text(PART.replace("c : Char;", "before : Int;\n      c : Char;"))  # Plain uses it
+        tags = self.root / "src" / "tags" / "IO.xml"
+        tags.write_text(TAGS.replace("%MW10", "%MW12"))
+        names = self.names()
+        for name in ('"Plain".on', '"Level"'):
+            with self.assertRaisesRegex(ValueError, "deploy it"):
+                names.find(name)
+        self.assertEqual("%M0.3", names.find('"Lamp"').address)
+
+    def serve(self):
+        """An S7 server with DB7 and the bit memory: (its port, DB7's bytes)"""
+        import socket
+        import struct
+        from snap7.server import Server
+        from snap7.type import SrvArea
+        data, memory = bytearray(30), bytearray(20)
+        data[0], memory[0] = 1, 8
+        struct.pack_into(">3h", data, 2, 11, -12, 13)
+        data[8:13] = b"\x05\x03abc"
+        struct.pack_into(">q", data, 16, 1_500_000_000)
+        data[24:25] = b"k"
+        struct.pack_into(">f", data, 26, 2.5)
+        struct.pack_into(">h", memory, 10, 600)
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            port = free.getsockname()[1]
+        server = Server()
+        server.register_area(SrvArea.DB, 7, data)
+        server.register_area(SrvArea.MK, 0, memory)
+        server.start_to("127.0.0.1", port)
+        self.addCleanup(server.stop)
+        return port
+
+    def test_values_from_a_server(self):
+        source = plc_watch.open_source(f"s7://127.0.0.1:{self.serve()}", names=self.names())
+        self.addCleanup(source.close)
+        self.assertFalse(source.writable)
+        with self.assertRaisesRegex(ValueError, "read only"):
+            source.write('"Level"', "1")
+        wanted = {'"Plain".on': True, '"Plain"."n"[1]': -12, '"Plain".text': "abc", '"Plain".pause': 1500, '"Plain".part.c': ord("k"),
+                  '"Plain".part.x': 2.5, '"Level"': 600, '"Lamp"': True, "%DB7.DBW2": 11}
+        values, errors = source.read_all([*wanted, '"Fast".on', "%DB9.DBW0"])
+        self.assertEqual(wanted, values)
+        self.assertEqual(['"Fast".on', "%DB9.DBW0"], sorted(errors))
+        self.assertIn("%DB9.DBW0", errors["%DB9.DBW0"])
+        self.assertIn('"Lamp"', [v["name"] for v in source.browse()])
+        self.assertNotIn('"Fast"."on"', [v["name"] for v in source.browse()])
+
+    def test_writes_to_a_server(self):
+        """Only with write, which the Monitor page gives after the person was asked."""
+        source = plc_watch.open_source(f"s7://127.0.0.1:{self.serve()}", write=True, names=self.names())
+        self.addCleanup(source.close)
+        self.assertTrue(source.writable)
+        given = {'"Level"': ("-7", -7), '"Lamp"': ("false", False), '"Plain".n[1]': ("33", 33), '"Plain".part.x': ("1.5", 1.5), '"Plain".part.c': ("Z", ord("Z")), '"Plain".pause': ("250", 250)}
+        for name, (value, _) in given.items():
+            source.write(name, value)
+        self.assertEqual(({n: v for n, (_, v) in given.items()}, {}), source.read_all(list(given)))
+        self.assertEqual({'"Plain".n[0]': 11, '"Plain".n[2]': 13, '"Plain".on': True}, source.read_all(['"Plain".n[0]', '"Plain".n[2]', '"Plain".on'])[0])  # the neighbours stay
+        with self.assertRaisesRegex(ValueError, "no S7 address"):
+            source.write('"Fast".on', "true")
+
+    def test_numbers_that_come_while_it_runs(self):
+        import time
+        port, out = self.serve(), io.StringIO()
+        self.number(9)
+
+        def lines():
+            yield '{"watch": ["\\"Plain\\".n[0]"]}\n'
+            time.sleep(1)
+            self.number(7)  # a compare
+            time.sleep(1.5)
+        plc_watch.run(f"s7://127.0.0.1:{port}", self.root / "src", lines(), out)
+        said = [m for m in map(json.loads, out.getvalue().splitlines()) if "values" in m]
+        self.assertEqual({}, said[0]["values"])
+        self.assertEqual({'"Plain".n[0]': 11}, said[-1]["values"])
+
+    def test_writes_are_tags(self):
+        names = self.names()
+        self.assertEqual({"%DB7.DBL16:LInt": 2_000_000}, names.find('"Plain".pause').write("2"))
+        self.assertEqual({"%DB7.DBB24:USInt": 65}, names.find('"Plain".part.c').write("A"))
+        with self.assertRaisesRegex(ValueError, "choose OPC UA"):
+            names.find('"Plain".text').write("x")
+
+    def test_what_went_wrong(self):
+        self.assertIn("PUT/GET", plc_watch.explain(ValueError("Read operation failed: Accessing the object not allowed (0x03)"), "s7://192.168.0.1"))
+        self.assertIn("doesn't answer over S7 (port 102)", plc_watch.explain(ValueError("TCP connection failed: timed out"), "s7://192.168.0.1"))
+        self.assertIn("192.168.0.1 doesn't answer the bridge's PC", plc_watch.explain(ValueError("bridge: HTTP 502 TCP connection failed: timed out"), "bridge+s7:192.168.0.1"))
+        self.assertIn("pip install python-snap7", plc_watch.explain(ModuleNotFoundError("x", name="snap7"), "s7://192.168.0.1"))
 
 
 if __name__ == "__main__":

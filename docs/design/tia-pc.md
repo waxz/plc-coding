@@ -20,6 +20,7 @@ git pull; cd workbench; .\build-windows.ps1 -SkipTests; .\remote\start-bridge.ps
 | `-RemoteApproval totp` | that person may also allow from the editor, with the code from an authenticator app |
 | `-Confirm all` | PLCSIM is confirmed like a real PLC (the default) |
 | `-OpcUaWrites auto` | no OPC UA write is confirmed by anybody, at real PLCs either. Without it each user can switch that for the own login, in the editor |
+| `-S7Writes auto` | the same for S7 writes |
 
 | Script in [`scripts/`](https://github.com/waxz/plc-coding/tree/main/scripts) | Does |
 |---|---|

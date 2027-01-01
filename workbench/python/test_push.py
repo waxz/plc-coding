@@ -150,6 +150,110 @@ class Push(unittest.TestCase):
         self.assertNotIn("Default tag table", self.compare())
         self.assertEqual([], project_sync.Folder(self.root).deleted())
 
+    def test_the_source_version_is_pushed_with_the_sources(self):
+        import source_version
+        (self.own / "blocks" / "Main.xml").unlink()
+        (self.own / "blocks" / "Main.scl").write_text(SCL, encoding="utf-8")
+        taken = self.plc.import_sources
+
+        def formats(path):  # TIA writes a source in its own way
+            text = Path(path).read_text(encoding="utf-8-sig")
+            Path(path).write_text(text.replace("   ;", "\t  ;"), encoding="utf-8")
+            taken(path)
+        self.plc.import_sources = formats
+        added = source_version.add(self.root)
+        self.assertEqual(["SourceVersion.db", "WriteSourceVersion.scl"], [Path(f).name for f in added])
+        with self.assertRaisesRegex(ValueError, "already"):
+            source_version.add(self.root)
+
+        def states():
+            """(of the files, in the OB's file, in TIA's OB)"""
+            said = source_version.check(self.root)
+            return said["files"], said["pushed"], source_version.WRITTEN.search(self.plc.blocks.held["WriteSourceVersion"][1])[2]
+        self.assertTrue(self.push()["saved"])
+        first = states()
+        self.assertEqual(1, len(set(first)), first)
+        self.assertEqual({"same"}, set(self.compare().values()))
+        # one changed file: the OB goes along
+        main = self.own / "blocks" / "Main.scl"
+        main.write_text(SCL.replace("   ;", "   ; ;"), encoding="utf-8")
+        self.assertNotEqual(states()[0], states()[1])
+        self.assertTrue(self.push()["saved"])
+        second = states()
+        self.assertEqual(1, len(set(second)), second)
+        self.assertNotEqual(first, second)
+        self.assertEqual({"same"}, set(self.compare().values()))
+        # a changed file that is not sent counts as TIA has it
+        (self.own / "blocks" / "Other.scl").write_text('FUNCTION "Other" : Void\nVERSION : 0.1\nBEGIN\n   ;\nEND_FUNCTION\n', encoding="utf-8")
+        self.assertTrue(self.push()["saved"])
+        third = states()
+        main.write_text(SCL.replace("   ;", "   ; ; ;"), encoding="utf-8")
+        other = self.own / "blocks" / "Other.scl"
+        other.write_text(other.read_text(encoding="utf-8").replace(";\nEND", "; ;\nEND"), encoding="utf-8")
+        guard = contextlib.nullcontext(type("Guard", (), {})())
+        self.assertTrue(project_sync.push(self.plc, self.root, [str(other)], "p.ap21", self.said.append, lambda *_: guard)["saved"])
+        files, held, there = states()
+        self.assertEqual(held, there)
+        self.assertNotIn(held, (files, third[0]))
+        self.assertTrue(self.push()["saved"])  # the rest
+        self.assertEqual(1, len(set(states())), states())
+        # without the blocks nothing is added to a push
+        for name in added:
+            (self.root / name).unlink()
+        self.assertTrue(self.push()["saved"])
+        self.assertFalse(source_version.check(self.root)["there"])
+        self.assertNotIn("WriteSourceVersion", self.plc.blocks.held)
+
+    def test_what_the_checksum_is_over(self):
+        import source_version
+        one = {"a/Main.scl": SCL, "a/watch/W.xml": "<?xml?>"}
+        self.assertEqual(source_version.checksum(one), source_version.checksum({"b/Main.scl": "\ufeff" + SCL.replace("\n", "\r\n"), **source_version.FILES}))
+        self.assertNotEqual(source_version.checksum(one), source_version.checksum({"a/Main.scl": SCL.replace(";", "; // x")}))
+
+    def test_the_blocks_run(self):
+        import source_version
+        import vscode_bridge
+        vscode_bridge.softplc_package()
+        from softplc import program
+        from softplc.cpu import Cpu
+        (self.own / "blocks" / "Main.xml").unlink()
+        (self.own / "blocks" / "Main.scl").write_text(SCL, encoding="utf-8")
+        source_version.add(self.root)
+        cpu = Cpu(program.load(self.own))
+        cpu.start()
+        cpu.cycle()
+        self.assertEqual("RUN", cpu.state, cpu.reason)
+        self.assertEqual(source_version.check(self.root)["files"], cpu.read(source_version.NAME))
+
+    def test_what_the_plc_says(self):
+        import source_version
+        source_version.add(self.root)
+        own = source_version.check(self.root)["files"]
+
+        class Source:
+            period, says = 1, [OSError("starting"), "old", own]
+
+            def read(self, names):
+                said = self.says.pop(0)
+                if isinstance(said, Exception):
+                    raise said
+                return {names[0]: said}
+
+            def ping(self):
+                raise OSError("starting")
+
+            def close(self):
+                pass
+        with mock.patch("time.sleep"):
+            said = source_version.check(self.root, url="x", wait=5, opener=Source)
+            self.assertEqual((own, True), (said["plc"], said["same"]))
+        Source.says = ["old"]
+        said = source_version.check(self.root, url="x", opener=Source)
+        self.assertEqual(("old", False), (said["plc"], said["same"]))
+        Source.says = [OSError("starting")]
+        said = source_version.check(self.root, url="x", opener=Source)
+        self.assertEqual((None, None, "starting"), (said["plc"], said["same"], said["why"]))
+
     def test_the_order_is_known_before_tia_is_asked(self):
         (self.own / "blocks" / "Pump_DB.db").write_text(INSTANCE, encoding="utf-8")
         (self.own / "blocks" / "Pump.xml").write_text(LAD.format(kind="FB", name="Pump"), encoding="utf-8")

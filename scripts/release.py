@@ -108,6 +108,7 @@ def bridge(folder):
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as out:
         for name, file in sorted(files.items()):
             out.write(file, f"plc-proof-bridge/{name}")
+        out.writestr("plc-proof-bridge/workbench/python/release.json", json.dumps({"version": VERSION}))
         for name, script in STARTERS.items():
             out.writestr(f"plc-proof-bridge/{name}", STARTER.replace("{script}", script).replace("\n", "\r\n"))
     print(f"{target.name}: {'with tia.exe' if built else 'without tia.exe: install-bridge.cmd compiles it on the TIA PC'}, "

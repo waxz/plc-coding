@@ -51,6 +51,17 @@ class Merge(unittest.TestCase):
         self.write(old + "// mine\n", base=old)
         self.assertEqual("both", self.compare()[MOTOR])
 
+    def test_a_compare_keeps_the_block_numbers_for_s7(self):
+        """Not those of another project: they need not be this PLC's."""
+        import json
+        kept = self.root / ".tia-sync" / "numbers.json"
+        kept.unlink(missing_ok=True)
+        self.compare(other=True)
+        self.assertFalse(kept.exists())
+        self.compare()
+        (found,) = json.loads(kept.read_text(encoding="utf-8")).values()
+        self.assertEqual((1, 1), (found["Motor"], found["Motor_DB"]))
+
     def test_take_what_tia_has(self):
         old = self.tia.replace("start : Bool", "go : Bool")
         self.write(old, base=old)

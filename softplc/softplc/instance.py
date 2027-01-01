@@ -75,7 +75,8 @@ def _contents(folder):
     if numbers:
         settings["numbers"] = numbers
     settings["home"] = str(folder)
-    digest = hashlib.sha256(json.dumps(settings, sort_keys=True).encode())
+    # not where a library lies: the extension's own is in another folder after each update, with the same files
+    digest = hashlib.sha256(json.dumps({k: v for k, v in settings.items() if k != "origins"}, sort_keys=True).encode())
     for relative in sorted(held):
         digest.update(relative.encode() + b"\0" + held[relative].read_bytes() + b"\0")
     return held, settings, digest.hexdigest()[:16]

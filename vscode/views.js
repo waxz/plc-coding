@@ -1,6 +1,7 @@
 "use strict";
 // The side bar's parts, and the one tree that shows the stages made of them (workflow.js).
 const vscode = require("vscode");
+const version = require("./version");
 const fs = require("fs");
 const path = require("path");
 
@@ -100,6 +101,7 @@ class Bridge {
     this.url = url;
     this.probe = probe;
     this.state = undefined;  // the last answer, undefined while the first is awaited
+    this.installed = "";  // a later version that is installed, and not run by this window
     this.changed = new vscode.EventEmitter();
     this.onDidChangeTreeData = this.changed.event;
   }
@@ -130,7 +132,9 @@ class Bridge {
       iconPath: new vscode.ThemeIcon(iconName, color && new vscode.ThemeColor(color)), description,
       command: command && { command, title: label }, tooltip });
     const url = this.url();
-    if (!url) return [this.form()];
+    const { ok, text } = version.verdict(this.state, this.installed), build = row("Version", ok ? "versions" : "warning", ok ? undefined : "problemsWarningIcon.foreground", text, "tiaScl.version",
+      "Every build has a version of its own. The bridge's code is compared by a fingerprint, so a bridge from another build with the same code is fine. Click to check now.");
+    if (!url) return [this.form(), build];
     const good = ["pass-filled", "testing.iconPassed"], bad = ["error", "testing.iconFailed"],
       unknown = ["question", "problemsWarningIcon.foreground"];
     const s = this.state;
@@ -145,10 +149,12 @@ class Bridge {
       ...(["engineer", "commissioner"].includes(s?.role) ? [row("Activity", "history", undefined, "who did what", "tiaScl.bridgeActivity",
         "The bridge's log of logins, changes, confirmations and refusals, checked for later changes.")] : []),
       ...(inside ? this.confirmations() : []),
-      ...(inside && s.connected && ["engineer", "commissioner"].includes(s.role) ? [row("OPC UA writes", ...(s.opcua_auto ? ["unlock", "problemsWarningIcon.foreground"] : ["lock", undefined]),
-        s.opcua_auto ? "free: no confirmation" : "a person confirms each", "tiaScl.opcuaAuto", s.opcua_auto
-          ? "Every OPC UA write with the bridge's token is done at once, whoever has it, scripts and AI agents too. Click to have each one confirmed again."
-          : "Click to free OPC UA writes: after one confirmation nobody confirms them any more, for everybody who uses the bridge's token, for 8 hours, or until you click again or the bridge ends. Reading never asks.")] : [])];
+      ...(inside && s.connected && ["engineer", "commissioner"].includes(s.role) ? [["opcua", "OPC UA"], ["s7", "S7"]].filter(([key]) => `${key}_auto` in s).map(([key, name]) => {
+        const free = s[`${key}_auto`];
+        return row(`${name} writes`, ...(free ? ["unlock", "problemsWarningIcon.foreground"] : ["lock", undefined]), free ? "free: no confirmation" : "a person confirms each", `tiaScl.${key}Auto`, free
+          ? `Every ${name} write with the bridge's token is done at once, whoever has it, scripts and AI agents too. Click to have each one confirmed again.`
+          : `Click to free ${name} writes: after one confirmation nobody confirms them any more, for everybody who uses the bridge's token, for 8 hours, or until you click again or the bridge ends. Reading never asks.`);
+      }) : [])];
     const [blocked, turn] = turnOf(s?.holder, this.mine);
     const [linkIcon, linkSays] = !s ? [unknown, "checking…"] : s.connected ? [good, "connected"] : [bad, `not connected${s.detail ? `: ${failures.short(s.detail)}` : ""}`];
     return [
@@ -160,7 +166,7 @@ class Bridge {
       ...(s?.holder === undefined ? [] : [row("TIA turn", blocked ? "lock" : s.holder ? "account" : "unlock", blocked ? "problemsWarningIcon.foreground" : undefined,
         turn, "tiaScl.bridgeCheck", `TIA Portal serves one program at a time. Now: ${turn}.\n` + (blocked
           ? "It is free again when that program is done with it, or after a time without use. Click to see how long."
-          : "Click to check now."))]), ...login];
+          : "Click to check now."))]), ...login, build];
   }
 
   // where the bridge is, and what it and Cloudflare Access want to see. All of it stays on this machine
@@ -215,14 +221,14 @@ class BridgeProjects {
 
 // The Monitor row of each PLC: its watch tables and trends, and under it its LAD/FBD blocks as ladder.
 class Monitoring {
-  // about(plc) -> {kind, address, bridge}
+  // about(plc) -> {kind, address, bridge, protocol}
   constructor(about) { this.about = about; }
 
   // plc: undefined for a folder that names no PLC
   row(plc) {
-    const { kind, address } = this.about(plc);
+    const { kind, address, protocol } = this.about(plc);
     return Object.assign(new vscode.TreeItem("Monitor", vscode.TreeItemCollapsibleState.Collapsed), { id: `monitor:${plc?.name || ""}`, monitored: plc || {}, contextValue: "plcMonitor",
-      iconPath: new vscode.ThemeIcon("pulse"), description: kind === "simulation" ? "simulation" : `${kind === "bridge" ? "over bridge" : "direct"} · ${address || "no address yet"}`,
+      iconPath: new vscode.ThemeIcon("pulse"), description: kind === "simulation" ? "simulation" : `${kind === "bridge" ? "over bridge" : "direct"} · ${address || "no address yet"}${protocol === "s7" ? " · S7" : ""}`,
       tooltip: `Watch tables and trends${plc ? ` of ${plc.name}` : ""}, kept in its folder (monitor/). The SCL editors and the ladder view read the same source.`,
       command: { command: "tiaScl.openMonitor", title: "Open", arguments: [plc?.name || ""] } });
   }

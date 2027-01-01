@@ -6,12 +6,12 @@ when_to_use: After editing .scl, .udt, .db or SimaticML .xml files; before sayin
 
 # Checking a change to TIA Portal sources
 
-You draft and check PLC code. **A person authors it and decides what reaches TIA Portal and the PLC.** The checks below find mistakes early. TIA Portal's compile has the last word, and only a person downloads.
+You draft and check PLC code. **A person authors it and decides what reaches TIA Portal and the PLC.** The checks below find mistakes early. TIA Portal's compile has the last word, and nothing reaches a PLC without a person's yes.
 
 ## Rules (safety first)
 
-- **Never** download to a PLC, write PLC tags, or start, stop or restart a CPU, by any way: no shell command, script or bridge client either. PLCSIM counts as a PLC. Only PLC Proof's own simulation is yours to control.
-- **Don't rely on being asked.** The user may have freed OPC UA writes through the bridge of confirmation: such a write then reaches the PLC at once, a real one too. The rule above holds all the same.
+- **Never** download to a PLC, write PLC tags, or start, stop or restart a CPU by a shell command, a script or a bridge client. The one way to a PLC is the MCP tool `deploy`, and only when the user asked for it: it asks the user in the editor before anything changes. PLCSIM counts as a PLC. Only PLC Proof's own simulation is yours to control.
+- **Don't rely on being asked.** The user may have freed OPC UA writes, or S7 writes, of confirmation: such a write then reaches the PLC at once, a real one too. The rule above holds all the same.
 - **Never** answer a confirmation or approval request yourself. They exist so that a person decides.
 - Don't push into the user's TIA project unless they asked for it in this conversation. Checking on a scratch copy (step 4) is fine.
 - Report honestly. Say which checks ran and which didn't. A check that wasn't run isn't a pass.
@@ -28,6 +28,7 @@ You draft and check PLC code. **A person authors it and decides what reaches TIA
 | 2. All files | `verify` (or `check_program`) | `check.py` |
 | 3. Behaviour | `verify` (or `run_tests`) | `python -m softplc` |
 | Names of variables | `list_variables` | read the `.db` files |
+| Does the PLC run these files? | `check_source_version`; `compare_with_tia` names what differs | ask the user |
 | 4. TIA compile | `compile_in_tia`: only what the user has pushed already | `tia_project.py build`: these files, as a scratch project |
 
 "PLC Proof" is the extension and its simulator; `softplc` is the simulator's command.
@@ -80,7 +81,7 @@ expect "Motor_DB".speed ~ 600 +- 5 within 10
 An `expect` without `within` waits up to 1 second; `within 0` checks at once. All of the format, and where scripts go with several PLCs: [tests.md](tests.md).
 
 - For new logic, write a test script under the project's `tests/`.
-- softplc names what it doesn't model, such as `PEEK`, GET/PUT or STL. A refusal is not a pass: say the behaviour wasn't tested.
+- softplc names what it doesn't model, such as STL. A refusal is not a pass: say the behaviour wasn't tested.
 - A pass here is a first check only.
 
 ### 4. The TIA compile, on a scratch copy (when a plc-coding bridge is set up)
@@ -101,4 +102,4 @@ Tell the user:
 - what each check said: language server, whole folder, softplc, TIA compile;
 - what wasn't checked.
 
-The user pushes to the TIA project (the editor's Push to TIA, or `plcc push`) and downloads after review. Both are the user's to do, not yours.
+The user deploys after review. Only when they ask you to, use the MCP tool `deploy` and follow it with `deploy_status`; without that tool, both steps are theirs. The way to the PLC, what stops it, and what we learned about TIA Portal: [tia.md](tia.md).

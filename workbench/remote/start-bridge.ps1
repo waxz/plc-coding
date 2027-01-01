@@ -25,6 +25,8 @@ param(
     [ValidateSet('all', 'real')] [string] $Confirm = 'all',
     # 'auto': no OPC UA write is confirmed, at a real PLC either. With 'ask' each user can switch that in the editor, confirmed once
     [ValidateSet('ask', 'auto')] [string] $OpcUaWrites = 'ask',
+    # the same for S7 writes (PUT)
+    [ValidateSet('ask', 'auto')] [string] $S7Writes = 'ask',
     # what the bridge's own token may do: it names no person. 'viewer' makes everybody who changes something log in
     [ValidateSet('viewer', 'engineer', 'commissioner')] [string] $TokenRole = 'commissioner'
 )
@@ -45,9 +47,10 @@ Push-Location (Join-Path (Split-Path $PSScriptRoot -Parent) 'python')
 try {
     Write-Host "bridge: http://127.0.0.1:$($config.port)  tia: $($config.exe)  roots: $($config.root)"
     Write-Host "Ctrl+C stops it. Writes to a real PLC wait for you to confirm in a window on this screen."
-    $extra = @('--opcua-writes', $OpcUaWrites, '--remote-approval', $RemoteApproval, '--confirm', $Confirm, '--token-role', $TokenRole)
+    $extra = @('--opcua-writes', $OpcUaWrites, '--s7-writes', $S7Writes, '--remote-approval', $RemoteApproval, '--confirm', $Confirm, '--token-role', $TokenRole)
     if ($Confirm -eq 'real') { Write-Host "PLCSIM goes ahead without confirmation (-Confirm real); real PLCs are still confirmed." -ForegroundColor Yellow }
     if ($OpcUaWrites -eq 'auto') { Write-Host "WARNING: OPC UA writes are NOT confirmed by anybody, at real PLCs either (-OpcUaWrites auto)." -ForegroundColor Red }
+    if ($S7Writes -eq 'auto') { Write-Host "WARNING: S7 writes are NOT confirmed by anybody, at real PLCs either (-S7Writes auto)." -ForegroundColor Red }
     if ($RemoteApproval -eq 'totp') {
         $totp = Join-Path $env:LOCALAPPDATA 'plc-coding\approval.totp'
         if (-not (Test-Path $totp)) {

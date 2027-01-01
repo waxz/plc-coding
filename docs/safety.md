@@ -11,7 +11,9 @@ Connecting and reading do not check whether an address is a simulator: that took
 
 A person confirms in a window on the Windows PC's own screen. It shows exactly what will run: each tag with its current and new value, every write of a script, or the project, PLC, address and complete tia-cli command of a download. **Allow** or **Deny**: Deny has the focus, and Esc, closing the window, or no answer within 5 minutes all refuse. The confirmation cannot be given over the bridge, so neither a remote client nor an AI assistant can approve its own request. For writes, the person may allow a single write or all writes on that connection for 10 minutes.
 
-**OPC UA writes without a confirmation each.** A user can switch the confirmations off for the own login (with the bridge's token: for everybody who uses it). Switching it on is confirmed by a person in the same way; it lasts 8 hours, or until it is switched off or the bridge ends. Started with `-OpcUaWrites auto`, the bridge confirms no OPC UA write at all.
+**OPC UA or S7 writes without a confirmation each.** A user can switch the confirmations off for the own login, for each of the two by itself (with the bridge's token: for everybody who uses it). Switching it on is confirmed by a person in the same way; it lasts 8 hours, or until it is switched off or the bridge ends. Started with `-OpcUaWrites auto`, the bridge confirms no OPC UA write at all; `-S7Writes auto` is the same for S7.
+
+**S7 writes from the editor's machine, past the bridge.** On a Monitor page, **Direct IP** with **S7** writes to a PLC that this machine reaches by itself. The editor asks before each write, or the person frees them for 8 hours, for that address and that window. No role is checked and nothing is logged, and only PUT/GET access on the PLC allows it at all: leave that off at a real PLC where this must not happen. The AI's tools cannot use this way.
 
 **Confirming from the editor** (the PC's bridge started with `-RemoteApproval`). The window on the PC still appears; the first answer decides:
 

@@ -42,7 +42,8 @@ SIEMENS_URI = "http://www.siemens.com/simatic-s7-opcua"
 MAX_SECONDS = 600
 APPROVAL_SECONDS = 300
 MAX_SCRIPT_SECONDS = 3600  # all waits and "within" of a script together
-OPCUA_AUTO_HOURS = 8  # then OPC UA writes are confirmed again
+AUTO_HOURS = 8  # then writes that were freed are confirmed again
+PROTOCOLS = {"opcua": "OPC UA", "s7": "S7"}
 STATE_SECONDS = 10  # a status is shown that long before the PLC is asked again: it has only a few connections
 S7_GAP, S7_BLOCK = 16, 200  # bytes: tags this close are read in one request, which fits the smallest PDU
 STOPPED = "stopped: the connection was closed"
@@ -591,8 +592,8 @@ class PlcService:
         if confirm not in ("all", "real"):
             raise ValueError("confirm: all or real")
         self.confirm = confirm
-        self.opcua_all = False  # started with --opcua-writes auto: nobody's OPC UA writes are confirmed
-        self._opcua = {}  # user -> (at real PLCs too, until when): whose OPC UA writes are free of confirmation
+        self.free_for_all = set()  # "opcua", "s7": started with --opcua-writes auto, --s7-writes auto: nobody's are confirmed
+        self._free = {}  # (protocol, user) -> (at real PLCs too, until when): whose writes are free of confirmation
         self._shown = {}  # address: (when, kind) for state()
         self._states = {}  # (address, rack, slot): (when, what state() found)
         self.targets = targets or Targets()
@@ -847,41 +848,43 @@ class PlcService:
     def _what(kind):
         return {"plcsim": "PLCSIM simulator", UNCHECKED: "PLC (a real one or a simulator: not checked)"}.get(kind, "real PLC")
 
-    # ---- OPC UA writes that nobody confirms, one by one ----
-    def opcua_auto(self, user=""):
-        return self.opcua_all or self._switched(user) is not None
+    # ---- writes that nobody confirms, one by one: freed for OPC UA and for S7, each by itself ----
+    def auto(self, protocol, user=""):
+        return protocol in self.free_for_all or self._switched(protocol, user) is not None
 
-    def _switched(self, user):
-        """None: this user's OPC UA writes are confirmed. Else whether they are free at real PLCs too."""
-        real, until = self._opcua.get(user or "", (None, 0))
+    def _switched(self, protocol, user):
+        """None: this user's writes over the protocol are confirmed. Else whether they are free at real PLCs too."""
+        real, until = self._free.get((protocol, user or ""), (None, 0))
         return real if time.monotonic() < until else None
 
-    def set_opcua_auto(self, on, user="", by=""):
-        """Whether this user's OPC UA writes are free of confirmation: at real PLCs too when the role covers them now.
-        Switching it on waits for a person, as a write does, so that no program frees its own writes; off needs nobody.
-        It lasts OPCUA_AUTO_HOURS, or until it is switched off or the bridge ends. S7 writes and downloads are confirmed as before."""
-        user = user or ""
+    def set_auto(self, protocol, on, user="", by=""):
+        """Whether this user's writes over OPC UA, or S7, are free of confirmation: at real PLCs too when the role covers
+        them now. Switching it on waits for a person, as a write does, so that no program frees its own writes; off needs
+        nobody. It lasts AUTO_HOURS, or until it is switched off or the bridge ends. Downloads are confirmed as before, and
+        so are writes over the other protocol."""
+        name, user = PROTOCOLS[protocol], user or ""
         if not on:
-            self._opcua.pop(user, None)
-        elif not self.opcua_all:
+            self._free.pop((protocol, user), None)
+        elif protocol not in self.free_for_all:
             real = getattr(by, "real", False)
-            had = self._switched(user)
+            had = self._switched(protocol, user)
             already = had is not None and (had or not real)
             if not already and self.needs_person("real" if real else "plcsim"):
                 reach = "real PLCs and PLCSIM" if real else "PLCSIM simulators"  # who may answer goes by the first word
-                command = "\n".join([f"OPC UA writes to {reach}: stop asking for a confirmation.",
-                                     f"Every later OPC UA write and test script of {user or 'the bridge token'} then runs at once,",
-                                     f"from any program that has this login or token, for {OPCUA_AUTO_HOURS} hours, unless switched off before.",
+                command = "\n".join([f"{name} writes to {reach}: stop asking for a confirmation.",
+                                     f"Every later {name} write and test script of {user or 'the bridge token'} then runs at once,",
+                                     f"from any program that has this login or token, for {AUTO_HOURS} hours, unless switched off before.",
                                      *_asked(by)])
-                self.approver.ask({**_from(by), "action": "opcua-auto", "address": reach, "target": reach, "command": command})
-            self._opcua[user] = real, time.monotonic() + 3600 * OPCUA_AUTO_HOURS
-        return {"opcua_auto": self.opcua_auto(user), "for_all": self.opcua_all}
+                self.approver.ask({**_from(by), "action": f"{protocol}-auto", "address": reach, "target": reach, "command": command})
+            self._free[protocol, user] = real, time.monotonic() + 3600 * AUTO_HOURS
+        return {f"{protocol}_auto": self.auto(protocol, user), "for_all": protocol in self.free_for_all}
 
     def _unasked(self, key, connection, by):
-        user = getattr(by, "user", "")
-        if connection.protocol != "opcua" or not self.opcua_auto(user):
+        user, protocol = getattr(by, "user", ""), connection.protocol
+        if protocol not in PROTOCOLS or not self.auto(protocol, user):
             return False
-        return self.opcua_all or self._switched(user) or self.kind_of(key, look=True) == "plcsim"  # allowed as an engineer: simulators
+        # allowed as an engineer: simulators
+        return protocol in self.free_for_all or self._switched(protocol, user) or self.kind_of(key, look=True) == "plcsim"
 
     @staticmethod
     def _granted(connection, decision):

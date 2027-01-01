@@ -1,0 +1,13 @@
+DATA_BLOCK "SourceVersion"
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+NON_RETAIN
+   STRUCT 
+      checksum : String[16];   // of the sources this program was made from: WriteSourceVersion writes it
+   END_STRUCT;
+
+
+BEGIN
+
+END_DATA_BLOCK
+

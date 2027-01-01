@@ -6,10 +6,11 @@ const { shell, escape, nonce } = require("./compare");
 
 const open = new Map();  // request id -> its panel
 
-const titleOf = request => request.action === "opcua-auto" ? `Stop confirming OPC UA writes to ${request.target}?`
+const FREED = { "opcua-auto": "OPC UA", "s7-auto": "S7" };  // writes that are to go without a confirmation each
+const titleOf = request => FREED[request.action] ? `Stop confirming ${FREED[request.action]} writes to ${request.target}?`
   : `${verbOf(request)} the ${request.target || "real PLC"} at ${request.address || ""}?`;
 const verbOf = request => request.action === "download" ? "Download to" : request.action === "scan" ? "Scan"
-  : request.action === "opcua-auto" ? "Free OPC UA writes to" : "Write to";
+  : FREED[request.action] ? `Free ${FREED[request.action]} writes to` : "Write to";
 
 function page(approval, key) {
   const request = approval.request || {};

@@ -208,7 +208,7 @@ def status(url, timeout=5):
                                     timeout=timeout) as response:
             said = json.loads(response.read())
         found = {"token": "ok" if token else "missing", "connected": True, "detail": "", "user": user, "access": access,
-                 "role": said.get("role", ""), **({"opcua_auto": said["opcua_auto"]} if "opcua_auto" in said else {})}
+                 "role": said.get("role", ""), **{k: said[k] for k in ("opcua_auto", "s7_auto", "version", "code") if k in said}}
         if "holder" in said:
             found["holder"] = said["holder"]
         elif "lease" in said:  # an older bridge says only whether, not who

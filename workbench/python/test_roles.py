@@ -323,11 +323,11 @@ class OverTheBridge(unittest.TestCase):
         person(False)
         self.assertEqual(3, self.ended(job))
 
-    def switching(self, client):
+    def switching(self, client, protocol="opcua"):
         """opcua-auto on in a thread of its own, as it waits for the person."""
         def work():
             try:
-                client.opcua_auto(True)
+                client.free_writes(protocol, True)
             except Exception:  # denied: the test looks at what holds afterwards
                 pass
         thread = threading.Thread(target=work, daemon=True)
@@ -355,9 +355,30 @@ class OverTheBridge(unittest.TestCase):
             self.waits()
             person(False)
             self.assertEqual(3, self.ended(job))
-        self.refused("engineer", self.window("vera", "dddddd").opcua_auto, True)
-        self.assertEqual({"opcua_auto": False, "for_all": False}, carl.opcua_auto(False))  # needs nobody
+        self.refused("engineer", self.window("vera", "dddddd").free_writes, "opcua", True)
+        self.assertEqual({"opcua_auto": False, "for_all": False}, carl.free_writes("opcua", False))  # needs nobody
         job = self.writing(carl, value=7)
+        self.waits()
+        person(False)
+        self.assertEqual((3, [{"x": 5}]), (self.ended(job), self.link.writes))
+
+    def test_s7_writes_are_freed_by_themselves(self):
+        carl, person = self.window("carl", "aaaaaa"), self.at_the_pc()
+        said = self.switching(carl, "s7")
+        request = self.waits()["request"]
+        self.assertEqual("s7-auto", request["action"])
+        self.assertTrue(request["command"].startswith("S7 writes to real PLCs and PLCSIM: stop asking"))
+        person(True)
+        said.join(10)
+        health = carl._call("GET", "/v1/health")
+        self.assertEqual((False, True, 8), (health["opcua_auto"], health["s7_auto"], len(health["code"])))
+        self.assertEqual(0, self.ended(self.writing(carl, protocol="s7")))  # nobody is asked
+        job = self.writing(carl, value=6)  # OPC UA is, as before
+        self.waits()
+        person(False)
+        self.assertEqual(3, self.ended(job))
+        self.assertEqual({"s7_auto": False, "for_all": False}, carl.free_writes("s7", False))
+        job = self.writing(carl, value=7, protocol="s7")
         self.waits()
         person(False)
         self.assertEqual((3, [{"x": 5}]), (self.ended(job), self.link.writes))
@@ -388,7 +409,7 @@ class OverTheBridge(unittest.TestCase):
         self.assertEqual((3, [{"x": 8}]), (self.ended(job), self.link.writes))
 
     def test_the_bridge_can_be_started_without_opcua_confirmations(self):
-        self.service.opcua_all = True
+        self.service.free_for_all.add("opcua")
         self.assertEqual((0, [{"x": 3}]), (self.ended(self.writing(self.window("carl", "aaaaaa"), value=3)), self.link.writes))
         self.refused("commissioner", self.writing, self.window("anna", "bbbbbb"))  # a role is no confirmation: it still counts
 

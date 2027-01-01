@@ -15,6 +15,8 @@ TCP, UDP, S7 and Modbus between a PLC and a PC. The PLC repeats every exchange b
 
 In each instance data block: `good` and `bad` count, `status` is that of the last error. 16#FFFF there means that no answer came.
 
+`SourceVersion` and `WriteSourceVersion` are the extension's: the checksum of these sources, which the PLC can be asked for.
+
 ## In the simulation
 
 From `softplc/`: `python partner.py`. It runs the program in both backends, with the partner at 127.0.0.1.

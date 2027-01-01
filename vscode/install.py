@@ -33,7 +33,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import steps  # noqa: E402
 from steps import say  # noqa: E402
-from package import build, needed, tools  # noqa: E402
+from package import build, keep_version, needed, next_version, tools  # noqa: E402
 
 SERVERS = (".antigravity-ide-server", ".antigravity-server", ".vscode-server", ".vscode-server-insiders",
            ".cursor-server", ".windsurf-server")
@@ -183,6 +183,15 @@ def install(command, vsix):
     return ok, next((line for line in said if "successfully installed" in line or "rror" in line), said[-1] if said else "")
 
 
+def there(command, version, name="local.tia-scl"):
+    """What the editor itself says is installed: (whether it is this version, in words)."""
+    code, output = steps.run([*command, "--list-extensions", "--show-versions"], "asking the editor", timeout=60)
+    found = [line.strip().partition("@")[2] for line in output.splitlines() if line.strip().startswith(name + "@")]
+    if not found:
+        return None, "the editor does not say which version it has"
+    return version in found, f"the editor has {', '.join(found)}"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python vscode/install.py", description=__doc__.split("\n\n")[0])
     parser.add_argument("--list", action="store_true", help="only show the editors found")
@@ -211,19 +220,25 @@ def main(argv=None):
     say(f"log: {log}")
     say("building the extension...")
     needs = needed()  # activation, with the login server of PLC_LOGIN_SERVER or of the last time
-    vsix = build(needs=needs, **({} if arguments.linked else {"tools": "tools/workbench", "bundle": tools()}))
-    say(f"built {vsix}, " + (f"users log in at {needs['server']}" if needs else "without activation"))
+    version = next_version()
+    vsix = build(needs=needs, version=version, **({} if arguments.linked else {"tools": "tools/workbench", "bundle": tools()}))
+    keep_version(version, vsix)
+    say(f"built {version}: {vsix}, " + (f"users log in at {needs['server']}" if needs else "without activation"))
     failures = 0
     for name, command in found:
         say(f"installing into {name}...")
         ok, line = install(command, vsix)
         failures += not ok
         say(f"{'installed' if ok else 'FAILED   '}  {name:26} {line.strip()[:120]}")
+        if ok:
+            right, said = there(command, version)
+            failures += right is False
+            say(f"{'verified ' if right else 'FAILED   ' if right is False else 'note     '}  {name:26} {said}")
     say("checking the Python libraries...")
     say(libraries(not arguments.no_libraries, arguments.linked))
     say("checking the C++ backend...")
     say(cpp_backend())
-    say("then reload the editor window (Developer: Reload Window)")
+    say(f"then reload the editor window (Developer: Reload Window); TIA PC in the side bar then shows version {version}")
     return 1 if failures else 0
 
 

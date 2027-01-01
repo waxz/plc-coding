@@ -89,7 +89,52 @@ assert.strictEqual(coil.pin, false);
   assert.deepStrictEqual([sources.about("", north).kind, sources.direct(north)], ["simulation", ""]);
   assert.strictEqual((await sources.resolve("/p/north/a.scl", "direct")).kind, "simulation");
   assert.deepStrictEqual(heard, Array(5).fill("north"));
+  // S7 in place of OPC UA, for the PLC and not for its simulation; it stays with the PLC, whichever way it is reached
+  heard.length = 0;
+  await sources.useProtocol(north, "s7");
+  await sources.useProtocol(north, "s7");
+  await sources.useProtocol(north, "telnet");
+  assert.deepStrictEqual([heard.splice(0), sources.protocol(north), sources.protocol(south), sources.about("", north).protocol], [["north"], "s7", "opcua", "opcua"]);
+  assert.strictEqual((await sources.current(north)).url, "opc.tcp://127.0.0.1:4841");
+  await sources.choose(north, "bridge");
+  const over = await sources.current(north);
+  assert.deepStrictEqual([over.url, over.folder, over.label, sources.about("", north).protocol], ["bridge+s7:192.168.0.1", "/p/north", "north 192.168.0.1 through the bridge over S7", "s7"]);
+  await sources.useDirect(north, "192.168.0.50");
+  assert.strictEqual((await sources.current(north)).url, "s7://192.168.0.50");
+  bridge = "";
+  assert.strictEqual((await sources.current(north, "bridge")).url, "s7://192.168.0.1");
+  bridge = "https://bridge";
+  // the lock: each way and protocol by itself, and nothing where nothing can be written
+  let state = { role: "engineer", opcua_auto: true, s7_auto: false };
+  sources.deps.bridgeState = () => state;
+  assert.deepStrictEqual(sources.lock(north, "bridge"), { way: "bridge", protocol: "s7", free: false });
+  assert.deepStrictEqual(sources.about("", north).lock, { way: "direct", protocol: "s7", address: "192.168.0.50", free: false });
+  sources.freeDirect("192.168.0.50", true);
+  assert.deepStrictEqual([sources.lock(north, "direct").free, sources.lock(north, "bridge").free, sources.lock(north, "simulation")], [true, false, undefined]);
+  await sources.useDirect(north, "192.168.0.51");
+  assert.strictEqual(sources.lock(north, "direct").free, false);  // another PLC
+  await sources.useDirect(north, "192.168.0.50");
+  const clock = Date.now;
+  Date.now = () => clock() + 8 * 3600000 + 1;
+  assert.strictEqual(sources.lock(north, "direct").free, false);  // after 8 hours
+  Date.now = clock;
+  sources.freeDirect("192.168.0.50", false);
+  assert.strictEqual(sources.lock(north, "direct").free, false);
+  state = { role: "viewer", s7_auto: false };
+  assert.strictEqual(sources.lock(north, "bridge"), undefined);
+  state = { role: "engineer", opcua_auto: false };  // a bridge from before S7's lock
+  assert.strictEqual(sources.lock(north, "bridge"), undefined);
+  await sources.useProtocol(north, "opcua");
+  assert.deepStrictEqual([sources.lock(north, "bridge"), sources.lock(north, "direct")], [{ way: "bridge", protocol: "opcua", free: false }, undefined]);
+  assert.deepStrictEqual([(await sources.current(north)).url, (await sources.current(north)).folder], ["opc.tcp://192.168.0.50:4840", undefined]);
   const { servers, networks } = require("../directscan");
+  const ports = new Set();
+  assert.deepStrictEqual((await servers([], { near: ["192.168.10"], protocol: "s7", probe: async (host, port) => { ports.add(port); return host === "192.168.10.20"; } })).found, [{ address: "192.168.10.20", label: "S7 communication" }]);
+  assert.deepStrictEqual([...ports], [102]);
+  const { s7, notOverS7 } = require("../media/monitor-types");
+  assert.deepStrictEqual([s7("opc.tcp://10.0.0.1:4840/").url, s7("10.0.0.1:1102").url, !!s7("two words").error], ["s7://10.0.0.1", "s7://10.0.0.1:1102", true]);
+  assert.deepStrictEqual(notOverS7(["a", "b"], { b: "no S7 address: it is optimized" }), { count: 1, text: "S7 can't read 1 of 2 variables: it is optimized. OPC UA reads by name." });
+  assert.deepStrictEqual(notOverS7(["a"], {}), { count: 0, text: "" });
   assert.deepStrictEqual(networks({ lo: [{ family: "IPv4", address: "127.0.0.1", internal: true }], eth0: [{ family: "IPv4", address: "192.168.10.5" }], docker0: [{ family: "IPv4", address: "172.17.0.1" }],
     ppp: [{ family: "IPv4", address: "8.8.8.8" }] }), ["192.168.10"]);
   const tried = [], up = ["127.0.0.1:4841", "192.168.10.21:4840", "192.168.10.3:4840"];

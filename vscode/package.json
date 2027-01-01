@@ -617,6 +617,18 @@
         "category": "PLC Proof"
       },
       {
+        "command": "tiaScl.sourceVersion",
+        "title": "Source Version: Does the PLC Run These Files?",
+        "category": "PLC Proof",
+        "icon": "$(versions)"
+      },
+      {
+        "command": "tiaScl.plcSourceVersion",
+        "title": "Source Version…",
+        "category": "PLC Proof",
+        "icon": "$(versions)"
+      },
+      {
         "command": "tiaScl.plcSettings",
         "title": "PLC Settings: PUT/GET, OPC UA…",
         "category": "PLC Proof",
@@ -796,6 +808,18 @@
         "title": "Free OPC UA Writes of Confirmation, or Not (Bridge)…",
         "category": "PLC Proof",
         "icon": "$(unlock)"
+      },
+      {
+        "command": "tiaScl.s7Auto",
+        "title": "Free S7 Writes of Confirmation, or Not (Bridge)…",
+        "category": "PLC Proof",
+        "icon": "$(unlock)"
+      },
+      {
+        "command": "tiaScl.version",
+        "title": "Version: Check This Window, the Installed Build and the Bridge",
+        "category": "PLC Proof",
+        "icon": "$(versions)"
       },
       {
         "command": "tiaScl.openConfirmation",
@@ -1209,6 +1233,11 @@
           "command": "tiaScl.plcSettings",
           "when": "view == tiaScl.main && viewItem == tiaPlc",
           "group": "4_settings@0"
+        },
+        {
+          "command": "tiaScl.plcSourceVersion",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "4_settings@1"
         },
         {
           "command": "tiaScl.plcVerify",
@@ -1637,6 +1666,14 @@
           "when": "false"
         },
         {
+          "command": "tiaScl.plcSourceVersion",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.sourceVersion",
+          "when": "tiaScl.active"
+        },
+        {
           "command": "tiaScl.plcS7Connection",
           "when": "false"
         },
@@ -1718,6 +1755,10 @@
         },
         {
           "command": "tiaScl.opcuaAuto",
+          "when": "tiaScl.active"
+        },
+        {
+          "command": "tiaScl.s7Auto",
           "when": "tiaScl.active"
         },
         {

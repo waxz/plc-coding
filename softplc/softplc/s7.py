@@ -21,9 +21,18 @@ RUN, STOP = 8, 4
 
 def fields(value):
     """([(byte, bit, kind, length, get, set)], size) of a data block's value, in S7's standard layout."""
-    found, cursor = [], _Cursor()
+    cursor = _Cursor()
+    found = [place[1:] for place in places(value, "", cursor)]
+    cursor.to_byte()
+    return found, cursor.byte
 
-    def emit(value, type_, get, put):
+
+def places(value, name="", cursor=None):
+    """(name, byte, bit, kind, length, get, set) of each elementary member, named as cpu.leaves() does. At one whose
+    layout is not known it raises Unsupported: what comes before has its place, what follows has none."""
+    cursor = cursor or _Cursor()
+
+    def emit(path, value, type_, get, put):
         if isinstance(value, Struct):
             if value.kind not in ("struct", "udt", "fb"):
                 raise Unsupported(f"the layout of a system data type ({value.kind}) is not known")
@@ -31,14 +40,14 @@ def fields(value):
             for key in value.values:
                 name = value.names[key]
                 if not name.startswith("_"):
-                    emit(value.get(name), value.types[key], lambda s=value, n=name: s.get(n), lambda v, s=value, n=name: s.set(n, v))
+                    yield from emit(f'{path}."{name}"', value.get(name), value.types[key], lambda s=value, n=name: s.get(n), lambda v, s=value, n=name: s.set(n, v))
             cursor.to_word()
             return
         if isinstance(value, Array):
             cursor.to_word()
             for n, item in enumerate(value.items):
                 at = value.low + n
-                emit(item, value.element, lambda a=value, i=at: a.get(i), lambda v, a=value, i=at: a.set(i, v))
+                yield from emit(f"{path}[{n}]", item, value.element, lambda a=value, i=at: a.get(i), lambda v, a=value, i=at: a.set(i, v))
             cursor.to_word()
             return
         kind = type_
@@ -46,7 +55,7 @@ def fields(value):
             kind = ALIASES.get(type_[1].upper())
         length = 0
         if kind == "Bool":
-            found.append((cursor.byte, cursor.bit, kind, 1, get, put))
+            yield path, cursor.byte, cursor.bit, kind, 1, get, put
             cursor.bit += 1
             if cursor.bit == 8:
                 cursor.byte, cursor.bit = cursor.byte + 1, 0
@@ -63,12 +72,10 @@ def fields(value):
             length = 2 + length if kind == "String" else 4 + 2 * length  # two lengths of two bytes, then UTF-16
         else:
             raise Unsupported(f"{type_} has no place in S7's standard layout here")
-        found.append((cursor.byte, None, str(kind), length, get, put))
+        yield path, cursor.byte, None, str(kind), length, get, put
         cursor.byte += length
 
-    emit(value, None, None, None)
-    cursor.to_byte()
-    return found, cursor.byte
+    yield from emit(name, value, None, None, None)
 
 
 def _encode(kind, length, value):

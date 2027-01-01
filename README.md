@@ -1,6 +1,6 @@
 # PLC Proof: write, verify and load Siemens PLC programs from VS Code
 
-Edit SCL and LAD as files under git, check and test them on your own machine without TIA Portal or a PLC, then push them to TIA Portal V21. An AI assistant can help you write and verify. It never saves to TIA Portal and never loads a PLC: a person does that.
+Edit SCL and LAD as files under git, check and test them on your own machine without TIA Portal or a PLC, then push them to TIA Portal V21. An AI assistant can help you write and verify. Nothing reaches TIA Portal or a PLC without a person's yes.
 
 ![PLC Proof: the project and its checks at the left, a block with live values from the simulation, and the AI assistant](docs/assets/plc-proof-overview.png)
 
@@ -111,14 +111,14 @@ More: [update and options](docs/design/tia-pc.md), [access from another network]
 3. **Verify:** check the program, run its tests, start the simulation. Right-click a test to run or edit it. If the port of a simulation is taken, choose another with **Port of the Simulation…**.
 4. **Ask** the assistant with the bar at the top. You allow each change it makes to a file.
 5. **TIA Portal:** connect to the bridge, then compare, merge, push and compile.
-6. **PLC:** load it. You see what will be loaded, and a person confirms.
+6. **PLC:** deploy. You see what will be loaded, a person confirms, and files, TIA project and PLC are compared at the end. **Source version…** then says at any time, in a second, whether the PLC runs your files.
 7. **Monitor** the PLC with watch tables, trends and live values in the code.
 
 In detail: [the extension's manual](vscode/README.md).
 
 ## Who may change a PLC
 
-Loading a PLC or writing a value waits for a person, for PLCSIM as for a real one. The exception is OPC UA writes, when a person has freed them. AI tools can change only the simulation. [The rules, and what enforces them](docs/safety.md).
+Loading a PLC or writing a value waits for a person, for PLCSIM as for a real one. The exception is OPC UA or S7 writes, when a person has freed them. AI tools can change only the simulation. [The rules, and what enforces them](docs/safety.md).
 
 ## In this repository
 

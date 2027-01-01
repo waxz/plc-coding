@@ -29,6 +29,7 @@ import tempfile
 import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
+import s7_names
 from sclang import order as upload_order
 from sclang import plcs
 
@@ -419,9 +420,11 @@ def station(tia, root, device, say=lambda text: None):
     raise ValueError(f"no PLC {device} in the project; it has: {', '.join(names)}")
 
 
-def objects(plc):
-    """(kind, name, folder, suffix or None) of everything a pull looks at."""
+def objects(plc, numbers=None):
+    """(kind, name, folder, suffix or None) of everything a pull looks at. numbers: gets {block: number}"""
     for block in plc.blocks.list():
+        if numbers is not None and block.get("number") is not None:
+            numbers[block["name"]] = block["number"]
         if block.get("system") and block.get("language") != "DB":
             continue  # TIA brings these itself; the data blocks beside them (timers, edges) are the program's
         # an edge's data block is "protected" as its R_TRIG is, but has a source all the same; TIA refuses one that has none
@@ -642,7 +645,8 @@ def exported(tia, folder, device, say, work=None, source=None):
 
     def rows():
         with tempfile.TemporaryDirectory(dir=where) as work:
-            listed = list(objects(plc))
+            folder.numbers = {}
+            listed = list(objects(plc, folder.numbers))
             together = export_batch(plc, listed, work, say)
             for number, (kind, object_name, group, suffix) in enumerate(listed, 1):
                 if not suffix:
@@ -753,6 +757,7 @@ def pull(tia, root, device, say):
         folder.base(relative).unlink(missing_ok=True)
     folder.manifest = {"device": name, "devices": devices, "objects": {**others, **seen}}
     folder.save()
+    s7_names.keep_numbers(folder.state, name, folder.numbers)
     return report
 
 
@@ -1011,6 +1016,8 @@ def compare(tia, root, device, say, other=False):
             write(noted, row["text"])
         else:
             noted.unlink(missing_ok=True)
+    if not other:
+        s7_names.keep_numbers(folder.state, name, folder.numbers)  # what S7 needs to read a data block
     if synced:  # which file holds what, as after a pull: else the next compare or pull would not know it
         _record(folder, name, synced)
     for relative in sorted(set(folder.changed()) | {r for r in folder.manifest["objects"] if r.startswith(folder.prefix)}):
@@ -1296,6 +1303,47 @@ def _generate(plc, files, say, again=False):
     return refusals
 
 
+def _stamp(plc, folder, device, wanted, sent, existing, work, say, outcome):
+    """Puts the checksum of what TIA holds now into the block that says it in the PLC (source_version.py), if the program
+    has one. It is done when the rest compiled: TIA formats a source in its own way, and gives out only a compiled one."""
+    import source_version
+    from vscode_bridge import findings, for_import
+    relative, held = source_version.find(folder.sources(device))
+    if not relative or relative not in wanted and ("block", source_version.OB.lower()) not in existing:
+        return True
+    kinds, now = present(plc), {}
+    for one in wanted:
+        known = folder.manifest["objects"].get(one)
+        name = known["name"].lower() if known else next((n for _, n in declares(one, sent[one])), "")
+        kind = known["kind"] if known else next((k for k, _ in declares(one, sent[one])), "")
+        if one not in folder.linked and (kind, name) in kinds and one != relative:
+            now[one] = current(plc, {"kind": kind, "name": known["name"] if known else _named(one, sent[one])}, kinds[kind, name], work)
+        else:
+            now[one] = sent[one]
+    value = source_version.pushed(folder, device, now)
+    if held == value and (relative in wanted or relative not in folder.changed()):
+        return True
+    say(f"Source version {value}…")
+    file = Path(work) / "version" / Path(relative).name
+    write(file, source_version.written(read(folder.inside(relative)), value))
+    (file.parent / "copy").mkdir()
+    refusals = _generate(plc, [(relative, for_import(file, file.parent / "copy"))], say)
+    result = {"errors": 1, "warnings": 0, "messages": []} if refusals else plc.compile()
+    if result["errors"]:
+        outcome.update(errors=result["errors"], findings=findings(result["messages"], {}) or [{"file": str(folder.inside(relative)), "line": 1, "severity": "error",
+                       "message": f"the source version was not taken: {refusals[0][2] if refusals else 'it does not compile'}"}])
+        return False
+    sent[relative] = read(folder.inside(relative))  # the file gets what TIA has
+    if relative not in wanted:
+        wanted.append(relative)
+    return True
+
+
+def _named(relative, text):
+    """The name of a file's object as it is written."""
+    return Path(relative).stem if relative.lower().endswith(".xml") else split(text)[0][1]
+
+
 def _send(tia, plc, folder, wanted, removed, existing, work, say, outcome, guard, device, replaced=()):
     from tia import TiaError
     from vscode_bridge import begin_lines, findings, for_import, refused
@@ -1333,6 +1381,8 @@ def _send(tia, plc, folder, wanted, removed, existing, work, say, outcome, guard
                    findings=findings(result["messages"], begin_lines([folder.inside(r) for r in wanted])))
     if result["errors"]:
         return
+    if not _stamp(plc, folder, device, wanted, sent, existing, work, say, outcome):
+        return
     guard.saving = True
     tia.save_project()
     guard.saved = True
@@ -1369,5 +1419,6 @@ def _send(tia, plc, folder, wanted, removed, existing, work, say, outcome, guard
     if any(p.lower().endswith(PUSHABLE) for p in [*wanted, *removed]):
         import tia_project
         numbers = {b["name"]: b["number"] for b in plc.blocks.list() if "number" in b}
+        s7_names.keep_numbers(folder.state, device, numbers)
         if numbers:
             tia_project.keep_numbers(folder.root, numbers, device)

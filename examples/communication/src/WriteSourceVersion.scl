@@ -1,0 +1,10 @@
+ORGANIZATION_BLOCK "WriteSourceVersion"
+TITLE = "Main Program Sweep (Cycle)"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+
+BEGIN
+	  // PLC Proof writes the checksum of the sources here with each push: do not change it
+	  "SourceVersion".checksum := '733f85c01f8b';
+END_ORGANIZATION_BLOCK
+

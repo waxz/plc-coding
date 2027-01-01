@@ -304,9 +304,9 @@ class HttpTia(RemoteTia):
         return self._call("POST", f"/v1/approvals/{key}", {"allow": bool(allow), "scope": scope,
                                                            **({"code": code} if code else {})}, retry=False)
 
-    def opcua_auto(self, on):
-        """OPC UA writes of this user without a confirmation for each: switching it on waits for one."""
-        return self._job("/v1/plc/opcua-auto", {"on": bool(on)})
+    def free_writes(self, protocol, on):
+        """This user's writes over "opcua" or "s7" without a confirmation for each: switching it on waits for one."""
+        return self._job(f"/v1/plc/{protocol}-auto", {"on": bool(on)})
 
     def plcsim(self, action, name=None):
         """PLCSIM Advanced instances on the PC after list | start | stop | restart."""

@@ -171,6 +171,20 @@ async function check() {
       const table = await look(P + "PLC tags/Default tag table.xml");
       if (table) assert.ok(/-default$/.test(table.item.contextValue) && /nobody rename or delete/.test((await run("tiaScl.deleteSource", table.node)).failed));
 
+      // the source version: two blocks after a yes, with the files' checksum in them; a change of a file shows
+      const info = w.showInformationMessage;
+      w.showInformationMessage = async (text, options, button) => options?.modal ? button : undefined;
+      const device = { plc: "PLC_9" };
+      assert.deepStrictEqual((await good("tiaScl.plcSourceVersion", device)).added.map(f => path.basename(f)), ["SourceVersion.db", "WriteSourceVersion.scl"]);
+      const before = await good("tiaScl.plcSourceVersion", device);
+      assert.match((await look("Project/Source version\u2026")).item.description, /^PLC_9 different at \d\d:\d\d$/);
+      assert.ok(before.there && before.files === before.pushed && before.plc === 0 && before.ok === false, JSON.stringify(before));
+      assert.match(yes.at(-1), new RegExp(`^Different: .*your files are ${before.files}`));  // the stand-in answers 0 for everything
+      write("line/tia-source/PLC_9/blocks/User.scl", fc("User"));
+      const after = await good("tiaScl.plcSourceVersion", device);
+      assert.ok(after.files !== before.files && after.pushed === before.files, JSON.stringify(after));
+      w.showInformationMessage = info;
+
       await good("tiaScl.openMonitor", "PLC_9");
       await wait(1500);
       await good("tiaScl.renameWatch", (await look(P + "Monitor/B")).node, "Pumps");

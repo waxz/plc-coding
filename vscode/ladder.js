@@ -2,6 +2,7 @@
 // The ladder view: a LAD block's networks drawn from its SimaticML file, read only, beside the XML.
 // The drawing comes from sclang/ladder_draw.py (the parse the checker uses); this file only lays it out.
 const vscode = require("vscode");
+const types = require("./media/monitor-types");
 
 const panels = new Map();  // file -> panel
 
@@ -277,7 +278,7 @@ text { fill: var(--vscode-foreground); }
 .el:hover .s, .el:hover .box { stroke: var(--vscode-focusBorder); stroke-width: 2.5; }
 .bad .s, .bad .box { stroke: var(--vscode-errorForeground); stroke-width: 2.5; }
 </style></head><body>
-<div class="bar"><button id="monitor">👓 Monitor</button><span class="kind"><button data-kind="direct" title="this PLC's simulation, or an address this machine reaches by itself">Direct IP</button><button data-kind="bridge" title="the PLC or PLCSIM, reached by the TIA PC">Over Bridge</button></span><span id="plc"></span><span id="state"></span></div>
+<div class="bar"><button id="monitor">👓 Monitor</button><span class="kind"><button data-kind="direct" title="this PLC's simulation, or an address this machine reaches by itself">Direct IP</button><button data-kind="bridge" title="the PLC or PLCSIM, reached by the TIA PC">Over Bridge</button></span><span class="kind"><button data-protocol="opcua" title="every variable, by its name">OPC UA</button><button data-protocol="s7" title="S7 communication (PUT/GET): a PLC's tags, and data blocks that are not optimized">S7</button></span><span id="plc"></span><span id="state"></span></div>
 ${body}
 <p class="ro">Read only: drawn from ${esc(require("path").basename(file))}. Change the block in TIA Portal and pull, or edit the XML. Click an element to see it in the XML.</p>
 <script>
@@ -287,6 +288,8 @@ addEventListener("message", ({ data: m }) => {
   if (m.source) {
     document.querySelectorAll("[data-kind]").forEach(b => b.classList.toggle("chosen", b.dataset.kind === (m.source.kind === "bridge" ? "bridge" : "direct")));
     document.querySelector("[data-kind=bridge]").disabled = !m.source.bridge;
+    document.querySelectorAll("[data-protocol]").forEach(b => b.classList.toggle("chosen", b.dataset.protocol === m.source.protocol));
+    document.querySelector("[data-protocol=s7]").disabled = m.source.kind === "simulation";
     document.getElementById("plc").textContent = [m.source.plc, m.source.kind === "simulation" ? "simulation" : m.source.address || "no address yet"].filter(Boolean).join(" · ");
   }
   if (m.state !== undefined) {
@@ -298,6 +301,7 @@ vscode.postMessage({ ready: true });
 document.addEventListener("click", event => {
   if (event.target.id === "monitor") return vscode.postMessage({ monitor: true });
   if (event.target.dataset.kind) return vscode.postMessage({ source: event.target.dataset.kind });
+  if (event.target.dataset.protocol) return vscode.postMessage({ protocol: event.target.dataset.protocol });
   const at = event.target.closest("[data-line]");
   if (at && +at.dataset.line) vscode.postMessage({ line: +at.dataset.line });
 });
@@ -326,6 +330,10 @@ async function show(uri, run, output, live, { here, monitor } = {}) {
         await live.setSource(uri, message.source);
         return source();
       }
+      if (message.protocol) {
+        await live.setProtocol(uri, message.protocol);
+        return source();
+      }
       if (message.monitor) {
         if (panel.monitoring) return live.remove(file);
         let read;
@@ -341,7 +349,8 @@ async function show(uri, run, output, live, { here, monitor } = {}) {
         });
         function update(values, link) {
           if (values === null) return post({ state: link.why, on: true, nets: nets(panel.drawing) });
-          post({ state: "live, read only", on: true,
+          const gone = link.folder ? types.notOverS7(Object.keys({ ...values, ...link.errors }), link.errors) : { text: "" };
+          post({ state: `live, read only${gone.text && `. ${gone.text}`}`, on: true,
             nets: nets(panel.drawing, { value: read.value(values), output: read.output(values) }) });
         }
         if (!plan) panel.monitoring = false;

@@ -18,13 +18,15 @@ How to work:
 3. Work on the code with the language server, not by guessing from text: code_outline to find your way; find_symbol for where something is declared and used, always before you rename, remove or change a declaration; read_ladder for LAD/FBD blocks instead of their XML.
 4. Change the files with your own file tools, and call check_file after each change: it gives the findings there and in the files that use it. Deal with errors before you go on.
 5. verify, until it passes. It checks every file, runs one cycle of each PLC's program in PLC Proof (a simulator on this machine; no TIA Portal) and runs the test scripts.
-6. When the person wants it on the PLC: deploy. It does all the rest in one go (check, tests, compare, push, compile, download, compare again) and asks the person once in the editor. While it answers "running" or "waiting", call deploy_status.
+6. When the person asks what the PLC runs: check_source_version, which takes a second; compare_with_tia when that can't say, or when TIA Portal may hold other changes. guide "tia" has the whole way to the PLC, what stops it and what we learned.
+7. When the person wants it on the PLC: deploy. It does all the rest in one go (check, tests, compare, push, compile, download, compare again) and asks the person once in the editor. While it answers "running" or "waiting", call deploy_status.
 7. Report what each check said and what was not checked. Passing is a first check, not proof for a real PLC; TIA Portal's compile has the last word.
 
 Limits: a person decides what reaches TIA Portal and a PLC. deploy is the only way there, and only when the person asked for it. Don't do it another way (shell, scripts, the bridge's client), also not when nothing would ask; PLCSIM counts as a PLC. Never answer a confirmation, and don't ask again after a no. No tool writes values to a PLC. What differs on both sides is merged by the person: open the comparison with show_in_editor. Only the simulation of these tools is yours to control; the person may be using it too.`;
 
 const GUIDES = { tests: "how to write a test script, and where it goes", blocks: "files, templates for each kind of block, what to look at before a change",
-  fixes: "what the findings mean and how to fix them, LAD/FBD XML, TIA's behaviour" };
+  fixes: "what the findings mean and how to fix them, LAD/FBD XML, TIA's behaviour",
+  tia: "the workflow from the files to TIA Portal and the PLC, what to do when it stops, lessons learned" };
 
 const SHOWN = 100;
 const cut = (list, most = SHOWN) => list.length > most ? { items: list.slice(0, most), left_out: list.length - most } : { items: list };
@@ -120,9 +122,11 @@ function tools(deps) {
     const found = await verify.verify(undefined, { save: false });
     if (!found.ok) return { deployed: false, why: "the check or a test failed: nothing was changed", check: checked(found.check), ...(found.tests ? { tests: tested(found.tests) } : {}) };
     job.step = "comparing with TIA Portal";
+    const before = chain.version;
     const sent = await deps.deploy(plc);
     if (!sent || sent.failed) return { deployed: false, why: sent?.failed || "TIA Portal is busy with another job, or it was cancelled" };
-    return { deployed: !!sent.deployed, ...(sent.deployed ? { compared: "the files, the TIA project and the PLC agree", downloaded: sent.downloaded !== false } : { why: sent.why || "it was cancelled" }),
+    return { deployed: !!sent.deployed, ...(sent.deployed ? { compared: "the files, the TIA project and the PLC agree", downloaded: sent.downloaded !== false,
+      ...(chain.version && chain.version !== before ? { source_version: chain.version.text } : {}) } : { why: sent.why || "it was cancelled" }),
       tests: found.tests ? `${found.tests.passed}/${found.tests.total} scripts passed` : "there are no test scripts" };
   };
 
@@ -227,6 +231,15 @@ function tools(deps) {
         const differ = found.rows.filter(r => !["same", "skipped"].includes(r.status));
         return { files_and_tia_agree: !differ.length, objects: found.rows.length, differing: cut(differ.map(r => ({ name: r.name, state: MEANS[r.status] || r.status }))),
           plc: !found.plc ? "not compared" : found.plc.error ? { error: found.plc.error } : { differs_from_tia_in: found.plc.differences } };
+      } },
+    { name: "check_source_version", description: "Does the PLC run these files? Compares the checksum of the saved sources with the one the PLC's own program holds. Reads one value and changes nothing; takes seconds, without TIA Portal. " +
+      "It does not see blocks that somebody changed in TIA Portal and downloaded there: compare_with_tia does.",
+      inputSchema: schema({ plc: PLC }), readOnly: true,
+      run: async ({ plc }) => {
+        const several = projectFiles.read(root()).plcs.length > 1, name = plc || several ? (await plcOf(plc)).name : projectFiles.current(root());
+        const said = await deps.sourceVersion(name);
+        if (!said.there) return { plc: name || undefined, result: "no source version", files: said.files, note: "The program has none yet. The person adds it with \"Source version\u2026\" at the top of Project in the side bar; compare_with_tia answers without it.", ...unsaved() };
+        return { plc: name || undefined, result: said.ok ? "same" : said.ok === false ? "different" : "the PLC was not read", files: said.files, last_pushed: said.pushed, plc_says: said.plc ?? undefined, summary: said.text, ...unsaved() };
       } },
     { name: "deploy", description: "Bring the saved files to the PLC, in one go: check and tests, compare with TIA Portal, then the person is asked once in the editor, push, compile, save, download the software changes, and compare files, TIA project and PLC again. " +
       "Call it only when the person asked for a deploy. It stops by itself, with the reason, when a check or test fails, when the TIA project was changed too, or when the person says no. TIA Portal or the bridge may ask the person more (a certificate, data blocks whose values are reset). " +

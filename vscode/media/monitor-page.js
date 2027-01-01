@@ -172,7 +172,7 @@
         ...types.formats(typeOf(row.name)).map(f => el("option", { value: f, textContent: f })));
       how.value = types.formats(typeOf(row.name)).includes(row.format) ? row.format : "Auto";
       const modify = el("input", { type: "text", value: row.modify || "", disabled: !writable,
-        title: !writable ? locked : simulation ? "Enter writes it" : "Enter writes it to the PLC, after a confirmation",
+        title: !writable ? locked : simulation ? "Enter writes it" : source.lock?.free ? "Enter writes it to the PLC at once: its writes are free" : "Enter writes it to the PLC, after a confirmation",
         onchange: () => { row.modify = modify.value.trim(); row.apply = !!row.modify; tick.checked = row.apply; keep(); check(row); },
         onkeydown: e => { if (e.key === "Enter" && modify.value.trim()) { row.modify = modify.value.trim(); write([row]); keep(); } } });
       const tick = el("input", { type: "checkbox", checked: !!row.apply, disabled: !writable,
@@ -210,8 +210,8 @@
     for (const cell of $("rows").querySelectorAll("td.value")) {
       const row = rows[+cell.dataset.row], error = errors[row.name];
       const live = monitoring && connected && row.name in values;
-      const gone = /BadNodeIdUnknown/.test(error || "");
-      cell.textContent = !monitoring ? "" : gone ? "not in the PLC" : error ? "?" : connected && row.name && !(row.name in values) ? "\u2026" : types.show(values[row.name], row.format || "Auto", typeOf(row.name));
+      const gone = /BadNodeIdUnknown| is not in the PLC: /.test(error || "");
+      cell.textContent = !monitoring ? "" : /^no S7 address/.test(error || "") ? "no S7 address" : gone ? "not in the PLC" : error ? "?" : connected && row.name && !(row.name in values) ? "\u2026" : types.show(values[row.name], row.format || "Auto", typeOf(row.name));
       cell.title = error || "";
       cell.className = "value" + (error ? " error" : live ? values[row.name] === true ? " live true" : " live" : "");
     }
@@ -220,16 +220,16 @@
   // names the PLC does not have are said once, in words, with the reason: a column of "?" looks like a slow connection
   let loaded = null;
   function explainMissing() {
-    const all = [...new Set([...Object.keys(values), ...Object.keys(errors)])], gone = all.filter(n => /BadNodeIdUnknown/.test(errors[n] || ""));
+    const all = [...new Set([...Object.keys(values), ...Object.keys(errors)])], s7 = source.protocol === "s7", gone = all.filter(n => /BadNodeIdUnknown/.test(errors[n] || ""));
     const some = gone.length === all.length ? `None of these ${all.length} variables is` : `${gone.length} of ${all.length} variables ${gone.length > 1 ? "are" : "is"} not`;
     const reason = simulation ? "Your files are newer than the simulation: load the changes into it."
       : !loaded ? "The PLC runs an older or another program: these files were not loaded into it from this window. Deploy loads them."
         : loaded.ok ? `The PLC was last loaded ${loaded.when}, and these are not in that program: they are newer, or not reachable for OPC UA in their data block. Deploy loads what changed.`
           : `The last download failed (${loaded.when}), so the PLC still runs its old program: ${loaded.text}`;
-    const text = gone.length && monitoring ? `${some} in the ${simulation ? "simulation" : "PLC"}. ${reason}` : "", box = $("missing");
+    const text = s7 ? monitoring ? types.notOverS7(all, errors).text : "" : gone.length && monitoring ? `${some} in the ${simulation ? "simulation" : "PLC"}. ${reason}` : "", box = $("missing");
     if (box.lastText !== text) { box.lastText = text; box.children[1].textContent = text; }
     box.hidden = !text;
-    $("deploy").hidden = simulation;
+    $("deploy").hidden = simulation || s7;
   }
 
   // ---- trends ----
@@ -320,12 +320,30 @@
 
   // ---- the data source: an address that this machine reaches (this PLC's simulation, or a PLC), or the PLC through
   // the bridge. The SCL editors and the ladder view have the same choice, and it changes in all of them ----
-  let source = { kind: "simulation", address: "", url: "", bridge: true }, listing = false;
+  let source = { kind: "simulation", address: "", url: "", bridge: true, protocol: "opcua" }, listing = false;
   const scans = {};  // "direct" | "bridge" -> {found: [{address, label}], note, running}: what the last scan found
   const way = () => direct() ? "direct" : "bridge";
   function showSource(said) {
     source = said;
     for (const button of $("kind").children) button.className = button.dataset.kind === way() ? "on" : "";
+    for (const button of $("protocol").children) {
+      const { protocol } = button.dataset, s7 = protocol === "s7";
+      button.className = protocol === (source.protocol || "opcua") ? "on" : "";
+      button.disabled = s7 && source.kind === "simulation";
+      button.title = !s7 ? "Reads every variable by its name; the PLC's OPC UA server must be on"
+        : button.disabled ? "The simulation is read over OPC UA. Type a PLC's address, or choose Over Bridge"
+          : "S7 communication (PUT/GET, port 102): tags, and data blocks that are not optimized. The addresses come from your files and the numbers from TIA, so the PLC must run the same version";
+    }
+    const lock = source.lock;
+    $("lock").hidden = !lock;
+    if (lock) {
+      const name = lock.protocol === "s7" ? "S7" : "OPC UA";
+      $("lock").textContent = lock.free ? "\u{1F513} Writes are free" : "\u{1F512} Writes are confirmed";
+      $("lock").className = lock.free ? "free" : "";
+      $("lock").title = (lock.free ? `${name} writes go to the PLC at once, without a confirmation. Click to lock them: a person confirms each again`
+        : `A person confirms each ${name} write${lock.way === "bridge" ? ", at the TIA PC or here" : ", in this window"}. Click to free them for 8 hours; that is confirmed once`)
+        + (lock.way === "bridge" ? ". It holds for everybody who uses the bridge's token, for every PLC" : ". It holds for this address, in this window");
+    }
     $("address").value = shownAddress();
     $("address").title = source.kind === "simulation" ? "this PLC's simulation on this machine; type a PLC's address to read that one" : direct() ? "read from this machine, without the bridge; empty: the simulation" : "the PLC's address, kept in the project file";
     $("address").placeholder = direct() ? "an address, or empty for the simulation" : "the PLC's address, for example 192.168.0.1";
@@ -355,6 +373,8 @@
   $("address").onkeydown = e => { if (e.key === "Enter") { unlist(); connect(); } else if (e.key === "Escape") unlist(); };
   $("address").oninput = () => { unlist(); connectButton(); };
   for (const button of $("kind").children) button.onclick = () => { unlist(); message(""); host.postMessage({ kind: button.dataset.kind }); };
+  for (const button of $("protocol").children) button.onclick = () => { unlist(); message(""); host.postMessage({ protocol: button.dataset.protocol }); };
+  $("lock").onclick = () => host.postMessage({ lock: true });
   $("deploy").onclick = () => host.postMessage({ deploy: true });
   $("scan").onclick = () => {
     scans[way()] = { ...scans[way()], note: "", running: true };

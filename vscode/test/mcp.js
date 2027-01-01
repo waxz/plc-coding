@@ -55,7 +55,7 @@ async function check(note) {
     assert.deepStrictEqual(tools.filter(t => !t.annotations.readOnlyHint).map(t => t.name).sort(), ["compile_in_tia", "deploy", "simulation", "write_simulation_value"]);
     for (const must of ["within", "+-", "tests/<PLC>/", "=="]) assert.ok(tool("run_tests").description.includes(must), must);
     for (const named of hello.instructions.match(/\b[a-z]+_[a-z_]+\b/g)) assert.ok(tool(named), `the instructions name ${named}`);
-    for (const [topic] of [["tests"], ["blocks"], ["fixes"]]) assert.strictEqual(await good("guide", { topic }), fs.readFileSync(path.join(GUIDE, `${topic}.md`), "utf8"));
+    for (const [topic] of [["tests"], ["blocks"], ["fixes"], ["tia"]]) assert.strictEqual(await good("guide", { topic }), fs.readFileSync(path.join(GUIDE, `${topic}.md`), "utf8"));
 
     // ---- the way it is meant ----
     const status = await good("project_status");
@@ -136,6 +136,14 @@ async function check(note) {
     fs.writeFileSync(file, was);
     assert.ok((await good("profile_program", { plc: "north" })).blocks.every(b => !b.file || !path.isAbsolute(b.file)));
     await good("simulation", { action: "off", plc: "north" });
+    // ---- does the PLC run these files: without TIA Portal, and honest when nobody answers ----
+    assert.strictEqual((await good("check_source_version", { plc: "north" })).result, "no source version");
+    await refused("check_source_version", {}, /say which PLC/);
+    const added = require("child_process").spawnSync(process.env.SCL_TEST_PYTHON || (process.platform === "win32" ? "python" : "python3"),
+      [path.join(__dirname, "..", "..", "workbench", "python", "vscode_bridge.py"), "source-version", "--root", root, "--device", "north", "--add"], { encoding: "utf8" });
+    assert.strictEqual(added.status, 0, added.stderr);
+    const version = await good("check_source_version", { plc: "north" });
+    assert.ok(version.result === "the PLC was not read" && version.files === version.last_pushed && !("plc_says" in version), JSON.stringify(version));
     for (const [name, args] of [["compile_in_tia", {}], ["compare_with_tia", { plc: "north" }], ["deploy", { plc: "north" }]]) await refused(name, args, /no TIA project is chosen/);
     assert.strictEqual((await good("deploy_status")).state, "none");
 

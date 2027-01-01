@@ -170,6 +170,18 @@
     return { text: port && +port !== 4840 ? `${host}:${port}` : host, url: `opc.tcp://${host}:${port || 4840}` };
   }
 
+  // the same server over S7 communication: its port is 102, unless another one than OPC UA's was typed
+  function s7(typed) {
+    const { text, error } = endpoint(typed);
+    return error ? { error } : { url: `s7://${text}` };
+  }
+
+  // names that S7 can't read, in words: {count, text}; "" when it reads them all. errors: {name: why}
+  function notOverS7(names, errors) {
+    const gone = names.filter(n => errors[n]), reasons = [...new Set(gone.map(n => errors[n].replace(/^no S7 address: /, "")))];
+    return { count: gone.length, text: gone.length ? `S7 can't read ${gone.length} of ${names.length} variable${names.length > 1 ? "s" : ""}: ${reasons.slice(0, 2).join("; ")}${reasons.length > 2 ? "; \u2026" : ""}. OPC UA reads by name.` : "" };
+  }
+
   // what of a history shows from one time to another: the points inside, and the last one before, whose value still
   // holds at the left edge. points: [[time, value]], in order
   function visible(points, from, to) {
@@ -185,5 +197,5 @@
     return [low - pad, high + pad];
   }
 
-  Object.assign(exports, { visible, room, endpoint, same, typeOf, formats, show, parse, address });
+  Object.assign(exports, { visible, room, endpoint, s7, notOverS7, same, typeOf, formats, show, parse, address });
 })(typeof module === "object" ? module.exports : (window.types = {}));

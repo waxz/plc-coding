@@ -97,7 +97,12 @@ function stages(deps) {
   const project = new Stage(async () => {
     const plcs = of(tree, await tree.getChildren());
     const rows = [row(path.basename(root()), "root-folder", plcs.length ? projectFiles.read(root()).sourceFolder : "", "tiaScl.setFolder",
-      { contextValue: "workFolder", tooltip: `${root()}\nEverything here works on this folder. Click to choose another.` }), ...plcs];
+      { contextValue: "workFolder", tooltip: `${root()}\nEverything here works on this folder. Click to choose another.` })];
+    const asked = deps.chain.version;  // the last answer, with its time: files may have changed since
+    if (plcs.length || loose.getChildren().length) rows.push(row("Source version\u2026", asked?.ok === false ? "warn" : "versions",
+      asked ? `${asked.name ? `${asked.name} ` : ""}${asked.ok ? "same" : asked.ok === false ? "different" : "PLC not read"} at ${asked.at}` : "does the PLC run your files?", "tiaScl.sourceVersion",
+      { tooltip: `${asked ? `At ${asked.at}: ${asked.text}.\n\n` : ""}Compares the checksum of your source files with the one the PLC's program says it was made from. A program without one gets two small blocks for it, if you want. Reads only.` }));
+    rows.push(...plcs);
     if (!setUp()) rows.push(row("Set up the project file\u2026", "settings-gear", "its PLCs and shared libraries", "tiaScl.projectSetup",
       { tooltip: "plc-project.json says which subfolder holds the source code of which PLC, and which library folders they share. No file is moved." }));
     if (!plcs.length) {

@@ -7,6 +7,7 @@ How the parts work, why they are made this way, and what was measured. To use th
 | [architecture](architecture.md) | the system: workflow, adapters, project folder, safety layers, status, known issues and plan |
 | [siemens-adapter](siemens-adapter.md) | the Windows side: `tia.exe`, its remote mode, the HTTP bridge, the session clients |
 | [deploy](deploy.md) | setting up the TIA PC, Cloudflare Tunnel and Access, clients, acceptance tests, operations |
+| [lessons](lessons.md) | lessons learned with TIA Portal, PLCSIM, confirmations and testing, and what the tools do since |
 | [tia-pc](tia-pc.md) | updating, building and starting the bridge; its options |
 | [releases](releases.md) | building a release, by script and in CI |
 | [project-as-code](project-as-code.md) | the PLC project as files under git |

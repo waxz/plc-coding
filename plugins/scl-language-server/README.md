@@ -75,7 +75,7 @@ It tells Claude how to check a change before it reaches TIA Portal or a PLC, and
 4. the TIA compile on a scratch copy through the bridge;
 5. a hand-over that says what was and wasn't checked.
 
-With the PLC Proof extension connected as an MCP server (`plc-proof`), it uses those tools first, and the commands only without them. Its pages `tests.md`, `blocks.md` and `fixes.md` are copies of `vscode/guide/`, which the MCP tool `guide` serves too: change them there, then run `sync.py`.
+With the PLC Proof extension connected as an MCP server (`plc-proof`), it uses those tools first, and the commands only without them. Its pages `tests.md`, `blocks.md`, `fixes.md` and `tia.md` are copies of `vscode/guide/`, which the MCP tool `guide` serves too: change them there, then run `sync.py`.
 
 Claude loads it when PLC code is edited or reviewed, and you can call it with `/scl-language-server:tia-change-check`. It costs about 230 tokens per session for its description, and about 1,500 when it's used.
 

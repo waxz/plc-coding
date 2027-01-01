@@ -7,7 +7,8 @@ button { cursor: pointer; }
 button.primary, button.on { background: var(--vscode-button-background, #0a66c2); color: var(--vscode-button-foreground, #fff); }
 header { display: flex; gap: 6px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--vscode-panel-border, #8884); flex-wrap: wrap; }
 #address { flex: 1; min-width: 220px; }
-#kind { display: flex; } #kind button:first-child { border-radius: 2px 0 0 2px; border-right: 0; } #kind button:last-child { border-radius: 0 2px 2px 0; } .gap { width: 12px; } #where { display: flex; flex: 1; min-width: 120px; } #where input { flex: 1; min-width: 0; } #found { padding: 0 8px; border-left: 0; }
+#lock.free { background: var(--vscode-inputValidation-warningBackground, #fff3cd); border-color: var(--vscode-problemsWarningIcon-foreground, #c90); }
+#kind, #protocol { display: flex; } #kind button:first-child, #protocol button:first-child { border-radius: 2px 0 0 2px; border-right: 0; } #kind button:last-child, #protocol button:last-child { border-radius: 0 2px 2px 0; } .gap { width: 12px; } #where { display: flex; flex: 1; min-width: 120px; } #where input { flex: 1; min-width: 0; } #found { padding: 0 8px; border-left: 0; }
 .dot { width: 11px; height: 11px; border-radius: 50%; background: #888; flex: none; }
 .dot.good { background: var(--vscode-testing-iconPassed, #2a2); } .dot.bad { background: var(--vscode-testing-iconFailed, #c22); }
 #latency { font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 76px; } #latency::before { content: "\21c4 "; }

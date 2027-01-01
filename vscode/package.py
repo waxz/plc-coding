@@ -9,13 +9,14 @@ package has them. --no-login-server: a package without activation, for everybody
 
 The package has the Python tools inside (tools/workbench and tools/softplc), so the installed extension needs neither
 this repository nor a setting. --linked: without them, using this repository's, for work on the tools. A release is
-built by scripts/release.py, for each platform. Install it with:  <editor>/bin/<editor>.cmd --install-extension tia-scl-<version>.vsix
+built by scripts/release.py, for each platform, with package.json's version; every other build counts one on. Install it with:  <editor>/bin/<editor>.cmd --install-extension tia-scl-<version>.vsix
 """
 import argparse
 import json
 import os
 import re
 import subprocess
+import time
 import zipfile
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -90,11 +91,47 @@ def activation(login_server, keys=KEYS, shipped=SHIPPED):
     return {"server": login_server.rstrip("/"), "key": key}
 
 
-def build(folder=HERE, tools=HERE.parent / "workbench", needs=None, bundle=None, platform=""):
+BUILT = HERE / "build.json"  # {"version"} of the last build on this machine; git does not know it, so a pull is never in its way
+
+
+def next_version(built=BUILT):
+    """The version of the build that is made now: every one has its own, so that it can be told which one runs. It counts
+    on from package.json's, which is changed for a release only. CI and releases build package.json's own."""
+    own = json.loads((HERE / "package.json").read_text(encoding="utf-8"))["version"]
+    if os.environ.get("CI"):
+        return own
+    base, last = [int(n) for n in own.split(".")], _last(built)
+    at = max(base, last) if last[:2] == base[:2] else base
+    return f"{at[0]}.{at[1]}.{at[2] + 1}"
+
+
+def _last(built):
+    try:
+        return [int(n) for n in json.loads(built.read_text(encoding="utf-8"))["version"].split(".")]
+    except (OSError, ValueError, KeyError):
+        return []
+
+
+def keep_version(version, made=None, built=BUILT):
+    """Notes that this version was built. made: its package; the one of the build before it, beside it, goes."""
+    last = ".".join(map(str, _last(built)))
+    if made and last and last != version:
+        Path(made).with_name(Path(made).name.replace(version, last)).unlink(missing_ok=True)
+    built.write_text(json.dumps({"version": version}) + "\n", encoding="utf-8")
+
+
+def build(folder=HERE, tools=HERE.parent / "workbench", needs=None, bundle=None, platform="", version=None):
     """needs: what activation() gave; None: no activation.
     bundle: {path in the package: file}, the tools themselves; "tools" is then the place of theirs in the package.
-    platform: the only one it installs on, as VS Code names it (linux-x64, win32-x64)."""
-    package = json.loads((HERE / "package.json").read_text(encoding="utf-8"))
+    platform: the only one it installs on, as VS Code names it (linux-x64, win32-x64).
+    version: next_version(); None: package.json's."""
+    written = (HERE / "package.json").read_text(encoding="utf-8")
+    package = json.loads(written)
+    if version:
+        written = written.replace(f'"version": "{package["version"]}"', f'"version": "{version}"', 1)
+        package["version"] = version
+        if json.loads(written)["version"] != version:
+            raise SystemExit("package.json has no place for the version")
     values = {"name": package["name"], "version": package["version"], "publisher": package["publisher"],
               "title": package["displayName"], "description": package["description"],
               "engine": package["engines"]["vscode"]}
@@ -116,8 +153,12 @@ def build(folder=HERE, tools=HERE.parent / "workbench", needs=None, bundle=None,
                     raise SystemExit("license.js has no place for the login server")
                 out.writestr(f"extension/{name}", text.replace("const BUILD = null;", f"const BUILD = {json.dumps(needs)};"))
                 continue
+            if name == "package.json":
+                out.writestr(f"extension/{name}", written)
+                continue
             out.write(HERE / name, f"extension/{name}")
-        out.writestr("extension/installed.json", json.dumps({"tools": Path(tools).as_posix() if bundle else str(tools)}))
+        out.writestr("extension/installed.json", json.dumps({"tools": Path(tools).as_posix() if bundle else str(tools),
+                                                             "version": package["version"], "built": time.strftime("%Y-%m-%d %H:%M:%S")}))
     return target
 
 
@@ -146,4 +187,7 @@ if __name__ == "__main__":
     options.add_argument("--linked", action="store_true", help="without the tools: the extension uses this repository's")
     given = options.parse_args()
     inside = {} if given.linked else {"tools": "tools/workbench", "bundle": tools()}
-    print(build(needs=needed(given.login_server, given.no_login_server), **inside))
+    version = next_version()
+    made = build(needs=needed(given.login_server, given.no_login_server), version=version, **inside)
+    keep_version(version, made)
+    print(made)

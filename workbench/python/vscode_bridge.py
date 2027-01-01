@@ -209,11 +209,20 @@ def run(arguments, say):
         from bridge.client import HttpTia
         with HttpTia(os.environ["PLC_BRIDGE_URL"].strip(), keep_lease=True, lease=False) as tia:
             return find_plcs(tia)
-    if arguments.command == "opcua-auto":
+    if arguments.command == "source-version":
+        import source_version
+        if arguments.source:
+            softplc_package()
+        if arguments.add:
+            return {"added": source_version.add(arguments.root, arguments.device)}
+        if arguments.refresh:
+            return {"changed": source_version.refresh(arguments.root, arguments.device)}
+        return source_version.check(arguments.root, arguments.device, arguments.source, arguments.wait)
+    if arguments.command in ("opcua-auto", "s7-auto"):
         from bridge.client import HttpTia
         with HttpTia(os.environ["PLC_BRIDGE_URL"].strip(), keep_lease=True, lease=False) as tia:
             try:
-                return tia.opcua_auto(arguments.switch == "on")
+                return tia.free_writes(arguments.command.partition("-")[0], arguments.switch == "on")
             except Exception as error:
                 if "HTTP 404" in str(error):
                     raise ValueError("The bridge on the TIA PC is an older one that can't do this: update it there (scripts\\update.ps1) and start it again.") from error
@@ -840,7 +849,15 @@ def parser():
     commands.add_parser("bridge-status")  # is the token set, does the bridge answer (PLC_BRIDGE_URL)
     commands.add_parser("scan").add_argument("--interface", required=True)
     commands.add_parser("find-plcs")  # what the bridge's PC sees: [{address, label}] (PLC_BRIDGE_URL)
-    commands.add_parser("opcua-auto").add_argument("switch", choices=("on", "off"))  # this user's OPC UA writes without a confirmation each
+    command = commands.add_parser("source-version", help="the checksum of a PLC's sources: of the files, as pushed, and as the PLC says")
+    command.add_argument("--root", required=True)
+    command.add_argument("--device")
+    command.add_argument("--source", default="", help="where the PLC's values come from, as for watch")
+    command.add_argument("--wait", type=float, default=0, help="seconds to go on asking a PLC that was just loaded")
+    command.add_argument("--add", action="store_true", help="add the two blocks that hold it to the PLC's files")
+    command.add_argument("--refresh", action="store_true", help="put the files' checksum into the block's file")
+    for name in ("opcua-auto", "s7-auto"):  # this user's writes over it without a confirmation each
+        commands.add_parser(name).add_argument("switch", choices=("on", "off"))
     command = commands.add_parser("plc")
     command.add_argument("action", choices=("list", "start", "stop", "restart"))
     command.add_argument("--name", default="")
@@ -1060,7 +1077,8 @@ def main(argv):
 
     if arguments.command == "bridge-status":
         from bridge.__main__ import status
-        emit(result=status(os.environ.get("PLC_BRIDGE_URL", "")))
+        from build_info import about
+        emit(result={**status(os.environ.get("PLC_BRIDGE_URL", "")), "own": about()})
         return 0
 
     try:

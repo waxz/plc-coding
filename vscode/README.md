@@ -226,6 +226,7 @@ Five panels, each with a colour of its own, in the order the work goes. Each say
 - **Context:** the open file or selection goes along unless you click its chip in the message box; **Add Context…** points the assistant to more files, and so does **Add to the AI Chat** (the speech bubble on a source in the side bar, or a right-click on a source, a PLC, a group or a test there, and on files in the Explorer); it finds and reads the rest itself.
 - **Changes to files** are shown and wait for **Allow** or **Decline**. **Allow all in this chat** covers plain project files. With an API, dot folders and `.env` files can't be read or changed at all.
 - **Deploying for you:** ask for it, and the tool `deploy` does the whole way: check and tests, comparison, push, compile, save, download, and a comparison of your files, the TIA project and the PLC at the end. **You answer once in the editor, before anything is changed**: the dialog names the objects, what will be deleted, the TIA project and the PLC's address. The bridge then asks at its PC as for every download (see [Who may change a PLC](../docs/safety.md)). Only when it applies, two more questions come: an unknown certificate, and data blocks whose values would be reset. It stops, with the reason, when a check or test fails or the TIA project was changed too. Another AI program (MCP) has the same tool, with the same question.
+- **Does the PLC run these files?** Ask it: `check_source_version` compares the checksum in the PLC with that of your files, and its guide `tia` holds the whole workflow.
 - **What it can't do:** push or load in any other way, erase a PLC (first load) or load its hardware, write a PLC's values, run shell commands, open web pages, answer a confirmation. Compiling in TIA Portal asks first.
 - **Kilo Code:** the button installs it (after asking; about 140 MB) and writes `.kilo/kilo.jsonc` into the open folder: our tools and an agent **plc** with the limits. In its chat, choose a provider and that agent. Settings already in the file stay; a file with comments is left alone. It holds paths of your computer: keep it out of version control. Turning on Kilo's auto-approve, or using another agent, is your decision and removes the questions.
 - **ChatGPT:** **Log In** opens OpenAI's page in your browser. OpenAI's Codex program does the login and keeps it; this chat never sees it. If the browser can't reach the computer the extension runs on, use **Log In with a Code** (ChatGPT's security settings have to allow that). This Codex has its own folder and login, apart from a Codex you use yourself, and gets only the tools of this chat: no terminal, no web, and its own edits are declined, so every change is shown to you first. `tiaScl.codexModel` holds the model. Made for and tested with Codex 0.180.0.
@@ -246,7 +247,7 @@ The workflow, the three decisions that stay with you and how strong each limit i
 
 Deploy, Download, Compile, Compare, Pull and the settings work on one PLC at a time: use its node under **Project**. Run from the Command Palette they ask which PLC; nothing picks one for you. The setting `tiaScl.device` holds the current one.
 
-Not covered: HMI devices, device groups, PLC-to-PLC connections and subnets are not rebuilt, and Deploy and Download have not been tried with several PLCs.
+Not covered: HMI devices, device groups, PLC-to-PLC connections and subnets are not rebuilt. Deploy was tried with a folder of two PLCs, one at a time.
 
 ## One way to change things
 
@@ -431,31 +432,47 @@ A pass here is a first check. The TIA compile and PLCSIM are still the checks be
 
 **Monitor** is the first row of each PLC in the **Project** stage (also the graph button on the PLC's row, and **PLC Proof: Monitor: Watch Tables and Trends**). Each PLC has a page of its own; several can be open.
 
-**Top bar:** the connection status (green, amber while connecting, red), the source (**Direct IP** or **Over Bridge**) and its address, **▾** with what the last scan found, **Scan**, **Connect** / **Disconnect**, **Load…** and **Save…**.
+**Top bar:** the connection status (green, amber while connecting, red), the source (**Direct IP** or **Over Bridge**), how a PLC is read (**OPC UA** or **S7**), its address, **▾** with what the last scan found, **Scan**, **Connect** / **Disconnect**, **Load…** and **Save…**.
 
 | Choose | Address | Reads from | Writing |
 |---|---|---|---|
-| **Direct IP** | an address this machine reaches by itself; empty: this PLC's simulation | this PLC's instance in PLC Proof (start it first), or the OPC UA server at that address | the simulation: yes; a PLC: no, read only |
+| **Direct IP** | an address this machine reaches by itself; empty: this PLC's simulation | this PLC's instance in PLC Proof (start it first), or the PLC at that address | the simulation: yes; a PLC: over S7 after you confirm, over OPC UA no |
 | **Over Bridge** | the PLC's address, kept in `plc-project.json` | the PLC or PLCSIM at that address, read through the bridge | yes, after a person confirms, or automatically (below) |
 
 The choice is the one the SCL editors and the ladder view have for this PLC: change it anywhere and all of them follow, the open pages too. An address typed here is written to the project file. A folder that names no PLC uses the online target instead. Without a bridge, the second choice is called **PLC** and reads its OPC UA server directly.
 
-- **Scan** fills the list under the address; a click on an entry connects to it. With **Direct IP** it lists the simulations that run, and the OPC UA servers in this machine's own networks: one connection attempt to port 4840 of each address. With **Over Bridge** it lists the PLCSIM instances and the PROFINET devices that the TIA PC sees; the devices need Npcap there.
+**OPC UA or S7.** This is kept for each PLC too, and the editors and the ladder view share it (click the status bar in an editor, or the buttons above the ladder). The simulation is always read over OPC UA.
+
+| | OPC UA | S7 |
+|---|---|---|
+| Needs on the PLC | the OPC UA server (**Enable OPC UA server**) | PUT/GET access (**PLC Settings**), port 102 |
+| Reads | every variable, by its name | tags (`%I`, `%Q`, `%M`), and the members of data blocks that are not optimized |
+| Writing over the bridge | confirmed, or freed for 8 hours | the same, freed by itself; no `String` |
+| Writing with **Direct IP** | no, read only | confirmed in the editor, or freed for 8 hours |
+
+S7 knows addresses, not names. The addresses come from your files, and the data blocks' numbers from TIA: each **Compare**, pull or push keeps them (`.tia-sync/numbers.json`). So the PLC must run the program of your files. A block, data type or tag that you changed and did not deploy is not read, because its addresses may have moved. A variable without an address says so, with the reason, and is never guessed. In the watch table an address can be typed as well: `%MW10`, `%DB1.DBD4:Real`.
+
+**🔒 Writes are confirmed / 🔓 Writes are free** in the top bar shows who lets a value through, and a click changes it. Locked, a person confirms each write. Free, a value goes to the PLC at once; freeing is confirmed once and ends after 8 hours.
+
+- **Over Bridge**: the bridge's own lock, one for OPC UA and one for S7, also under **TIA PC** in the side bar. It holds for everybody who uses the bridge's token.
+- **Direct IP with S7**: a lock of this window, for that address. It is locked again after a reload. These writes don't pass the bridge, so no role is checked and nothing is logged: on a real machine, use the bridge.
+
+- **Scan** fills the list under the address; a click on an entry connects to it. With **Direct IP** it lists the simulations that run, and the OPC UA servers in this machine's own networks: one connection attempt to port 4840 of each address (with **S7**: to port 102, and what answers there). With **Over Bridge** it lists the PLCSIM instances and the PROFINET devices that the TIA PC sees; the devices need Npcap there.
 - **Variables** (left): everything the OPC UA server offers, grouped by data block. Search, tick, then **→ Watch table** or **→ Trend** (the trend that is shown). Through the bridge the list is the project folder's variables only; other names can be typed. A name the PLC does not know shows `?` and is asked for again every 15 s; the others go on.
 - **Layout:** watch tables above, trends below, each with its own tabs, so both are seen at once; drag the bar between them.
 - **Display formats** depend on the data type: `Real`/`LReal`, `DEC`, `DEC unsigned`, `HEX`, `BIN`, `OCT`, `Char`, `Time`, `Scientific`. On a 32-bit or 64-bit integer, `Real` or `LReal` reads its bits as a floating point number.
 - **Modify value** is checked against the type before writing (`66.4` is not an `Int`; `16#FF`, `T#1s500ms` and `TRUE` are accepted), and what is wrong is said on that row.
-- **Watch tables:** several, each with name, address (tags of the project folder), data type, display format, monitor value, modify value, comment. Type a new name in the empty last line. Enter in **Modify value** writes it; **Modify selected now** writes every ticked line.
+- **Watch tables:** several, each with name, address (tags, and data blocks that are not optimized), data type, display format, monitor value, modify value, comment. Type a new name in the empty last line. Enter in **Modify value** writes it; **Modify selected now** writes every ticked line.
 - **Trends:** several Plotly charts, one shown at a time, each with any number of variables (**add variable**, ✕ to remove), over 30 s to 15 min. **Pause** freezes the charts while values keep arriving.
 - **Kept with the PLC:** watch tables and trends are saved as you change them, in the PLC's own folder: `monitor/watch.monitor.json`. Commit it to share them. **Save…** writes a copy, **Load…** replaces them with another file's. The source isn't in the file: it is your choice, in your workspace. What the single monitor of version 0.44 and earlier held goes to the first PLC whose page you open.
-- A PLC needs its OPC UA server on (**Enable OPC UA server**). S7 PUT/GET isn't used here.
+- A PLC needs its OPC UA server on, or PUT/GET access for S7 (see **OPC UA or S7** above).
 - **A PLC has only a few OPC UA sessions.** Each open Monitor page takes one, and so do the editors of a PLC together; closing or switching gives it back. If the PLC says none is free, close other clients.
 - **Variables that are not in the PLC** are named above the table with the reason: the last download failed, or the files are newer. **Deploy…** loads them.
 - **Writing to a PLC** works through the bridge as on the simulation: type a **Modify value** and press Enter, or tick several and choose **Modify selected now**, which is one request with one confirmation. The row says that it waits; the values go on meanwhile. The role decides who may (an engineer for PLCSIM, a commissioner for a real PLC), and it is in the activity log. **Allow writes for 10 minutes** on the confirmation covers this page. A viewer's inputs stay locked, as do those of an OPC UA server read directly. The AI assistant can write to the simulation only.
-- **OPC UA writes without a confirmation:** **TIA PC** → **OPC UA writes** in the side bar frees them for the bridge's token, so for everybody who uses it. Switching it on is confirmed once, at the TIA PC or, where the bridge allows it, in the editor; after that nobody is asked for a write. Switching it off needs no confirmation, and it switches itself off after 8 hours. It lasts until you switch it off or the bridge ends; `-OpcUaWrites auto` at the bridge does it for everybody, for good. That includes scripts and AI agents that can use the token. The role still decides which PLCs, each write is in the activity log, and downloads and S7 writes are confirmed as before. Reading never asks.
+- **Writes without a confirmation:** **TIA PC** → **OPC UA writes**, or **S7 writes**, in the side bar frees them for the bridge's token, so for everybody who uses it. Switching it on is confirmed once, at the TIA PC or, where the bridge allows it, in the editor; after that nobody is asked for a write. Switching it off needs no confirmation, and it switches itself off after 8 hours. It lasts until you switch it off or the bridge ends; `-OpcUaWrites auto` or `-S7Writes auto` at the bridge does it for everybody, for good. That includes scripts and AI agents that can use the token. The role still decides which PLCs, each write is in the activity log, and downloads are confirmed as before. Reading never asks.
 - **⇄ 45 ms** in the top bar is the round trip: from asking for the values to having them, over the bridge too. Green is under 0.2 s, yellow under 1 s; the tooltip has the range of the last 20.
 - **Trends** have the time of day below, and the y axis fits what is visible. Zoom or drag to look at a part: it stays there until **Back to live** or a double-click. **Clear** forgets what was recorded for this trend.
-- It needs the `asyncua` package in the Python the extension runs: `python -m pip install asyncua` (Windows; `python3` elsewhere). The same is needed to start a simulation.
+- It needs the `asyncua` package, and `python-snap7` for S7, in the Python the extension runs: `python -m pip install asyncua python-snap7` (Windows; `python3` elsewhere). The same is needed to start a simulation.
 - Plotly is shipped in `vendor/` (plotly.js-basic-dist-min 4.4.0, MIT), so the page needs no internet.
 
 ## Tags, watch table and trends
@@ -532,25 +549,41 @@ HMI devices, technology objects, watch tables, more than one PLC.
 
 ## One chain: your files -> TIA project -> PLC
 
-**Deploy** (the rocket on a PLC's node) pushes your changed files into the
-project, downloads the changes to the PLC and compares again. It asks once, before the PLC is touched;
-the project is saved (after a backup) by then. It stops if the TIA project holds changes your files do
-not have, or if the PLC cannot be compared. Its row shows where the chain stands: files to push, PLC
-differs, or in sync.
+The workflow, from a change to a PLC that is known to run it:
 
-**Compare** is one table: each object with *your file*, the *TIA project* and the *PLC*. TIA says only
-whether an object differs from the PLC, not how.
+1. **Change** the files, and **Verify**: the check and the tests, without TIA Portal.
+2. **Deploy…** opens the Deploy panel, which compares your files, the TIA project and the PLC.
+3. **Resolve** what was changed in TIA Portal too. A deploy stops as long as the project holds changes your files don't have, or no longer has some of your objects.
+4. **Deploy** pushes the changed files, compiles, saves (after a backup) and downloads the changes. A project that doesn't compile isn't saved. You confirm before the PLC is touched; the bridge asks at its PC as well.
+5. **It compares again**, and reads the [source version](#the-plc-says-which-sources-it-runs) from the PLC if the program has one. Only when all agree is it a success; otherwise the result names what differs.
+6. **Later**, **Source version…** tells in a second whether the PLC still runs your files. **Compare and merge…** names the objects, and finds changes made in TIA Portal.
 
-**Compare PLC \u2194 project** (side bar, and a button on the PLC's node) lists the objects that differ,
-and lets you pick a side: *Download* the project to the PLC, or *Upload* the PLC into a new project
-(`<project folder>_from_plc`) that you then work on. Once they agree it goes on to your files.
+An AI can do all of it but the decisions: with the tools `check_source_version`, `compare_with_tia`, `deploy` and `deploy_status`, in the chat or over MCP. You answer the confirmations and merge.
 
-Push, compile, check, download, upload and Deploy report on a **TIA Result** page: the steps while they
-run, then every error and warning (click one with a file to go there) and everything TIA said.
+Good to know:
 
-**Scan accessible devices** opens a page: choose the interface, scan, press *Connect* on a device.
+- **Software only.** CPU settings (OPC UA, PUT/GET, S7 connections) are in **PLC Settings** and need a hardware download.
+- **Values stay:** a download in RUN leaves the values of data blocks as they are, so a new start value shows only after a restart.
+- **The address:** the PLC can be compared only at the address the project holds for it. TIA ignores any other.
+- **TIA's layout:** after a push your files hold the source as TIA writes it. It is the same program.
 
-The PLC can be compared only at the address the project holds for it: TIA ignores any other.
+Push, compile, check, download, upload and Deploy report on a **TIA Result** page: the steps while they run, then every error and warning (click one with a file to go there) and everything TIA said.
+
+More of what we learned: [lessons](../docs/design/lessons.md).
+
+## The PLC says which sources it runs
+
+**Source version…** at the top of **Project** (also in the menu of the PLC's row) compares the checksum of your files with the one that the PLC's program holds. It reads one value, so it takes a second, where comparing with TIA takes minutes.
+
+- **The first time** it offers to add two small blocks to the PLC's files: the data block `"SourceVersion"` with `checksum`, and `"WriteSourceVersion"`, one more cyclic OB that writes it. Your own blocks aren't changed.
+- **Each push** puts the checksum of the sources into that OB. It covers every block, data type and tag table, libraries and comments included, but not watch tables. Where a file lies and its line ends don't matter.
+- **After a download** the checksum is read from the PLC and said with the result. Another one there means that the PLC doesn't run these files.
+- It is read as the Monitor reads that PLC: over OPC UA or S7, through the bridge when one is set. You can add `"SourceVersion".checksum` to a watch table, too.
+- It tells what was pushed from this folder. A block that somebody changed in TIA Portal and downloaded there doesn't change it: **Compare** finds that.
+
+## Which version of PLC Proof runs
+
+Each build has a version of its own. **Version**, under **TIA PC** in the side bar, shows the one this window runs, and warns when a newer one is installed (**Reload Window** starts it) or when the bridge has other code. The installer checks that the editor has the version it just built.
 
 ## Going online needs the same version
 

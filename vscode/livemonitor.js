@@ -1,7 +1,8 @@
 // Monitoring in the editor, as TIA's: the values of the variables beside each line of an SCL source, and power
 // flow in the ladder view. What to watch comes from the language server (sclang/online.py), the values from the
 // Monitor's helper (python/plc_watch.py). Whose values: those of the PLC the file belongs to, from its simulation or,
-// at the address the project file gives it, from the PLC through the bridge. That PLC's Monitor page shares the choice. It only reads.
+// at the address the project file gives it, from the PLC through the bridge. A PLC is read over OPC UA or S7. That PLC's Monitor
+// page shares the choice. It only reads.
 "use strict";
 const vscode = require("vscode");
 const { endpoint } = require("./media/monitor-types");
@@ -67,9 +68,11 @@ function lineTexts(plan, values, second) {
 
 // Where a file's values come from: its PLC (by its subfolder, plc-project.json) and, for each PLC, the simulation or the bridge.
 // deps: {memory, plcOf(file) -> {name, folder, address} | undefined, plcs() -> all of them, target() -> the online target,
-//        simulation(file) -> url, bridgeUrl() -> url or "", askAddress(name) -> address}
+//        root() -> the workspace's folder, simulation(file) -> url, bridgeUrl() -> url or "", askAddress(name) -> address,
+//        bridgeState() -> what the bridge said last: {role, opcua_auto, s7_auto}}
+const FREE_HOURS = 8;  // as at the bridge (AUTO_HOURS)
 class Sources {
-  constructor(deps) { this.deps = deps; this.heard = new Set(); }
+  constructor(deps) { this.deps = deps; this.heard = new Set(); this.freed = new Map(); }
   // fn(PLC's name) after its choice changed, fn() when any address may have
   onChange(fn) { this.heard.add(fn); return { dispose: () => this.heard.delete(fn) }; }
   changed(name) { for (const fn of [...this.heard]) fn(name); }
@@ -78,6 +81,34 @@ class Sources {
     const was = this.chosen(plc) || "simulation";
     await this.deps.memory.update("editorSource", { ...this.deps.memory.get("editorSource"), [plc?.name || ""]: kind });
     if (was !== kind) this.changed(plc?.name || "");
+  }
+  // how a PLC is read, directly or through the bridge: "opcua" or "s7"; the simulation always over OPC UA
+  protocol(plc) { return (this.deps.memory.get("sourceProtocol") || {})[plc?.name || ""] === "s7" ? "s7" : "opcua"; }
+  async useProtocol(plc, protocol) {
+    if (!["s7", "opcua"].includes(protocol) || this.protocol(plc) === protocol) return;
+    await this.deps.memory.update("sourceProtocol", { ...this.deps.memory.get("sourceProtocol"), [plc?.name || ""]: protocol });
+    this.changed(plc?.name || "");
+  }
+  // Who lets a value through to the PLC: {way: "bridge" | "direct", protocol, free}; undefined where there is nothing to
+  // lock (the simulation) or to write (an OPC UA server read directly, a viewer, a bridge from before S7's lock).
+  // Locked, a person confirms each write; free, nobody does, for 8 hours. Direct: kept in this window only, by address.
+  lock(plc, kind = this.chosen(plc) || "simulation") {
+    const protocol = this.protocol(plc), state = this.deps.bridgeState?.(), auto = state?.[`${protocol}_auto`];
+    if (kind === "simulation") return;
+    if (kind === "bridge" && this.deps.bridgeUrl())
+      return auto === undefined || !["engineer", "commissioner"].includes(state.role) ? undefined : { way: "bridge", protocol, free: auto };
+    const address = kind === "direct" ? this.direct(plc) : this.address(plc);
+    return protocol === "s7" && address ? { way: "direct", protocol, address, free: (this.freed.get(address) || 0) > Date.now() } : undefined;
+  }
+  freeDirect(address, on) {
+    clearTimeout(this.ends?.get(address));
+    if (on) {
+      this.freed.set(address, Date.now() + FREE_HOURS * 3600000);
+      const end = setTimeout(() => this.changed(), FREE_HOURS * 3600000 + 100);  // the pages show it locked again
+      end.unref?.();
+      (this.ends ||= new Map()).set(address, end);
+    } else this.freed.delete(address);
+    this.changed();
   }
   // the address that is read directly, without the bridge; "": this PLC's simulation
   direct(plc) { return (this.deps.memory.get("directAddress") || {})[plc?.name || ""] || ""; }
@@ -94,22 +125,25 @@ class Sources {
     const now = this.deps.plcs().find(p => p.name === plc?.name) || plc;  // the project file may say another one since
     return now?.address || (this.deps.plcs().length < 2 ? this.deps.target() : "") || "";
   }
-  // what the ladder view and the status bar show, without asking: {plc, address, kind, bridge: is one set}
+  // what the ladder view and the status bar show, without asking: {plc, address, kind, bridge: is one set, protocol}
   // kind: "simulation" and "direct" are both Direct IP; "bridge" is Over Bridge
   about(file, plc = this.deps.plcOf(file)) {
     const bridge = !!this.deps.bridgeUrl(), chosen = this.chosen(plc) || "simulation", kind = chosen === "bridge" && !bridge ? "direct" : chosen;
-    return { plc: plc?.name || "", address: chosen === "direct" ? this.direct(plc) : this.address(plc), kind, bridge };
+    return { plc: plc?.name || "", address: chosen === "direct" ? this.direct(plc) : this.address(plc), kind, bridge,
+      protocol: chosen === "simulation" ? "opcua" : this.protocol(plc), lock: this.lock(plc, chosen) };
   }
-  // {plc, kind, url, label} as chosen, without asking; undefined: through the bridge, and no address is known
+  // {plc, kind, url, label, folder: where S7 takes the addresses from} as chosen, without asking; undefined: through the bridge, and no address is known
   async current(plc, kind = this.chosen(plc) || "simulation") {
-    const name = plc?.name ? `${plc.name} ` : "";
+    const name = plc?.name ? `${plc.name} ` : "", s7 = this.protocol(plc) === "s7";
+    const how = s7 ? " over S7" : "", folder = s7 ? plc?.folder || this.deps.root?.() : undefined;
     if (kind === "simulation") return { plc, kind, url: await this.deps.simulation(plc && require("path").join(plc.folder, "x")), label: `${name}simulation` };
     if (kind === "direct" && this.direct(plc)) {
-      const { url } = endpoint(this.direct(plc));
-      return { plc, kind, url, label: `${name}${this.direct(plc)} directly` };
+      const { url } = (s7 ? types.s7 : endpoint)(this.direct(plc));
+      return { plc, kind, url, folder, label: `${name}${this.direct(plc)} directly${how}` };
     }
     const address = this.address(plc), bridge = this.deps.bridgeUrl();
-    return address ? { plc, kind, url: bridge ? `bridge:${address}` : `opc.tcp://${address}:4840`, label: `${name}${address} ${bridge ? "through the bridge" : "directly"}` } : undefined;
+    const url = bridge ? `bridge${s7 ? "+s7" : ""}:${address}` : s7 ? types.s7(address).url : `opc.tcp://${address}:4840`;
+    return address ? { plc, kind, url, folder, label: `${name}${address} ${bridge ? "through the bridge" : "directly"}${how}` } : undefined;
   }
   // the simulation and the PLC beside each other: the one that is not chosen, or undefined when this PLC has no address
   comparing(plc) { return !!(this.deps.memory.get("compareSources") || {})[plc?.name || ""]; }
@@ -171,7 +205,7 @@ function register(context, deps) {
   const keyOf = source => `${source.url} ${source.plc?.name || ""}`;
   const link = source => {
     const key = keyOf(source);
-    if (!links.has(key)) links.set(key, { ...source, values: {}, why: "" });
+    if (!links.has(key)) links.set(key, { ...source, values: {}, errors: {}, why: "" });
     return links.get(key);
   };
   const of = one => [...watched.values()].filter(e => e.link === one || e.other === one);
@@ -193,11 +227,14 @@ function register(context, deps) {
     if (!entry) return status.hide();
     const second = entry.kind === "scl" ? entry.other : undefined, silent = entry.link.why ? entry.link : second?.why ? second : entry.link;
     const { why, label } = silent, apart = both(entry) ? differing(entry.plan, entry.link.values, second.values) : [];
+    // over S7 some names have no address: their lines show "?", and this says how many and why
+    const gone = !why && /^(s7|bridge\+s7):/.test(entry.link.url) ? types.notOverS7(entry.names, entry.link.errors) : { count: 0, text: "" };
     status.text = why ? `$(debug-disconnect) ${label}: ${why.slice(0, 80)}`
       : second ? `$(diff) ${entry.link.label} beside ${nameOf(second)}: ${apart.length ? `${apart.length} differ` : "the same"}` : `$(eye) Monitoring ${label}`;
+    if (gone.count) status.text += ` \u00b7 ${gone.count} of ${entry.names.length} not over S7`;
     const seen = second ? `${apart.length ? `${apart.slice(0, 15).join("\n")}${apart.length > 15 ? "\n…" : ""}\n` : ""}${second.label} beside it, each read at its own moment: what runs or counts differs for that alone`
       : "values at the end of a cycle, read only";
-    status.tooltip = `${why || seen}\n${require("path").basename(entry.uri.fsPath)}\nClick: simulation, PLC or both, or stop`;
+    status.tooltip = `${why || seen}\n${gone.text ? `${gone.text}\n` : ""}${require("path").basename(entry.uri.fsPath)}\nClick: simulation, PLC or both, OPC UA or S7, or stop`;
     status.backgroundColor = why ? new vscode.ThemeColor("statusBarItem.warningBackground") : undefined;
     status.show();
   }
@@ -229,13 +266,13 @@ function register(context, deps) {
   function startHelper(one) {
     if (one.child) return send(one);
     one.why = "connecting…";
-    const run = one.child = deps.start(["watch", "--source", one.url]);
+    const run = one.child = deps.start(["watch", "--source", one.url, ...(one.folder ? ["--root", one.folder] : [])]);
     readline.createInterface({ input: run.stdout }).on("line", line => {
       if (one.child !== run) return;
       let said;
       try { said = JSON.parse(line); } catch { return deps.output.appendLine(line); }
       if (said.error) one.why = said.error;
-      else if (said.values) { one.values = said.values; one.why = ""; }
+      else if (said.values) { one.values = said.values; one.errors = said.errors || {}; one.why = ""; }
       else return;
       paint();
     });
@@ -288,6 +325,7 @@ function register(context, deps) {
   context.subscriptions.push(deps.sources.onChange(follow));
   // "simulation", "direct" or "bridge", for the file's PLC and every view of it
   const setSource = (uri, kind) => deps.sources.resolve(uri.fsPath, kind, watched.get(uri.fsPath)?.link.plc);
+  const setProtocol = (uri, protocol) => deps.sources.useProtocol(watched.get(uri.fsPath)?.link.plc || deps.sources.deps.plcOf(uri.fsPath), protocol);
 
   async function chooseSource() {
     const entry = current();
@@ -295,9 +333,14 @@ function register(context, deps) {
     const { plc } = deps.sources.about(entry.uri.fsPath, entry.link.plc);
     const picked = await vscode.window.showQuickPick([
       ...deps.sources.offers(entry.link.plc).map(o => ({ ...o, label: `${entry.link.kind === o.kind && !deps.sources.comparing(entry.link.plc) ? "$(check) " : ""}${o.label}` })),
+      // the simulation has no such choice; beside a PLC it has: the PLC's values come that way
+      ...(entry.link.kind !== "simulation" || deps.sources.comparing(entry.link.plc) ? [deps.sources.protocol(entry.link.plc) === "s7"
+        ? { label: "$(arrow-swap) Read the PLC over OPC UA", description: "now S7; OPC UA reads every variable by its name", protocol: "opcua" }
+        : { label: "$(arrow-swap) Read the PLC over S7", description: "now OPC UA; S7 (PUT/GET) reads tags and data blocks that are not optimized", protocol: "s7" }] : []),
       ...(entry.kind === "scl" ? [{ label: `${deps.sources.comparing(entry.link.plc) ? "$(check) " : ""}$(diff) Simulation and PLC`, description: "both beside the code, what differs is marked", compare: true }] : []),
       { label: "$(debug-stop) Stop monitoring" }], { title: `Monitor ${plc || "the PLC"} from` });
     if (!picked) return;
+    if (picked.protocol) return deps.sources.useProtocol(entry.link.plc, picked.protocol);
     if (picked.compare) return compare(entry, !deps.sources.comparing(entry.link.plc));
     if (picked.kind) await deps.sources.compare(entry.link.plc, false);
     return picked.kind ? setSource(entry.uri, picked.kind) : stop();
@@ -361,8 +404,9 @@ function register(context, deps) {
       const shown = new Set(vscode.window.tabGroups.all.flatMap(g => g.tabs).flatMap(t => [t.input?.uri, t.input?.modified]).map(u => u?.fsPath));
       if (closed.length) for (const [file, entry] of [...watched]) if (entry.kind === "scl" && !shown.has(file)) remove(file);
     }),
-    // this file or what it uses changed: other values to read, on other lines
-    require("./sources").onChange(async () => {
+    // this file or what it uses changed: other values to read, on other lines, and over S7 perhaps at other addresses
+    require("./sources").onChange(async batch => {
+      for (const one of links.values()) if (one.folder && batch?.some(c => c.type)) one.child?.stdin.write(JSON.stringify({ names: true }) + "\n");
       for (const entry of [...watched.values()].filter(e => e.kind === "scl")) {
         const plan = await planFor(entry.uri, false);
         if (!plan || watched.get(entry.uri.fsPath) !== entry) continue;
@@ -384,7 +428,7 @@ function register(context, deps) {
     }),
     failures.command("tiaScl.stopOnline", stop));
 
-  return { toggle, ladder, remove, setSource, about: file => deps.sources.about(file, watched.get(file)?.link.plc), onChange: fn => deps.sources.onChange(fn), has: file => watched.has(file), stop };
+  return { toggle, ladder, remove, setSource, setProtocol, about: file => deps.sources.about(file, watched.get(file)?.link.plc), onChange: fn => deps.sources.onChange(fn), has: file => watched.has(file), stop };
 }
 
-module.exports = { register, evaluate, lineTexts, differing, Sources, leave };
+module.exports = { register, evaluate, lineTexts, differing, Sources, leave, FREE_HOURS };

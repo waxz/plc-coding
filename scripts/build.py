@@ -83,8 +83,10 @@ def main():
     needs = None if given.no_login_server else package.activation(json.loads(package.SHIPPED.read_text(encoding="utf-8"))["server"])
     output = ROOT / "dist"
     output.mkdir(exist_ok=True)
-    made = package.build(output, tools="tools/workbench", needs=needs, bundle=package.tools())
+    version = package.next_version()
+    made = package.build(output, tools="tools/workbench", needs=needs, bundle=package.tools(), version=version)
     made = made.replace(output / made.name.replace("tia-scl-", "plc-proof-"))
+    package.keep_version(version, made)
     tried(made)
     say(f"built {made}  ({made.stat().st_size // 1024} KB, softplc inside and tried)")
 

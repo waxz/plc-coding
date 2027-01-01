@@ -49,7 +49,7 @@ class Skill(unittest.TestCase):
         for must in ("Never** download", "${CLAUDE_SKILL_DIR}/scripts/check.py", "softplc", "tia_project.py build"):
             self.assertIn(must, text)
         self.assertIn("freed OPC UA writes", text)  # a write may be asked of nobody: the rule has to stand by itself
-        for name in ("tests.md", "blocks.md", "fixes.md"):
+        for name in ("tests.md", "blocks.md", "fixes.md", "tia.md"):
             self.assertIn(f"({name})", text)
             self.assertEqual((REPO / "vscode" / "guide" / name).read_bytes(), (self.SKILL / name).read_bytes(), "run python plugins/scl-language-server/sync.py")
 

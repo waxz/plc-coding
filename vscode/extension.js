@@ -20,6 +20,7 @@ const sourceFolder = root => projectFiles.read(root).sourceFolder;
 const { Status } = require("./status");
 const activity = require("./activity");
 const failures = require("./failures");
+const version = require("./version");
 const { License, BUILD } = require("./license");
 const jobs = require("./jobs");
 const { SideBar } = require("./sidebar");
@@ -730,6 +731,29 @@ function agreement(found, ip) {
   return { ok: true, text: `your files = TIA project = PLC at ${ip} (${found.rows.length - skipped} objects${skipped ? `, ${skipped} not comparable` : ""})` };
 }
 
+// The checksum of the sources that the program itself holds (python/source_version.py): what the PLC says it runs, against
+// the files. Nothing when the program has none; {ok: undefined} when the PLC was not read.
+let valuesOf;  // (PLC's name) -> where the PLC's values are read, as the Monitor does it: set in views()
+async function sourceVersion(name, wait = 0) {
+  const root = projectFiles.folder(), device = name ? ["--device", name] : [], from = await valuesOf?.(name);
+  const said = await bridge(["source-version", "--root", root, ...device, ...(from ? ["--source", from.url, "--wait", String(wait)] : [])], () => {});
+  if (!said.there) return { ...said, text: "" };
+  const text = said.same ? `the PLC says it runs the source version ${said.plc}, that of your files`
+    : said.same === false ? `the PLC says it runs the source version ${said.plc || "(empty)"}, your files are ${said.files}${said.plc ? "" : ": is it in RUN?"}`
+      : `the source version of your files is ${said.files}; the PLC's was not read${said.why ? `: ${failures.short(said.why)}` : from ? "" : ": it has no address yet"}`;
+  chain.version = { name, ok: said.same ?? undefined, text, at: new Date().toTimeString().slice(0, 5) };  // the Project section shows it
+  return { ...said, ok: said.same ?? undefined, text };
+}
+// after a download: with what was compared, what the PLC itself says. It never turns a good comparison into a failure
+// unless the PLC answers with another version
+async function withVersion(checked, name) {
+  if (!checked.ok) return checked;
+  try {
+    const said = await sourceVersion(name, 20);
+    return said.there ? { ...checked, ok: said.ok !== false, text: `${checked.text}; ${said.text}` } : checked;
+  } catch (error) { return { ...checked, text: `${checked.text}; the source version was not read: ${failures.short(error.message)}` }; }
+}
+
 // Before every download: it sends what the TIA project holds, so the files are compared with it first. With differences
 // the download waits in the compare window, where they are resolved and it is continued or given up.
 // gate: {what, plc, name, ip, anyway}. Returns {differ: names, waits}, or nothing when the comparison did not happen.
@@ -1128,7 +1152,13 @@ async function deploy(context, plc, ai) {
       return stopped(`the TIA project no longer has ${lacking.length} of your objects (${lacking.slice(0, 10).join(", ")}${lacking.length > 10 ? ", \u2026" : ""}). ` +
         `In the compare window press "Write ${lacking.length > 1 ? `all ${lacking.length}` : "it"} back to TIA", then Deploy again.`);
     }
-    const mine = found.rows.filter(r => ["here", "only-here", "deleted"].includes(r.status));
+    let mine = found.rows.filter(r => ["here", "only-here", "deleted"].includes(r.status));
+    // nothing of yours to push, but what TIA changed was pulled since: the version in the program is that of before
+    if (!mine.length && (await bridge(["source-version", "--root", root, ...(chosen.name ? ["--device", chosen.name] : []), "--refresh"], () => {})).changed) {
+      found = await look(false);
+      if (!found) return;
+      mine = found.rows.filter(r => ["here", "only-here", "deleted"].includes(r.status));
+    }
     const stuck = mine.filter(r => !compareView.sendable(r));
     if (stuck.length) return stopped(`${stuck.map(r => r.name).join(", ")} cannot be pushed from a file.`);
     if (found.plc?.error) return stopped(found.plc.error);
@@ -1152,7 +1182,7 @@ async function deploy(context, plc, ai) {
     // the PLC is only written to when TIA says it differs
     if (!(found.plc?.differences > 0)) {
       if (found.plc?.differences !== 0) return stopped("the PLC could not be compared");
-      const held = agreement(found, ip);
+      const held = await withVersion(agreement(found, ip), chosen.name);
       if (!held.ok) return stopped(held.text);
       page.verdict(true, `Nothing to download. Compared: ${held.text}.`);
       return { deployed: true, downloaded: false };
@@ -1167,7 +1197,7 @@ async function deploy(context, plc, ai) {
     }
     jobs.phase("check");
     page.step("Comparing files, project and PLC again…");
-    const checked = agreement(await look(false), ip);
+    const checked = await withVersion(agreement(await look(false), ip), chosen.name);
     if (!checked.ok) {
       page.verdict(false, `Downloaded, but ${checked.text}.`, true);
       return { deployed: false, why: checked.text };
@@ -1383,6 +1413,29 @@ function views(context) {
     if (report?.conflicts?.length) await compare(context);  // to merge them
     return report;
   });
+  valuesOf = name => {
+    const plc = projectFiles.read(root()).plcs.find(p => p.name === name) || (projectFiles.read(root()).plcs.length === 1 ? projectFiles.read(root()).plcs[0] : undefined);
+    return sources.address(plc) ? sources.current(plc, "bridge") : undefined;
+  };
+  command("tiaScl.sourceVersion", async () => {
+    if (projectFiles.read(needRoot()).plcs.length > 1 && !deviceArgs().length && !await selectPlc(undefined, false)) return;
+    const name = deviceArgs()[1], title = name ? ` of ${name}` : "", device = name ? ["--device", name] : [];
+    const said = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Source version${title}\u2026` }, () => sourceVersion(name));
+    if (said.there) {
+      changed();
+      (said.ok === false ? vscode.window.showWarningMessage(`Different: ${said.text}.`, "Compare") : vscode.window.showInformationMessage(`${said.ok ? "Same: " : ""}${said.text}.`))
+        .then(go => go && vscode.commands.executeCommand("tiaScl.compare"));
+      return said;
+    }
+    const add = await vscode.window.showInformationMessage(`Add a source version to the program${title}?`, { modal: true,
+      detail: 'Two blocks are added to its files: the data block "SourceVersion" with a checksum, and "WriteSourceVersion", one more cyclic OB that writes it. Your own blocks are not changed. ' +
+        "Each push puts the checksum of the sources into it, so the PLC can be checked against your files. Nothing reaches TIA or the PLC before you deploy." }, "Add");
+    if (add !== "Add") return said;
+    const { added } = await bridge(["source-version", "--root", needRoot(), ...device, "--add"], () => {});
+    changed();
+    vscode.window.showInformationMessage(`Added ${added.map(f => path.basename(f)).join(" and ")}. Deploy brings them into the PLC.`);
+    return { added };
+  });
   command("tiaScl.compareMerge", async way => compareMerge(context, way));
   command("tiaScl.compareOther", async (file, label, side) => compareOther(context, file, label, side));
   for (const [name, run] of Object.entries({
@@ -1392,8 +1445,8 @@ function views(context) {
     plcDownloadHardware: chosen => vscode.commands.executeCommand("tiaScl.download", "hardware", chosen),
     plcDownloadFirst: chosen => vscode.commands.executeCommand("tiaScl.download", "first", chosen)
   })) command(`tiaScl.${name}`, async node => run(node?.plc));  // download and deploy choose for themselves
-  const OFFLINE = new Set(["plcSettings", "plcCompare", "plcCompile", "plcPullSettings", "plcPushSettings", "plcPutGet", "plcS7Connection", "plcOpcUa"]);  // the project only
-  for (const [name, target] of Object.entries({ plcSettings: "settingsPanel", plcCompare: "compare", plcCompareOnline: "comparePlc",
+  const OFFLINE = new Set(["plcSourceVersion", "plcSettings", "plcCompare", "plcCompile", "plcPullSettings", "plcPushSettings", "plcPutGet", "plcS7Connection", "plcOpcUa"]);  // the project only
+  for (const [name, target] of Object.entries({ plcSourceVersion: "sourceVersion", plcSettings: "settingsPanel", plcCompare: "compare", plcCompareOnline: "comparePlc",
     plcCompile: "compileProject", plcPullSettings: "pullSettings", plcPushSettings: "pushSettings",
     plcPutGet: "enablePutGet", plcS7Connection: "addS7Connection", plcOpcUa: "enableOpcUa", plcTarget: "" })) {
     command(`tiaScl.${name}`, async node => {
@@ -1680,7 +1733,7 @@ function views(context) {
   connection = online.register(context, { bridge, output, typed, versions: (...given) => merging.detail(...given), diff: (...given) => merging.show(...given), chosenProject, pickProject: () => chooseProject(context), askProject,
     plcChanged: () => { chain.plc = undefined; },
     choosePlc: plc => selectPlc(plc), beforeDownload: gate => beforeDownload(context, gate), agreed: agreedTo,
-    afterDownload: async ip => { const found = await compare(context, undefined, true); return { ...agreement(found, ip), found }; }, device: currentPlc,
+    afterDownload: async ip => { const found = await compare(context, undefined, true); return { ...await withVersion(agreement(found, ip), deviceArgs()[1]), found }; }, device: currentPlc,
     targetChanged: ip => { viewer.tell({ ip }); plcStatus.watch(ip); sources?.changed(); },
     downloaded: () => { plcStatus.refresh(); monitor.loaded(); },
     projectChanged: file => useProject(context, file) });
@@ -1701,7 +1754,9 @@ function views(context) {
   // monitoring, in the editors and on the Monitor pages: each PLC from its simulation or through the bridge
   sources = new liveMonitor.Sources({ memory: context.workspaceState, bridgeUrl, askAddress,
     plcOf: file => projectFiles.plcOf(root(), file), plcs: () => projectFiles.read(root()).plcs,
-    target: () => context.workspaceState.get("ip"), simulation: file => soft.urlFor(file) });
+    root, target: () => context.workspaceState.get("ip"), simulation: file => soft.urlFor(file) });
+  let bridgeState = () => undefined;  // set with the side bar's bridge
+  sources.deps.bridgeState = () => bridgeState();
   sources.onChange(() => tree?.refresh());
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(event => {
     if (event.affectsConfiguration("tiaScl.bridge") || event.affectsConfiguration("tiaScl.softplcPort")) sources.changed();
@@ -1724,10 +1779,10 @@ function views(context) {
         if (other) vscode.window.showWarningMessage(`${plc.name} and ${other} have the same address now, ${address}: both show the same PLC.`);
       },
       bridgeUrl,
-      scan: async way => {
+      scan: async (way, protocol) => {
         if (way === "bridge") return bridge(["find-plcs"], () => {});
         const own = await Promise.all(projectFiles.read(root()).plcs.map(async p => ({ address: (await sources.current(p, "simulation")).url, label: `simulation of ${p.name}` })));
-        return require("./directscan").servers(own);
+        return require("./directscan").servers(own, { protocol });
       } }, show && ("table" in show || "trend" in show || show.add) ? show : undefined);
   });
   command("tiaScl.newWatchTable", node => vscode.commands.executeCommand("tiaScl.openMonitor", node?.monitored?.name || "", { add: "table" }));
@@ -1735,6 +1790,23 @@ function views(context) {
   require("./manage").register(context, { root, soft, monitor, tree: { refresh: () => tree?.refresh() }, source,
     edited: files => { for (const file of files) { results.touched(file); if (/\.(scl|udt|db|awl|xml)$/i.test(file)) sourceChanges.changed(vscode.Uri.file(file), fs.existsSync(file) ? 2 : 3); } } });
   const link = new Bridge(bridgeUrl, () => bridge(["bridge-status"], () => {}), () => plcStatus.confirmations(), WINDOW);
+  bridgeState = () => link.state;
+  let locks;
+  context.subscriptions.push(link.onDidChangeTreeData(() => {  // freed or locked, here or by another editor: the Monitor pages show it
+    const { role, opcua_auto, s7_auto } = link.state || {}, seen = JSON.stringify([role, opcua_auto, s7_auto]);
+    if (locks !== (locks = seen)) sources.changed();
+  }));
+  // a build that was installed meanwhile runs only after a reload: said once for each
+  const lookForNewer = () => {
+    const found = version.newer(context.extensionPath);
+    if (found === link.installed) return;
+    link.installed = found;
+    link.changed.fire();
+    if (found) vscode.window.showInformationMessage(`PLC Proof ${found} is installed. This window still runs ${version.MINE}.`, "Reload Window")
+      .then(go => go && vscode.commands.executeCommand("workbench.action.reloadWindow"));
+  };
+  const looking = setInterval(lookForNewer, 10000);
+  context.subscriptions.push({ dispose: () => clearInterval(looking) });
   userChanged = link.userChanged = () => { plcStatus.start(context); monitor.again(); };  // what runs with the old login begins anew with the new one
   const asked = setInterval(() => license.active() && link.refresh(), 10000);  // the login and the bridge's start happen elsewhere
   // without a login nothing runs and nothing else is shown: no confirmation, no monitor, no assistant
@@ -1755,12 +1827,20 @@ function views(context) {
     failures.command("tiaScl.bridgeActivity", () => activity.open(() => bridge(["bridge-activity"], () => {}))
       .catch(error => { vscode.window.showErrorMessage(`Bridge activity: ${failures.short(error.message)}`); return { failed: error.message }; })),
     failures.command("tiaScl.refreshBridge", () => link.refresh()),
-    failures.command("tiaScl.opcuaAuto", async () => {  // the bridge has a person confirm switching it on
-      if (!bridgeUrl()) throw new Error("No bridge is set: OPC UA writes to a PLC go through the bridge only.");
-      const on = !link.state?.opcua_auto, result = await bridge(["opcua-auto", on ? "on" : "off"], () => {});
+    ...[["opcua", "OPC UA", "-OpcUaWrites"], ["s7", "S7", "-S7Writes"]].map(([key, name, option]) => failures.command(`tiaScl.${key}Auto`, async () => {  // the bridge has a person confirm switching it on
+      if (!bridgeUrl()) throw new Error(`No bridge is set: this frees the ${name} writes that go through it.`);
+      const on = !link.state?.[`${key}_auto`], result = await bridge([`${key}-auto`, on ? "on" : "off"], () => {});
       await link.refresh();
-      if (result.for_all && !on) vscode.window.showWarningMessage("The bridge was started with -OpcUaWrites auto: nobody's OPC UA writes are confirmed until it is started without that, at the TIA PC.");
+      if (result.for_all && !on) vscode.window.showWarningMessage(`The bridge was started with ${option} auto: nobody's ${name} writes are confirmed until it is started without that, at the TIA PC.`);
       return result;
+    })),
+    failures.command("tiaScl.version", async () => {
+      await link.refresh();
+      lookForNewer();
+      const { ok, reload, text } = version.verdict(link.state, link.installed), said = `PLC Proof ${text}`;
+      (ok ? vscode.window.showInformationMessage(said) : vscode.window.showWarningMessage(said, ...(reload ? ["Reload Window"] : [])))
+        .then(go => go && vscode.commands.executeCommand("workbench.action.reloadWindow"));
+      return { ok, text };
     }),
     failures.command("tiaScl.bridgeSwitchUser", () => { link.switching = !link.switching; link.changed.fire(); }),
     failures.command("tiaScl.bridgeLogout", async () => {
@@ -1780,6 +1860,7 @@ function views(context) {
     projectFile: chosenProject, target: () => context.workspaceState.get("ip"), loads: () => context.workspaceState.get("loads") || {} }), () => !license.active()), { login: given => logIn(given), bridge: given => bridgeForm(link, given) }), { webviewOptions: { retainContextWhenHidden: true } }));
   return assistant(context, mcptools.tools({ server: codeServer, root, soft, results, verify: verifying, chain, link, bridgeUrl, start, output,
     project: chosenProject, target: () => context.workspaceState.get("ip"), compile: () => vscode.commands.executeCommand("tiaScl.compileProject"),
+    sourceVersion: async plc => { const said = await sourceVersion(plc); tree?.refresh(); return said; },
     compare: async plc => { if (await selectPlc(plc)) return compare(context, undefined, true); },
     deploy: plc => jobs.run("deploy", [], () => deploy(context, plc, true), failures.short), deploying: () => jobs.view("deploy") }));
 }

@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parents[1] / "workbench" / "python" / "sclang"
 COPY = HERE / "sclang"
 GUIDES, SKILL = HERE.parents[1] / "vscode" / "guide", HERE / "skills" / "tia-change-check"
-TOPICS = ("tests.md", "blocks.md", "fixes.md")  # the MCP tool "guide" gives the same texts
+TOPICS = ("tests.md", "blocks.md", "fixes.md", "tia.md")  # the MCP tool "guide" gives the same texts
 
 
 def files(folder):
