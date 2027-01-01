@@ -1,0 +1,14 @@
+DATA_BLOCK "Remote"
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+NON_RETAIN
+   STRUCT 
+      send : Array[0..3] of Byte;
+      got : Array[0..3] of Byte;
+   END_STRUCT;
+
+
+BEGIN
+
+END_DATA_BLOCK
+

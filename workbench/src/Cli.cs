@@ -45,6 +45,8 @@ Project
   network start <device> <n> <address>                            the start of the n-th of those addresses
   network subnet|iosystem|connect <plc>[/<n>] <name> [<number>] [<controller>[/<n>]]   connect a PLC's n-th interface
   network area <plc>[/<n>] <name> <type> <direction> <toPartner> <toLocal> [local|partner:Input|Output:<start>...]
+  network connections                                             the S7 connections of every PLC
+  network s7 <plc>[/<n>] <partner IP> [<id>] [<rack> <slot>]      one to an unspecified partner, for PUT and GET (id: hex, 100)
   device attribute [<text>] | <name> <value> [--device <plc>]   list or set CPU and module settings
   device setting <item> <name> <value> [--device <plc>]         set a setting of one item: modules share names
 

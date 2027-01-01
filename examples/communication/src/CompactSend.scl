@@ -1,0 +1,62 @@
+FUNCTION_BLOCK "CompactSend"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// TSEND_C: opens by itself, sends five times, closes with CONT := FALSE, and again
+   VAR 
+      par {InstructionName := 'TCON_IP_v4'; LibVersion := '1.0'} : TCON_IP_v4;
+      snd {InstructionName := 'TSEND_C'; LibVersion := '3.2'} : TSEND_C;
+      pause {InstructionName := 'TON_TIME'; LibVersion := '1.0'} : TON_TIME;
+      gap {InstructionName := 'TON_TIME'; LibVersion := '1.0'} : TON_TIME;
+      tx : Array[0..3] of Byte;
+      step : Int;
+      turn : Int;
+      good : Int;
+      bad : Int;
+      status : Word;   // of the last error
+   END_VAR
+
+
+BEGIN
+	   #par.InterfaceId := 64;  // the CPU's PROFINET interface: Local~PROFINET_interface_1
+	   #par.ID := 16#3;
+	   #par.ConnectionType := 16#0B;
+	   #par.ActiveEstablished := TRUE;
+	   #par.RemoteAddress.ADDR[1] := "Partner".address[0];
+	   #par.RemoteAddress.ADDR[2] := "Partner".address[1];
+	   #par.RemoteAddress.ADDR[3] := "Partner".address[2];
+	   #par.RemoteAddress.ADDR[4] := "Partner".address[3];
+	   #par.RemotePort := 2011;
+	   #tx[0] := 16#50;
+	   #tx[1] := 16#4C;
+	   #tx[2] := 16#43;
+	   #tx[3] := INT_TO_BYTE(#turn MOD 100);  // another one each time: an old answer does not count
+	   #pause(IN := #step = 0, PT := T#1s);
+	   #gap(IN := #step = 2, PT := T#200ms);
+	   #snd(REQ := #step = 1, CONT := #step > 0, LEN := 4, CONNECT := #par, DATA := #tx);
+	   CASE #step OF
+	       0:
+	           IF #pause.Q THEN
+	               #turn := (#turn + 1) MOD 10000;
+	               #step := 1;
+	           END_IF;
+	       1:
+	           IF #snd.DONE THEN
+	               #good := #good + 1;
+	               #step := 2;
+	           ELSIF #snd.ERROR THEN
+	               #status := #snd.STATUS;
+	               #bad := #bad + 1;
+	               #step := 0;
+	           END_IF;
+	       2:
+	           IF #gap.Q THEN
+	               IF #turn MOD 5 = 0 THEN
+	                   #step := 0;
+	               ELSE
+	                   #turn := #turn + 1;
+	                   #step := 1;
+	               END_IF;
+	           END_IF;
+	   END_CASE;
+END_FUNCTION_BLOCK
+

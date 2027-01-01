@@ -139,7 +139,7 @@ class SideBar {
       rows.set(key, { element, item });
       const folds = (item.collapsibleState || None) !== None, open = folds && (this.open.get(key) ?? item.collapsibleState === Expanded);
       const row = { key, label, strong: !!item.label?.highlights, text: item.description === true ? "" : item.description || "", tip: words(item.tooltip) || `${label}${item.description ? ` ${item.description}` : ""}`,
-        icon: item.iconPath?.id, color: color(item.iconPath?.color), folds, open, runs: !!item.command, group: element.head, select: element.select, flow: element.flow, form: element.form, at: element.at, job: item.job, problems: problems(item.resourceUri, folds), ...menuOf(item.contextValue) };
+        icon: item.iconPath?.id, color: color(item.iconPath?.color), folds, open, runs: !!item.command, group: element.head, button: element.button, select: element.select, flow: element.flow, form: element.form, at: element.at, job: item.job, problems: problems(item.resourceUri, folds), ...menuOf(item.contextValue) };
       if (open) {
         const children = await this.children(key, element, stage);
         row.rows = children ? await this.down(key, children, stage, rows) : [{ key: `${key}/\u2026`, label: "Loading\u2026", icon: "loading", inline: [], menu: [] }];

@@ -45,13 +45,13 @@ class RoleTests(unittest.TestCase):
         looks = ["info", "devices", "project use C:\\a.ap21", "project close", "project info", "project languages", "project simulation",
                  "blocks list", "blocks list --device PLC_1", "blocks export plc-coding/x/1 --name Motor --device P", "units list",
                  "source export plc-coding/x/a.scl Motor", "device attribute", "device attribute Put --device PLC_1", "technology list",
-                 "station inspect PLC_1", "network devices", "file get plc-coding/x/a.scl", "file delete plc-coding/x"]
+                 "station inspect PLC_1", "network devices", "network connections", "file get plc-coding/x/a.scl", "file delete plc-coding/x"]
         changes = ["project save", "project new a b", "project archive a b", "project languages de-DE", "project simulation on",
                    "blocks import plc-coding/x/a.xml", "blocks delete Motor", "blocks export backups/x", "blocks export plc-coding/../x",
                    "blocks export", "blocks", "source import plc-coding/x/a.scl", "source export builds/a.scl Motor", "compile", "upload",
                    "device attribute Put True", "device attribute --device PLC_1 Put True", "device attribute Put --device PLC_1 True",
                    "device attribute Put --device --other True", "device setting a b c", "device ip 1.2.3.4", "technology set a b c",
-                   "station load x", "station cax-export builds/x.aml", "station io P a=Input=1", "file put plc-coding/x/a AA==",
+                   "network s7 PLC_1 1.2.3.4 100", "station load x", "station cax-export builds/x.aml", "station io P a=Input=1", "file put plc-coding/x/a AA==",
                    "reach", "something-new", "--device info", "--name=x blocks list", "blocks --name list import x"]
         for text in looks:
             self.assertEqual("viewer", roles.for_command(text.split()), text)

@@ -136,7 +136,7 @@
     if (row.form) return [drawForm(row.form)];
     if (row.flow) return [el("div", { className: "flow", title: row.tip }, ...row.flow.map(part => part.node ? el("b", {}, part.node)
       : el("span", { className: part.mark || "" }, "\u2192", el("i", { textContent: part.text }))))];
-    const line = el("div", { className: `row${row.group ? " group" : ""}` }, fold(row), row.icon ? icon(row.icon, row.color) : null, el("span", { className: `label${row.strong ? " strong" : ""}`, textContent: row.label }),
+    const line = el("div", { className: `row${row.group ? " group" : ""}${row.button ? " button" : ""}` }, fold(row), row.icon ? icon(row.icon, row.color) : null, el("span", { className: `label${row.strong ? " strong" : ""}`, textContent: row.label }),
       row.select ? list(row) : el("span", { className: "text", textContent: [row.at && clockOf(row.at), row.text].filter(Boolean).join(" \u00b7 ") }), row.problems ? el("span", { className: `problems${row.problems.bad ? " bad" : ""}`, textContent: row.problems.count, title: row.problems.bad ? "errors" : "warnings" }) : null, acts(row));
     line.style.paddingLeft = `${4 + depth * 10}px`;
     wire(line, row, depth + 1, `${row.label} ${row.text}`);

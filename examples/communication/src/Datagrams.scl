@@ -1,0 +1,98 @@
+FUNCTION_BLOCK "Datagrams"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// TUSEND, TURCV over a TCON of type UDP: a datagram to the partner, and its answer in reverse order
+   VAR 
+      par {InstructionName := 'TCON_IP_v4'; LibVersion := '1.0'} : TCON_IP_v4;
+      target {InstructionName := 'TADDR_Param'; LibVersion := '1.0'} : TADDR_Param;
+      sender {InstructionName := 'TADDR_Param'; LibVersion := '1.0'} : TADDR_Param;
+      con {InstructionName := 'TCON'; LibVersion := '4.0'} : TCON;
+      snd {InstructionName := 'TUSEND'; LibVersion := '4.0'} : TUSEND;
+      rcv {InstructionName := 'TURCV'; LibVersion := '4.0'} : TURCV;
+      dis {InstructionName := 'TDISCON'; LibVersion := '2.1'} : TDISCON;
+      pause {InstructionName := 'TON_TIME'; LibVersion := '1.0'} : TON_TIME;
+      timeout {InstructionName := 'TON_TIME'; LibVersion := '1.0'} : TON_TIME;
+      fromAddress : Array[0..3] of USInt;   // who sent the last one
+      fromPort : UInt;
+      tx : Array[0..3] of Byte;
+      rx : Array[0..3] of Byte;
+      step : Int;
+      turn : Int;
+      good : Int;
+      bad : Int;
+      status : Word;   // of the last error
+   END_VAR
+
+
+BEGIN
+	   #par.InterfaceId := 64;  // the CPU's PROFINET interface: Local~PROFINET_interface_1
+	   #par.ID := 16#5;
+	   #par.ConnectionType := 16#13;
+	   #par.ActiveEstablished := FALSE;
+	   #par.LocalPort := 2022;
+	   #target.REM_IP_ADDR[1] := BYTE_TO_USINT("Partner".address[0]);
+	   #target.REM_IP_ADDR[2] := BYTE_TO_USINT("Partner".address[1]);
+	   #target.REM_IP_ADDR[3] := BYTE_TO_USINT("Partner".address[2]);
+	   #target.REM_IP_ADDR[4] := BYTE_TO_USINT("Partner".address[3]);
+	   #target.REM_PORT_NR := 2012;
+	   #tx[0] := 16#50;
+	   #tx[1] := 16#4C;
+	   #tx[2] := 16#43;
+	   #tx[3] := INT_TO_BYTE(#turn MOD 100);  // another one each time: an old answer does not count
+	   #pause(IN := #step = 0, PT := T#1s);
+	   #timeout(IN := #step = 3, PT := T#3s);
+	   #con(REQ := #step = 1, ID := 16#5, CONNECT := #par);
+	   #snd(REQ := #step = 2, ID := 16#5, LEN := 4, DATA := #tx, ADDR := #target);
+	   #rcv(EN_R := #step = 3, ID := 16#5, LEN := 4, DATA := #rx, ADDR := #sender);
+	   #dis(REQ := #step = 4, ID := 16#5);
+	   CASE #step OF
+	       0:
+	           IF #pause.Q THEN
+	               #step := 1;
+	           END_IF;
+	       1:
+	           IF #con.DONE THEN
+	               #turn := (#turn + 1) MOD 10000;
+	               #step := 2;
+	           ELSIF #con.ERROR THEN
+	               #status := #con.STATUS;
+	               #bad := #bad + 1;
+	               #step := 4;
+	           END_IF;
+	       2:
+	           IF #snd.DONE THEN
+	               #step := 3;
+	           ELSIF #snd.ERROR THEN
+	               #status := #snd.STATUS;
+	               #bad := #bad + 1;
+	               #step := 4;
+	           END_IF;
+	       3:
+	           IF #rcv.NDR THEN
+	               #fromAddress[0] := #sender.REM_IP_ADDR[1];
+	               #fromAddress[1] := #sender.REM_IP_ADDR[2];
+	               #fromAddress[2] := #sender.REM_IP_ADDR[3];
+	               #fromAddress[3] := #sender.REM_IP_ADDR[4];
+	               #fromPort := #sender.REM_PORT_NR;
+	               IF #rx[0] = #tx[3] AND #rx[1] = #tx[2] AND #rx[2] = #tx[1] AND #rx[3] = #tx[0] THEN
+	                   #good := #good + 1;
+	               ELSE
+	                   #bad := #bad + 1;
+	               END_IF;
+	               #step := 4;
+	           ELSIF #rcv.ERROR THEN
+	               #status := #rcv.STATUS;
+	               #bad := #bad + 1;
+	               #step := 4;
+	           ELSIF #timeout.Q THEN
+	               #status := 16#FFFF;  // no answer
+	               #bad := #bad + 1;
+	               #step := 4;
+	           END_IF;
+	       4:
+	           IF #dis.DONE OR #dis.ERROR THEN
+	               #step := 0;
+	           END_IF;
+	   END_CASE;
+END_FUNCTION_BLOCK
+

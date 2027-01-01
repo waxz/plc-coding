@@ -942,7 +942,140 @@ def changed_settings(root, device=None):
 def apply_settings(project, changes, device=None, say=lambda text: None):
     """Sets the values in the project, compiles the hardware, and saves only without errors (after a backup).
     changes: [(name, value)] or [(name, value, item)]. Nothing is downloaded: the PLC uses them after a hardware download."""
-    from tia import TiaError, session
+    return _change_hardware(project, device, say, lambda tia, plc: _set_each(tia, plc, changes, say))
+
+
+def _set_each(tia, plc, changes, say):
+    from tia import TiaError
+    done = []
+    for name, value, *item in changes:
+        say(f"Setting {name} = {value}…")
+        try:
+            done += tia.set_setting(name, str(value), *item or [None], device=plc)
+        except TiaError as error:
+            raise ValueError(f"{name} = {value} was refused: {str(error).splitlines()[0]}; nothing was saved") from None
+    return done
+
+
+def connections(tia):
+    """The S7 connections of every PLC: [{"plc", "id", "name", "partner", "rack", "slot", …}]."""
+    from tia import OldTool, TiaError
+    try:
+        return tia.run("network", "connections")
+    except TiaError as error:
+        if "network list|" in str(error) and "connections" not in str(error):  # its usage, from before it had them
+            raise OldTool("the tia.exe in use cannot make connections: update it (scripts/update.ps1 on the TIA PC, "
+                          "then start the bridge again)", 2) from None
+        raise
+
+
+def connection_id(text):
+    """100, 16#100 and W#16#100 -> 0x100, as the ID of PUT and GET is written."""
+    found = re.fullmatch(r"(?:(?:W#)?16#)?([0-9A-F]{1,3})", str(text).strip().upper())
+    if not found or not int(found[1], 16):
+        raise ValueError(f"{text} is no connection ID: hexadecimal, 1 to FFF, such as 100")
+    return int(found[1], 16)
+
+
+def add_connection(project, partner, id="100", device=None, say=lambda text: None):
+    """An S7 connection from the PLC to an unspecified partner at that address, which the PLC's own PUT and GET need.
+    Saved as apply_settings does. One that is there already stays as it is."""
+    from tia import session
+    partner, number = _partner(partner), connection_id(id)
+    told = {"id": f"16#{number:X}", "partner": partner}
+    with session(project) as tia:
+        plc = _plc_name(tia, device)
+        if not _new_connections(tia, plc, [(partner, number)]):
+            return {"saved": False, "errors": 0, "warnings": 0, "findings": [], "set": [], "unchanged": True, "plc": plc, **told}
+    return {**_change_hardware(project, plc, say, lambda tia, plc: _connect_s7(tia, plc, [(partner, number)], say)), "plc": plc, **told}
+
+
+def _partner(text):
+    import ipaddress
+    try:
+        return str(ipaddress.IPv4Address(str(text).strip()))
+    except ValueError:
+        raise ValueError(f"{text} is no IPv4 address") from None
+
+
+def _new_connections(tia, plc, wanted):
+    """Those of [(partner, id)] that the PLC has not yet; refused where the ID belongs to another partner."""
+    there = {connection_id(one["id"]): one.get("partner") for one in connections(tia) if one["plc"] == plc and one.get("id")}
+    for partner, number in wanted:
+        if number in there and there[number] != partner:
+            raise ValueError(f"{plc} has an S7 connection with the ID 16#{number:X} already, to {there[number] or 'another PLC'}: "
+                             "choose another ID, or change that one in TIA Portal")
+    return [(partner, number) for partner, number in wanted if number not in there]
+
+
+def _subnet(tia, plc):
+    """The subnet of the PLC's first interface, where its S7 connections begin: a name, None, or "?" when unknown."""
+    from tia import TiaError
+    try:
+        found = tia.run("network", "list") or []
+    except TiaError:
+        return "?"
+    return next((i.get("subnet") or None for i in found if i["plc"] == plc and i["interface"] == 1), "?")
+
+
+def _connect_s7(tia, plc, wanted, say):
+    """An interface that is in no subnet gets one of its own: without it the hardware does not compile with a connection
+    ("Partly specified connection"). Its IP address stays, and no other device is touched."""
+    from tia import TiaError
+    done = []
+    if wanted and _subnet(tia, plc) is None:
+        name = f"PN/IE_{plc}"
+        say(f"Connecting the PLC's interface to the subnet {name}…")
+        try:
+            tia.run("network", "subnet", f"{plc}/1", name)
+        except TiaError as error:
+            raise ValueError(f"the PLC's interface is in no subnet, and {name} was refused: {str(error).splitlines()[0]}; nothing was saved") from None
+    for partner, number in wanted:
+        say(f"Adding an S7 connection to {partner}, ID 16#{number:X}…")
+        try:
+            done.append(tia.run("network", "s7", plc, partner, f"{number:X}"))
+        except TiaError as error:
+            raise ValueError(f"the S7 connection was refused: {str(error).splitlines()[0]}; nothing was saved") from None
+    return done
+
+
+def _panel(tia, plc):
+    """What the settings page shows of a PLC: its settings and S7 connections, or why these can't be read."""
+    from tia import OldTool, TiaError
+    settings = [s for s in tia.run("device", "attribute", "--device", plc) if s["writable"]]
+    try:
+        links, note = [c for c in connections(tia) if c["plc"] == plc], None
+    except (OldTool, TiaError) as error:  # the settings are of use without them
+        links, note = None, f"S7 connections: {str(error).splitlines()[0]}"
+    return {"plc": plc, "settings": settings, "connections": links, "note": note, "subnet": _subnet(tia, plc)}
+
+
+def read_panel(project, device=None, say=lambda text: None):
+    from tia import session
+    say("Reading the PLC's settings…")
+    with session(project) as tia:
+        return _panel(tia, _plc_name(tia, device))
+
+
+def save_panel(project, changes, links, device=None, say=lambda text: None):
+    """changes: [[item, name, value]], links: [[partner, id]]: all of them or none, as apply_settings does."""
+    links = [(_partner(partner), connection_id(id)) for partner, id in links]
+    if len({number for _, number in links}) != len(links):
+        raise ValueError("two new S7 connections have the same ID")
+    now = []
+
+    def change(tia, plc):
+        new = _new_connections(tia, plc, links) if links else []
+        done = _set_each(tia, plc, [(name, value, item) for item, name, value in changes], say) + _connect_s7(tia, plc, new, say)
+        now.append(_panel(tia, plc))  # as TIA took them
+        return done
+    result = _change_hardware(project, device, say, change)
+    return {**result, "now": now[0]}
+
+
+def _change_hardware(project, device, say, change):
+    """change(tia, plc) between a backup and a hardware compile; the project is saved only when that has no errors."""
+    from tia import session
     from vscode_bridge import findings
     import backups
     with session(project) as tia:
@@ -950,14 +1083,11 @@ def apply_settings(project, changes, device=None, say=lambda text: None):
         # the backup first: TIA archives a saved project only, and it must hold what was there before
         backup = (lambda p, s: backups.on_the_pc(tia, p, s)) if hasattr(tia, "download") else backups.before
         with backup(project, say) as guard:
-            done = []
-            for name, value, *item in changes:
-                say(f"Setting {name} = {value}…")
-                try:
-                    done += tia.set_setting(name, str(value), *item or [None], device=plc)
-                except TiaError as error:
-                    tia.run("project", "close", check=False)  # drops what was set before
-                    raise ValueError(f"{name} = {value} was refused: {str(error).splitlines()[0]}; nothing was saved") from None
+            try:
+                done = change(tia, plc)
+            except Exception:
+                tia.run("project", "close", check=False)  # drops what was changed before
+                raise
             say("Compiling the hardware…")
             result = tia.plc(plc).compile(hardware=True)
             found = [f for f in findings(result["messages"], {}) if "Compiling finished (" not in f["message"]]

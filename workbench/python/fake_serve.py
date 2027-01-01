@@ -66,6 +66,8 @@ def positional(words):
     return out
 
 
+CONNECTIONS = []
+SUBNETS = {}  # PLC -> its subnet: none at first, as in a new TIA project
 OWN = {}  # the project's blocks and sources, while an upload is open
 
 
@@ -134,6 +136,19 @@ def handle(words):
         return PROJECT if words[1] == "info" else None
     if words[0] == "compare-online":
         return {"identical": True, "differences": []}
+    if words[:2] == ["network", "list"]:
+        return [{"plc": p["name"], "interface": 1, "subnet": SUBNETS.get(p["name"]), "io_system": None, "connected_to": None,
+                 "device_number": None, "areas": []} for p in PROJECT["plcs"]]
+    if words[:2] == ["network", "subnet"]:
+        SUBNETS[plain[2].split("/")[0]] = plain[3]
+        return None
+    if words[:2] == ["network", "connections"]:
+        if os.environ.get("FAKE_OLD_TOOL"):
+            raise ValueError("network list|devices|subnet|iosystem|connect|area|start")
+        return CONNECTIONS
+    if words[:2] == ["network", "s7"]:
+        CONNECTIONS.append({"plc": plain[2], "id": plain[4], "name": "S7_Connection_1", "partner": plain[3], "rack": 0, "slot": 1})
+        return CONNECTIONS[-1]
     if words[0] == "devices":
         return DEVICES
     if words[:2] == ["device", "setting"]:  # one item's: item name value

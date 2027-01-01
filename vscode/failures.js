@@ -14,7 +14,7 @@ const STAGES = [
   [/^(login|logout|renewLicense)$/, "user"],
   [/^(softplc|check|audit|verify|plcVerify)/, "verify"],
   [/^(plc(Start|Stop|Restart|State|Download|Deploy|CompareOnline|Target)|compileHardware|deployHardware|download|deploy|upload|scan|useDevice|setTarget|comparePlc|refreshStatus|restartStatus)/, "plc"],
-  [/^(bridge|setBridge|compare|compile|pull|push|open(Viewer|Tags|Watch|Trends|Project)|enable|selectProject|refreshProjects|release|buildProject|stage|resolve|fromViewer|plc(Compare|Compile|Pull|Push|PutGet|OpcUa))/, "tia"]];
+  [/^(bridge|setBridge|compare|compile|pull|push|open(Viewer|Tags|Watch|Trends|Project)|enable|addS7|settingsPanel|selectProject|refreshProjects|release|buildProject|stage|resolve|fromViewer|plc(Compare|Compile|Pull|Push|PutGet|S7Connection|OpcUa|Settings))/, "tia"]];
 const stageOf = name => STAGES.find(([names]) => names.test(name))?.[1] || "project";
 
 const LOGIN = { label: "Enter the bridge's token…", icon: "key", command: "tiaScl.bridgeLogin" };
@@ -75,9 +75,12 @@ let locked = () => false, ask = () => {};
 const lock = (when, then) => { locked = when; ask = then; };
 
 // Registers a command. When it throws or answers {failed}, that stays in the side bar; when it works, it goes.
-function command(id, run) {
-  const key = id.replace(/^tiaScl\./, "");
-  return vscode.commands.registerCommand(id, async (...args) => {
+const command = (id, run) => vscode.commands.registerCommand(id, guarded(id.replace(/^tiaScl\./, ""), run));
+// the same for a button of a page: its failures are those of the command that opened the page
+const guard = (key, run) => guarded(key, run)();
+
+function guarded(key, run) {
+  return async (...args) => {
     if (locked() && !FREE.test(key)) { ask(); return { locked: true }; }
     try {
       const result = await jobs.run(key, args, () => run(...args), short);
@@ -91,7 +94,7 @@ function command(id, run) {
       vscode.window.showErrorMessage(`PLC Proof: ${short(error.message)}`);  // VS Code would say "Error running command" around it
       return { failed: error.message };
     }
-  });
+  };
 }
 
 // ---- the rows ----
@@ -115,4 +118,4 @@ function register(context, showLog) {
     vscode.commands.registerCommand("tiaScl.dismissFailure", key => clear(key)), { dispose: () => held.clear() });
 }
 
-module.exports = { command, lock, note, clear, clearWhere, fixesOf, rows, of, short, explain, stageOf, register, onDidChange: changed.event };
+module.exports = { command, guard, lock, note, clear, clearWhere, fixesOf, rows, of, short, explain, stageOf, register, onDidChange: changed.event };

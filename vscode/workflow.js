@@ -168,6 +168,8 @@ function stages(deps) {
     if (!file) return [...rows, row("Make a TIA project…", "package", "from the sources", "tiaScl.buildProject", { job: "buildProject" })];
     const waiting = deps.chain.waiting;
     return [...rows,
+      row("PLC Settings", "settings-gear", "PUT/GET, OPC UA, S7 connections", "tiaScl.plcSettings", { id: "tia:settings", button: true,
+        tooltip: "Opens the settings a PLC has in the TIA project: PUT/GET, OPC UA server, S7 connections and all others. Nothing is changed before you save." }),
       row("Compare and sync", waiting ? "warn" : "git-compare", waiting ? `${waiting} file${waiting > 1 ? "s" : ""} to push` : "files and project",
         "tiaScl.compare", { job: "compare", tooltip: "Shows what differs between your files and the TIA project; you choose what to push or pull." }),
       row("Compile", results.mark("compile") || "tools", results.text("compile", "in TIA Portal"), "tiaScl.compileProject",

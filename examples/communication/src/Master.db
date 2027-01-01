@@ -1,0 +1,18 @@
+DATA_BLOCK "Master"
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+NON_RETAIN
+   STRUCT 
+      send : Array[0..3] of Word;
+      back : Array[0..3] of Word;
+      coils : Array[0..9] of Bool;
+      coilsBack : Array[0..9] of Bool;
+      inputs : Array[0..7] of Bool;
+      analog : Array[0..1] of Word;
+   END_STRUCT;
+
+
+BEGIN
+
+END_DATA_BLOCK
+

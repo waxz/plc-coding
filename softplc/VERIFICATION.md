@@ -4,7 +4,7 @@ Made by `python verify.py` on 2027-01-01; don't edit by hand.
 
 `softplc serve` ran the programs; asyncua, snap7, pymodbus and sockets watched and drove them. This page is about
 softplc alone. Which instructions gave the same value on PLCSIM is in [COVERAGE.md](COVERAGE.md); the communication
-checks were not compared with a CPU.
+checks are compared with one by partner.py.
 
 ## Summary
 
@@ -33,7 +33,7 @@ checks were not compared with a CPU.
 | MB_SERVER | functions 15, 5, 1: coils are %Q | pass |
 | MB_SERVER | function 2: discrete inputs are %I | pass |
 | MB_SERVER | function 4: input registers are %IW | pass |
-| MB_SERVER | a register beyond MB_HOLD_REG: exception 2, STATUS 16#8382 | pass |
+| MB_SERVER | a register beyond MB_HOLD_REG: exception 2, STATUS 16#8383 | pass |
 | MB_SERVER | NDR and DR counted by the program | pass |
 | MB_CLIENT | all jobs finished | pass |
 | MB_CLIENT | function 16: pymodbus's server has the registers | pass |
@@ -42,7 +42,7 @@ checks were not compared with a CPU.
 | MB_CLIENT | function 1: and they come back | pass |
 | MB_CLIENT | function 2: discrete inputs | pass |
 | MB_CLIENT | function 4: input registers | pass |
-| MB_CLIENT | an unknown address: STATUS 16#8382 | pass |
+| MB_CLIENT | an unknown address: STATUS 16#8383 | pass |
 | all | the PLC is still in RUN | pass |
 
 ## python: instructions
@@ -198,7 +198,7 @@ checks were not compared with a CPU.
 | MB_SERVER | functions 15, 5, 1: coils are %Q | pass |
 | MB_SERVER | function 2: discrete inputs are %I | pass |
 | MB_SERVER | function 4: input registers are %IW | pass |
-| MB_SERVER | a register beyond MB_HOLD_REG: exception 2, STATUS 16#8382 | pass |
+| MB_SERVER | a register beyond MB_HOLD_REG: exception 2, STATUS 16#8383 | pass |
 | MB_SERVER | NDR and DR counted by the program | pass |
 | MB_CLIENT | all jobs finished | pass |
 | MB_CLIENT | function 16: pymodbus's server has the registers | pass |
@@ -207,7 +207,7 @@ checks were not compared with a CPU.
 | MB_CLIENT | function 1: and they come back | pass |
 | MB_CLIENT | function 2: discrete inputs | pass |
 | MB_CLIENT | function 4: input registers | pass |
-| MB_CLIENT | an unknown address: STATUS 16#8382 | pass |
+| MB_CLIENT | an unknown address: STATUS 16#8383 | pass |
 | all | the PLC is still in RUN | pass |
 
 ## cpp: instructions

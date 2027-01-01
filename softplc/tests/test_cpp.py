@@ -390,12 +390,13 @@ class Echo:
 
 CLIENT = """FUNCTION_BLOCK "Client"
 VAR_INPUT port : UInt; END_VAR
-VAR p : TCON_IP_v4; c : TCON; s : TSEND; r : TRCV; d : TDISCON; up : Bool; go : Bool; stop : Bool;
+VAR p : TCON_IP_v4; c : TCON; s : TSEND; r : TRCV; d : TDISCON; up : Bool; go : Bool; stop : Bool; again : Bool;
     tx : Array[0..4] of Byte; rx : Array[0..9] of Byte; got : UDInt; closed : Bool; END_VAR
 BEGIN
 #p.ConnectionType := 16#0B; #p.ActiveEstablished := TRUE; #p.RemoteAddress.ADDR[1] := 127;
 #p.RemoteAddress.ADDR[4] := 1; #p.RemotePort := #port; #p.ID := 1;
-#c(REQ := NOT #stop, ID := 1, CONNECT := #p);
+#c(REQ := NOT #stop AND NOT #again, ID := 1, CONNECT := #p);
+#again := #c.ERROR;  // refused: a new edge
 IF #c.DONE THEN #up := TRUE; #go := TRUE; END_IF;
 #tx[0] := 104; #tx[1] := 101; #tx[2] := 108; #tx[3] := 108; #tx[4] := 111;
 #s(REQ := #go, ID := 1, LEN := 5, DATA := #tx);
@@ -422,7 +423,7 @@ class Tcp(unittest.TestCase):
             cpu = make(program.load(folder)).start()
             try:
                 cpu.write('"D".port', echo.port)
-                cpu.advance(after + 8 if after else 0.5)  # a refused connect is tried again each second
+                cpu.advance(after + 8 if after else 0.5)  # refused until the partner is there: the program tries again
                 self.assertEqual("RUN", cpu.state, cpu.reason)
                 self.assertTrue(cpu.realtime)
                 self.assertEqual((5, True), (cpu.read('"Client_DB".got'), cpu.read('"Client_DB".closed')))

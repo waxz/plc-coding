@@ -3,17 +3,20 @@ the TCON_IP_v4 parameter type. A program that uses them makes the CPU run in rea
 a partner on the network sees the cycle times it would see from a PLC.
 
 Behaviour (TIA help, S7-1500), as modelled:
-- TCON starts on a rising edge of REQ. Active (ActiveEstablished): it keeps trying, BUSY, until the
-  partner accepts; passive: it listens on LocalPort and accepts one partner. DONE for one call.
+- TCON starts on a rising edge of REQ. Active (ActiveEstablished): BUSY until the partner accepts; where nobody listens it
+  ends with the ERROR 16#80C5, as a CPU 1511-1 PN in PLCSIM Advanced did, and the program has to start it again. A partner
+  that doesn't answer at all: it goes on trying (not compared with a CPU). Passive: it listens on LocalPort and accepts one partner. DONE for one call.
 - TSEND sends LEN bytes of DATA (all of DATA when LEN is 0) on a rising edge of REQ; DONE for one call.
 - TRCV with EN_R: ADHOC := TRUE delivers what has arrived (up to DATA's size), with NDR and RCVD_LEN;
   otherwise it waits until LEN bytes (DATA's size when LEN is 0) have arrived.
-- A partner that closes the connection: ERROR with STATUS 16#80A1 at the next TRCV or TSEND.
+- A partner that closes the connection: ERROR with STATUS 16#80C5 at the next TRCV or TSEND (seen on that CPU for TRCV).
+  The CPU closes its own connections with a reset; here it is a normal close.
 - TDISCON closes on a rising edge of REQ.
 - UDP (ConnectionType 16#13): TCON opens LocalPort, with ActiveEstablished FALSE. TUSEND sends one datagram to ADDR, a
   TADDR_Param; TURCV delivers one at a time and writes its sender there. One that DATA has no room for is lost: 16#80C9.
 Status codes are those the TIA help lists; timings are this machine's.
 """
+import errno
 import select
 import socket
 import time
@@ -24,6 +27,7 @@ from ..values import Struct, Unsupported, coerce
 VARIANT = "Variant"
 RETRY_S = 1.0
 NOT_CONNECTED = 0x80A1
+BY_PARTNER = 0x80C5  # it refuses the connection, or has closed it
 EXISTS = 0x80A3
 BAD_PARAMETER = 0x80B6
 WRONG_PROTOCOL = 0x80B3
@@ -50,6 +54,8 @@ class Connection:
         self.local_port = parameters.get("LocalPort")
         self.sock, self.listener, self.state, self.next_try = None, None, "connecting", 0.0
         self.rx, self.reported = bytearray(), False
+        self.status = NOT_CONNECTED  # why it is down
+        self.returning = False  # TSEND_C's, after the partner left: it goes on trying
         if self.udp:
             if self.active or not self.local_port:
                 raise Refused(0x80B5 if self.active else 0x80B7)
@@ -87,7 +93,8 @@ class Connection:
                     return
                 self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 self.sock.setblocking(False)
-                self.sock.connect_ex(self.remote)
+                if self.sock.connect_ex(self.remote) == errno.ECONNREFUSED:  # Linux knows at once on this machine
+                    return self.lost()
             # Windows reports a refused connect in the third list only
             _, writable, failed = select.select([], [self.sock], [self.sock], 0)
             if writable or failed:
@@ -95,9 +102,36 @@ class Connection:
                 if error == 0 and writable:
                     self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                     self.state = "up"
-                else:  # refused: an S7 TCON keeps trying while BUSY
+                elif error == errno.ECONNREFUSED:
+                    self.lost()
+                else:
                     self.sock.close()
                     self.sock, self.next_try = None, now + RETRY_S
+
+    def lost(self):
+        """The partner refused the connection or closed it."""
+        if self.returning and self.state == "connecting":
+            self.sock.close()
+            self.sock, self.next_try = None, time.monotonic() + RETRY_S
+            return
+        self.close()
+        self.status = BY_PARTNER
+
+    def left(self):
+        """Has the partner closed it? Nothing that came in is taken."""
+        try:
+            return not self.sock.recv(1, socket.MSG_PEEK)
+        except BlockingIOError:
+            return False
+        except OSError:
+            return True
+
+    def again(self):
+        """Open it anew, for as long as it takes."""
+        self.sock.close()
+        self.rx.clear()
+        self.sock, self.next_try, self.returning = None, 0.0, True
+        self.state = "connecting" if self.active else "listening"
 
     def receive(self, limit):
         """Up to limit new bytes, b"" when nothing arrived; None when the partner closed."""
@@ -107,10 +141,8 @@ class Connection:
             return b""
         except OSError:
             data = b""
-            self.state = "down"
-            return None
         if not data:
-            self.state = "down"
+            self.lost()
             return None
         return data
 
@@ -119,11 +151,10 @@ class Connection:
         self.sock.settimeout(2)
         try:
             self.sock.sendall(data)
-        except OSError:
-            self.state = "down"
-            raise
-        finally:
             self.sock.setblocking(False)
+        except OSError:
+            self.lost()
+            raise
 
     def datagram(self):
         """(bytes, (address, port)) of the next one, or None."""
@@ -204,6 +235,11 @@ class TCON(Block):
             state.set("DONE", True)
             state.set("BUSY", False)
             state.set("STATUS", 0)
+        elif found.state == "down":
+            del table[key]  # no connection is left: TDISCON would say so
+            state.set("ERROR", True)
+            state.set("BUSY", False)
+            state.set("STATUS", found.status)
         else:
             state.set("BUSY", True)
             state.set("STATUS", 0x7002)
@@ -224,7 +260,7 @@ class TSEND(Block):
         found = connections(cpu).get(state.get("ID"))
         if found is None or found.state != "up":
             state.set("ERROR", True)
-            state.set("STATUS", NOT_CONNECTED)
+            state.set("STATUS", found.status if found else NOT_CONNECTED)
             return
         if found.udp:
             state.set("ERROR", True)
@@ -242,7 +278,7 @@ class TSEND(Block):
             if cpu.profiler:
                 cpu.profiler.link(state.get("ID"), errors=1)
             state.set("ERROR", True)
-            state.set("STATUS", NOT_CONNECTED)
+            state.set("STATUS", found.status)
             return
         state.set("DONE", True)
         state.set("STATUS", 0)
@@ -267,7 +303,7 @@ class TRCV(Block):
             state.set("BUSY", False)
             if found is not None and found.state == "down":
                 state.set("ERROR", True)
-                state.set("STATUS", NOT_CONNECTED)
+                state.set("STATUS", found.status)
             return
         if found.udp:
             state.set("BUSY", False)
@@ -281,7 +317,7 @@ class TRCV(Block):
         if new is None:
             state.set("ERROR", True)
             state.set("BUSY", False)
-            state.set("STATUS", NOT_CONNECTED)
+            state.set("STATUS", found.status)
             return
         found.rx += new
         if cpu.profiler:
@@ -389,7 +425,11 @@ class TURCV(Block):
 class _Compact(Block):
     """TSEND_C and TRCV_C: they open the connection of CONNECT while CONT is TRUE, and close it when it is not.
     STATUS while nothing else is said: 7000 no connection, 7001 opening it, 7004 open and idle. After an error
-    the connection is closed, and opened again at the next call with CONT."""
+    the connection is closed, and opened again at the next call with CONT.
+
+    As a CPU 1511-1 PN in PLCSIM Advanced did: where nobody listens, both end with the ERROR 16#80C5. When the partner leaves
+    an open connection, TRCV_C says so with 16#80C5; TSEND_C says nothing, has the STATUS 7002 and opens it again by
+    itself, and a REQ of that time is sent then."""
 
     def connection(self, cpu, state):
         """The connection, up; None while it is not (the outputs say why)."""
@@ -422,9 +462,13 @@ class _Compact(Block):
         state.opened = key
         state.set("S_CONID", key)
         found.progress()
+        if found.state == "down":
+            return self.broken(cpu, state)
+        if self.name == "TSEND_C" and found.state == "up" and found.left():
+            found.again()
         if found.state != "up":
-            state.set("BUSY", True)
-            state.set("STATUS", 0x7001)
+            state.set("BUSY", not found.returning)
+            state.set("STATUS", 0x7002 if found.returning else 0x7001)
             return None
         found.reported = True
         return found
@@ -439,7 +483,7 @@ class _Compact(Block):
         found = connections(cpu).pop(state.opened, None)
         if found is not None:
             found.close()
-        self.fail(state, NOT_CONNECTED)
+        self.fail(state, found.status if found else NOT_CONNECTED)
 
 
 class TSEND_C(_Compact):

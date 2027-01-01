@@ -1,0 +1,75 @@
+FUNCTION_BLOCK "PassiveTcp"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// TCON, TSEND, TRCV as a server on port 2020: what a client sends goes back in reverse order.
+// A client that leaves: the error is kept, and the block listens anew
+   VAR 
+      par {InstructionName := 'TCON_IP_v4'; LibVersion := '1.0'} : TCON_IP_v4;
+      con {InstructionName := 'TCON'; LibVersion := '4.0'} : TCON;
+      snd {InstructionName := 'TSEND'; LibVersion := '4.0'} : TSEND;
+      rcv {InstructionName := 'TRCV'; LibVersion := '4.0'} : TRCV;
+      dis {InstructionName := 'TDISCON'; LibVersion := '2.1'} : TDISCON;
+      pause {InstructionName := 'TON_TIME'; LibVersion := '1.0'} : TON_TIME;
+      tx : Array[0..3] of Byte;
+      rx : Array[0..3] of Byte;
+      step : Int;
+      opened : Int;
+      good : Int;
+      bad : Int;
+      status : Word;   // of the last error
+      leaving : Word;   // TRCV's status when the client had closed
+   END_VAR
+
+
+BEGIN
+	   #par.InterfaceId := 64;  // the CPU's PROFINET interface: Local~PROFINET_interface_1
+	   #par.ID := 16#2;
+	   #par.ConnectionType := 16#0B;
+	   #par.ActiveEstablished := FALSE;
+	   #par.LocalPort := 2020;
+	   #pause(IN := #step = 0, PT := T#300ms);
+	   #con(REQ := #step = 1, ID := 16#2, CONNECT := #par);
+	   #rcv(EN_R := #step = 2, ID := 16#2, LEN := 4, DATA := #rx);
+	   #snd(REQ := #step = 3, ID := 16#2, LEN := 4, DATA := #tx);
+	   #dis(REQ := #step = 4, ID := 16#2);
+	   CASE #step OF
+	       0:
+	           IF #pause.Q THEN
+	               #step := 1;
+	           END_IF;
+	       1:
+	           IF #con.DONE THEN
+	               #opened := #opened + 1;
+	               #step := 2;
+	           ELSIF #con.ERROR THEN
+	               #status := #con.STATUS;
+	               #bad := #bad + 1;
+	               #step := 4;
+	           END_IF;
+	       2:
+	           IF #rcv.NDR THEN
+	               #tx[0] := #rx[3];
+	               #tx[1] := #rx[2];
+	               #tx[2] := #rx[1];
+	               #tx[3] := #rx[0];
+	               #step := 3;
+	           ELSIF #rcv.ERROR THEN
+	               #leaving := #rcv.STATUS;
+	               #step := 4;
+	           END_IF;
+	       3:
+	           IF #snd.DONE THEN
+	               #good := #good + 1;
+	               #step := 2;
+	           ELSIF #snd.ERROR THEN
+	               #status := #snd.STATUS;
+	               #bad := #bad + 1;
+	               #step := 4;
+	           END_IF;
+	       4:
+	           IF #dis.DONE OR #dis.ERROR THEN
+	               #step := 0;
+	           END_IF;
+	   END_CASE;
+END_FUNCTION_BLOCK
+

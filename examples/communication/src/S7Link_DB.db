@@ -1,0 +1,9 @@
+DATA_BLOCK "S7Link_DB"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+"S7Link"
+
+BEGIN
+
+END_DATA_BLOCK
+

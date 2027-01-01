@@ -1,0 +1,54 @@
+FUNCTION_BLOCK "CompactReceive"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// TRCV_C: opens by itself, receives five times four bytes, closes with CONT := FALSE, and again
+   VAR 
+      par {InstructionName := 'TCON_IP_v4'; LibVersion := '1.0'} : TCON_IP_v4;
+      rcv {InstructionName := 'TRCV_C'; LibVersion := '3.2'} : TRCV_C;
+      pause {InstructionName := 'TON_TIME'; LibVersion := '1.0'} : TON_TIME;
+      rx : Array[0..3] of Byte;
+      step : Int;
+      inARow : Int;
+      good : Int;
+      bad : Int;
+      status : Word;   // of the last error
+   END_VAR
+
+
+BEGIN
+	   #par.InterfaceId := 64;  // the CPU's PROFINET interface: Local~PROFINET_interface_1
+	   #par.ID := 16#4;
+	   #par.ConnectionType := 16#0B;
+	   #par.ActiveEstablished := TRUE;
+	   #par.RemoteAddress.ADDR[1] := "Partner".address[0];
+	   #par.RemoteAddress.ADDR[2] := "Partner".address[1];
+	   #par.RemoteAddress.ADDR[3] := "Partner".address[2];
+	   #par.RemoteAddress.ADDR[4] := "Partner".address[3];
+	   #par.RemotePort := 2013;
+	   #pause(IN := #step = 0, PT := T#1s);
+	   #rcv(EN_R := #step = 1, CONT := #step = 1, LEN := 4, CONNECT := #par, DATA := #rx);
+	   CASE #step OF
+	       0:
+	           IF #pause.Q THEN
+	               #inARow := 0;
+	               #step := 1;
+	           END_IF;
+	       1:
+	           IF #rcv.DONE THEN
+	               IF #rx[0] = 16#52 AND #rx[1] = 16#43 AND #rx[2] = 16#56 THEN
+	                   #good := #good + 1;
+	               ELSE
+	                   #bad := #bad + 1;
+	               END_IF;
+	               #inARow := #inARow + 1;
+	               IF #inARow >= 5 THEN
+	                   #step := 0;
+	               END_IF;
+	           ELSIF #rcv.ERROR THEN
+	               #status := #rcv.STATUS;
+	               #bad := #bad + 1;
+	               #step := 0;
+	           END_IF;
+	   END_CASE;
+END_FUNCTION_BLOCK
+

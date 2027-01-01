@@ -342,6 +342,61 @@ class EditorBridgeTests(unittest.TestCase):
         names = [r[2] for r in self.requests()[start:] if r[:2] == ["device", "setting"]]
         self.assertEqual(["OPC UA_1", "PLC_1"], names)  # each on the item that has it
 
+    def test_an_s7_connection_that_breaks_the_hardware_compile_is_not_saved(self):
+        import tia_project
+        project = r"C:\Projects\Line1\Line1.ap21"
+        start = len(self.requests())
+        os.environ["FAKE_COMPILE_ERRORS"] = "1"
+        try:
+            result = tia_project.add_connection(project, "192.168.0.9", "W#16#1A0")
+        finally:
+            os.environ.pop("FAKE_COMPILE_ERRORS", None)
+        steps = [" ".join(r) for r in self.requests()[start:] if r[0] != "file"]
+        made = next(i for i, s in enumerate(steps) if s.startswith("network s7"))
+        self.assertFalse(result["saved"])
+        self.assertEqual(("192.168.0.9", "1A0"), (result["set"][0]["partner"], result["set"][0]["id"]))
+        self.assertLess(next(i for i, s in enumerate(steps) if s.startswith("project archive")), made)
+        self.assertNotIn("project save", " ".join(steps))
+        self.assertTrue(steps[-1].startswith("project close"))
+
+    def test_the_settings_page_reads_and_saves_all_or_nothing(self):
+        import tia_project
+        project = r"C:\Projects\Line1\Line1.ap21"
+        read = tia_project.read_panel(project)
+        self.assertEqual("PLC_1", read["plc"])
+        self.assertTrue(all(s["writable"] for s in read["settings"]))
+        start = len(self.requests())
+        with self.assertRaisesRegex(ValueError, "nothing was saved"):
+            tia_project.save_panel(project, [["OPC UA_1", "OpcUaServer", "True"], ["PLC_1", "Nothing", "1"]], [])
+        steps = [" ".join(r) for r in self.requests()[start:]]
+        self.assertNotIn("project save", " ".join(steps))
+        self.assertTrue(any(s.startswith("project close") for s in steps))
+        result = tia_project.save_panel(project, [["PLC_1", "ProtectionEnablePutGetCommunication", "True"]], [["192.168.0.7", "1B0"]])
+        self.assertTrue(result["saved"])
+        self.assertEqual("True", next(s["value"] for s in result["now"]["settings"] if s["name"].startswith("ProtectionEnable")))
+        self.assertIn(("192.168.0.7", "1B0"), [(c["partner"], c["id"]) for c in result["now"]["connections"]])
+        self.assertIsNone(read["subnet"])  # a connection needs one: made with the first, kept with the next
+        self.assertEqual("PN/IE_PLC_1", result["now"]["subnet"])
+        start = len(self.requests())
+        self.assertTrue(tia_project.save_panel(project, [], [["192.168.0.7", "1B1"]])["saved"])
+        steps = [" ".join(r[:2]) for r in self.requests()[start:]]
+        self.assertIn("network s7", steps)
+        self.assertNotIn("network subnet", steps)
+        for links in ([["1.2.3.4", "1C0"], ["1.2.3.5", "1C0"]], [["1.2.3", "1C0"]]):
+            with self.assertRaises(ValueError):
+                tia_project.save_panel(project, [], links)
+
+    def test_an_s7_connection_for_put_and_get(self):
+        import tia_project
+        project = r"C:\Projects\Line1\Line1.ap21"
+        self.assertTrue(tia_project.add_connection(project, "192.168.0.9", "1A1")["saved"])
+        self.assertTrue(tia_project.add_connection(project, "192.168.0.9", "16#1A1")["unchanged"])
+        with self.assertRaisesRegex(ValueError, "already, to 192.168.0.9"):
+            tia_project.add_connection(project, "192.168.0.8", "1A1")
+        for partner, number in (("300.1.1.1", "100"), ("192.168.0.9", "0"), ("192.168.0.9", "1000"), ("192.168.0.9", "x")):
+            with self.assertRaises(ValueError):
+                tia_project.add_connection(project, partner, number)
+
     def test_the_watch_table_uses_s7_and_opc_ua_through_the_bridge(self):
         from webmon.hybrid import HybridLink
         speed = Variable("Data.speed", "Data", "Int", "DB", 1, 2, 0, "%DB1.DBW2", '"Data".speed')

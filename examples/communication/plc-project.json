@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "sourceFolder": ".",
+  "plcs": [
+    {
+      "name": "communication",
+      "folder": "src",
+      "bridge": {
+        "address": "192.168.10.20"
+      },
+      "tia": "PLC1"
+    }
+  ]
+}

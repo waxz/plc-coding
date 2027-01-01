@@ -36,6 +36,8 @@ static const sp_socket NO_SOCKET = INVALID_SOCKET;
 static void shut(sp_socket s) { closesocket(s); }
 static void nonblocking(sp_socket s) { u_long on = 1; ioctlsocket(s, FIONBIO, &on); }
 static bool would_block() { return WSAGetLastError() == WSAEWOULDBLOCK; }
+static bool refused(int error) { return error == WSAECONNREFUSED; }
+static int last_error() { return WSAGetLastError(); }
 static void sockets_up() { static const bool up = [] { WSADATA data; return WSAStartup(MAKEWORD(2, 2), &data) == 0; }(); (void)up; }
 static const int SEND_FLAGS = 0;
 #else
@@ -44,6 +46,8 @@ static const sp_socket NO_SOCKET = -1;
 static void shut(sp_socket s) { close(s); }
 static void nonblocking(sp_socket s) { fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK); }
 static bool would_block() { return errno == EWOULDBLOCK || errno == EAGAIN; }
+static bool refused(int error) { return error == ECONNREFUSED; }
+static int last_error() { return errno; }
 static void sockets_up() {}
 static const int SEND_FLAGS = MSG_NOSIGNAL;
 #endif
@@ -58,7 +62,7 @@ static bool writable(sp_socket s, int ms, bool* failed = nullptr) {
     return true;
 }
 
-static const std::uint16_t NOT_CONNECTED = 0x80A1, EXISTS = 0x80A3, BAD_PARAMETER = 0x80B6, WRONG_PROTOCOL = 0x80B3, DATAGRAM = 2048;
+static const std::uint16_t NOT_CONNECTED = 0x80A1, BY_PARTNER = 0x80C5, EXISTS = 0x80A3, BAD_PARAMETER = 0x80B6, WRONG_PROTOCOL = 0x80B3, DATAGRAM = 2048;
 
 struct Connection {
     enum State { LISTENING, CONNECTING, UP, DOWN } state = CONNECTING;
@@ -67,6 +71,7 @@ struct Connection {
     std::chrono::steady_clock::time_point next_try{};
     std::vector<std::uint8_t> rx;
     bool reported = false, udp;
+    std::uint16_t status = NOT_CONNECTED;  // why it is down
 
     Connection(bool udp_, bool active, const std::uint8_t (&ip)[4], std::uint16_t remote_port, std::uint16_t local_port) : udp(udp_) {
         sockets_up();
@@ -108,6 +113,31 @@ struct Connection {
         state = DOWN;
     }
 
+    bool returning = false;  // TSEND_C's, after the partner left: it goes on trying
+    void lost() {  // the partner refused the connection or closed it
+        if (returning && state == CONNECTING) {
+            shut(sock);
+            sock = NO_SOCKET;
+            next_try = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+            return;
+        }
+        close_all();
+        status = BY_PARTNER;
+    }
+    bool left() {  // has the partner closed it? Nothing that came in is taken
+        char one;
+        const auto got = recv(sock, &one, 1, MSG_PEEK);
+        return got == 0 || (got < 0 && !would_block());
+    }
+    void again() {  // open it anew, for as long as it takes
+        shut(sock);
+        rx.clear();
+        sock = NO_SOCKET;
+        next_try = {};
+        returning = true;
+        state = listener == NO_SOCKET ? CONNECTING : LISTENING;
+    }
+
     void progress() {
         if (state == LISTENING) {
             const sp_socket found = accept(listener, nullptr, nullptr);
@@ -118,7 +148,7 @@ struct Connection {
                 if (now < next_try) return;
                 sock = socket(AF_INET, SOCK_STREAM, 0);
                 nonblocking(sock);
-                connect(sock, reinterpret_cast<sockaddr*>(&remote), sizeof remote);
+                if (connect(sock, reinterpret_cast<sockaddr*>(&remote), sizeof remote) != 0 && refused(last_error())) { lost(); return; }
             }
             bool failed = false;
             if (!writable(sock, 0, &failed)) return;
@@ -129,7 +159,8 @@ struct Connection {
                 const int on = 1;
                 setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&on), sizeof on);
                 state = UP;
-            } else {  // refused: an S7 TCON keeps trying while BUSY
+            } else if (refused(error)) lost();
+            else {
                 shut(sock);
                 sock = NO_SOCKET;
                 next_try = now + std::chrono::seconds(1);
@@ -141,7 +172,7 @@ struct Connection {
         std::vector<char> data(limit);
         const auto got = recv(sock, data.data(), static_cast<int>(limit), 0);
         if (got > 0) rx.insert(rx.end(), data.begin(), data.begin() + got);
-        else if (got == 0 || !would_block()) { state = DOWN; return false; }
+        else if (got == 0 || !would_block()) { lost(); return false; }
         return true;
     }
 
@@ -151,7 +182,7 @@ struct Connection {
         while (done < data.size()) {
             const auto sent = send(sock, data.data() + done, static_cast<int>(data.size() - done), SEND_FLAGS);
             if (sent > 0) done += sent;
-            else if (!would_block() || std::chrono::steady_clock::now() > end) { state = DOWN; return false; }
+            else if (!would_block() || std::chrono::steady_clock::now() > end) { lost(); return false; }
             else writable(sock, 50);
         }
         return true;
@@ -198,6 +229,7 @@ template <class P> void run(TCON_& s, P& p) {
     Connection& c = *found->second;
     c.progress();
     if (c.state == Connection::UP) { c.reported = true; s.m_DONE = true; s.m_BUSY = false; s.m_STATUS = 0; }
+    else if (c.state == Connection::DOWN) { const auto why = c.status; connections.erase(found); s.m_BUSY = false; result(s, true, why); }
     else { s.m_BUSY = true; s.m_STATUS = 0x7002; }
 }
 
@@ -225,9 +257,12 @@ template <class A> void run(TSEND_& s, A& data) {
     s.m_DONE = s.m_ERROR = s.m_BUSY = false;
     if (!edge(s)) return;
     const auto found = connections.find(s.m_ID);
-    if (found == connections.end() || found->second->state != Connection::UP) { result(s, true, NOT_CONNECTED); return; }
+    if (found == connections.end() || found->second->state != Connection::UP) {
+        result(s, true, found == connections.end() ? NOT_CONNECTED : found->second->status);
+        return;
+    }
     if (found->second->udp) { result(s, true, WRONG_PROTOCOL); return; }
-    if (!send_array(*found->second, data, s.m_LEN)) { result(s, true, NOT_CONNECTED); return; }
+    if (!send_array(*found->second, data, s.m_LEN)) { result(s, true, BY_PARTNER); return; }
     s.m_DONE = true;
     s.m_STATUS = 0;
 }
@@ -239,12 +274,12 @@ template <class A> void run(TRCV_& s, A& data) {
     const auto found = connections.find(s.m_ID);
     if (found == connections.end() || found->second->state != Connection::UP) {
         s.m_BUSY = false;
-        if (found != connections.end() && found->second->state == Connection::DOWN) result(s, true, NOT_CONNECTED);
+        if (found != connections.end() && found->second->state == Connection::DOWN) result(s, true, found->second->status);
         return;
     }
     if (found->second->udp) { s.m_BUSY = false; result(s, true, WRONG_PROTOCOL); return; }
     const long ready = take_array(*found->second, data, s.m_ADHOC, s.m_LEN);
-    if (ready < 0) { s.m_BUSY = false; result(s, true, NOT_CONNECTED); return; }
+    if (ready < 0) { s.m_BUSY = false; result(s, true, BY_PARTNER); return; }
     if (!ready) { s.m_BUSY = true; s.m_STATUS = 0x7002; return; }
     s.m_NDR = true;
     s.m_RCVD_LEN = static_cast<std::uint32_t>(ready);
@@ -329,6 +364,11 @@ struct TRCV_C_ {
     long m_opened = -1;
 };
 
+template <class S> void broken(S& s) {  // by the partner
+    connections.erase(static_cast<std::uint16_t>(s.m_opened));
+    result(s, true, BY_PARTNER);
+}
+
 // the connection, up; nullptr while it is not (the outputs say why)
 template <class S, class P> Connection* compact(S& s, P& p) {
     realtime = true;
@@ -350,15 +390,12 @@ template <class S, class P> Connection* compact(S& s, P& p) {
     s.m_S_CONID = id;
     Connection& c = *found->second;
     c.progress();
-    if (c.state != Connection::UP) { s.m_BUSY = true; s.m_STATUS = 0x7001; return nullptr; }
+    if (c.state == Connection::DOWN) { broken(s); return nullptr; }
+    if constexpr (std::is_same_v<S, TSEND_C_>) if (c.state == Connection::UP && c.left()) c.again();
+    if (c.state != Connection::UP) { s.m_BUSY = !c.returning; s.m_STATUS = c.returning ? 0x7002 : 0x7001; return nullptr; }
     c.reported = true;
     return &c;
 }
-template <class S> void broken(S& s) {
-    connections.erase(static_cast<std::uint16_t>(s.m_opened));
-    result(s, true, NOT_CONNECTED);
-}
-
 template <class P, class A> void run(TSEND_C_& s, P& p, A& data) {
     if (edge(s)) s.m__PENDING = true;  // sent once the connection stands
     if (!s.m_CONT || s.m_COM_RST) s.m__PENDING = false;
@@ -688,6 +725,8 @@ inline int mb_answer(const S7Data& q, const MB_Held& held, S7Data& out) {
     return 0;
 }
 
+// the STATUS of a Modbus exception, as a CPU gave it
+inline std::uint16_t mb_exception(int code) { return code == 1 ? 0x8381 : code == 2 ? 0x8383 : code == 3 ? 0x8382 : 0x8384; }
 inline bool mb_send(Connection& c, const S7Data& data) { return c.send_all(std::vector<char>(data.begin(), data.end())); }
 
 template <class P> void run(MB_SERVER_& s, P& p, const MB_Held& held) {
@@ -697,7 +736,7 @@ template <class P> void run(MB_SERVER_& s, P& p, const MB_Held& held) {
     Connection* c = s.link.open(p);
     if (!c) { result(s, true, BAD_PARAMETER); return; }
     if (c->state != Connection::UP) { s.m_STATUS = 0x7001; return; }
-    if (!c->receive(c->rx.size() < 1024 ? 1024 - c->rx.size() : 1)) { s.link.drop(); s.m_STATUS = 0x7001; return; }
+    if (!c->receive(c->rx.size() < 1024 ? 1024 - c->rx.size() : 1)) { s.link.drop(); result(s, true, BY_PARTNER); return; }  // said once; then it listens again
     auto& rx = c->rx;
     if (rx.size() < 8) { s.m_STATUS = 0x7002; return; }
     const std::size_t protocol = rx[2] << 8 | rx[3], length = rx[4] << 8 | rx[5];
@@ -711,8 +750,8 @@ template <class P> void run(MB_SERVER_& s, P& p, const MB_Held& held) {
     if (code) answer = {static_cast<std::uint8_t>(request[0] | 0x80), static_cast<std::uint8_t>(code)};
     frame[5] = static_cast<std::uint8_t>(answer.size() + 1);
     frame.insert(frame.end(), answer.begin(), answer.end());
-    if (!mb_send(*c, frame)) { s.link.drop(); result(s, true, NOT_CONNECTED); return; }
-    if (code) { result(s, true, static_cast<std::uint16_t>(0x8380 + code)); return; }
+    if (!mb_send(*c, frame)) { s.link.drop(); result(s, true, BY_PARTNER); return; }
+    if (code) { result(s, true, request[0] == 5 && code == 3 ? 0x8384 : mb_exception(code)); return; }  // a coil's value, not a length
     (request[0] == 5 || request[0] == 6 || request[0] == 15 || request[0] == 16 ? s.m_NDR : s.m_DR) = true;
     s.m_STATUS = 0;
 }
@@ -757,7 +796,7 @@ inline std::uint16_t mb_start(MB_CLIENT_& s, const MB_Held& held) {
     s.count = static_cast<std::uint16_t>(count);
     s.running = true;
     s.sent = false;
-    s.until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    s.until = std::chrono::steady_clock::now() + std::chrono::seconds(10);  // for the connection
     return 0;
 }
 
@@ -773,22 +812,24 @@ template <class P> void run(MB_CLIENT_& s, P& p, const MB_Held& held) {
     }
     Connection* c = s.link.open(p);
     if (!c) { fail(BAD_PARAMETER); return; }
+    if (c->state == Connection::DOWN) { const auto why = c->status; fail(why); return; }
     if (std::chrono::steady_clock::now() > s.until) { fail(MB_NO_ANSWER); return; }
     if (c->state != Connection::UP) { s.m_BUSY = true; s.m_STATUS = 0x7001; return; }
     auto& rx = c->rx;
     if (!s.sent) {
         rx.clear();
-        if (!mb_send(*c, s.request)) { fail(NOT_CONNECTED); return; }
+        if (!mb_send(*c, s.request)) { fail(BY_PARTNER); return; }
         s.sent = true;
+        s.until = std::chrono::steady_clock::now() + std::chrono::seconds(2);  // for the answer
     }
-    if (!c->receive(rx.size() < 1024 ? 1024 - rx.size() : 1)) { fail(NOT_CONNECTED); return; }
+    if (!c->receive(rx.size() < 1024 ? 1024 - rx.size() : 1)) { fail(BY_PARTNER); return; }
     if (rx.size() < 9 || rx.size() < 6u + (rx[4] << 8 | rx[5])) { s.m_BUSY = true; s.m_STATUS = 0x7002; return; }
     const std::size_t length = rx[4] << 8 | rx[5];
     const bool same = length >= 2 && rx[0] == s.request[0] && rx[1] == s.request[1] && (rx[7] & 0x7F) == s.function;
     const S7Data answer(rx.begin() + 7, rx.begin() + std::max<std::size_t>(7, 6 + length));
     rx.erase(rx.begin(), rx.begin() + std::min(rx.size(), 6 + length));
     if (!same) { fail(0x8380); return; }
-    if (answer[0] & 0x80) { s.running = false; result(s, true, static_cast<std::uint16_t>(0x8380 + answer[1])); return; }
+    if (answer[0] & 0x80) { s.running = false; result(s, true, mb_exception(answer[1])); return; }
     if (s.function <= 4) {
         const std::size_t wanted = s.function <= 2 ? (s.count + 7) / 8 : 2 * s.count;
         if (answer.size() < 2 + wanted) { fail(0x8380); return; }

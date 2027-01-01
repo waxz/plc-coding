@@ -279,6 +279,16 @@ def run(arguments, say):
         import tia_project
         return tia_project.apply_settings(arguments.project, list(tia_project.QUICK[arguments.what].items()),
                                           there(), say)
+    if arguments.command == "settings-read":
+        import tia_project
+        return tia_project.read_panel(arguments.project, there(), say)
+    if arguments.command == "settings-save":
+        import tia_project
+        wanted = json.loads(arguments.changes)
+        return tia_project.save_panel(arguments.project, wanted["changes"], wanted["links"], there(), say)
+    if arguments.command == "connection":
+        import tia_project
+        return tia_project.add_connection(arguments.project, arguments.partner, arguments.id, there(), say)
     if arguments.command == "checksum":
         import checksum
         found = []
@@ -792,7 +802,7 @@ def monitor(address, every=3.0, stop=None, read=None, write=None):
     return 0
 
 
-JOBS = ("settings-pull", "settings-push", "enable", "check", "compile", "compare", "pull", "push", "download", "upload", "upload-into", "plcdiff", "config", "build")
+JOBS = ("settings-pull", "settings-push", "settings-read", "settings-save", "enable", "connection", "check", "compile", "compare", "pull", "push", "download", "upload", "upload-into", "plcdiff", "config", "build")
 
 
 def web(project):
@@ -888,6 +898,18 @@ def parser():
     command.add_argument("--work", required=True)
     command = commands.add_parser("enable")
     command.add_argument("what", choices=("putget", "opcua"))
+    command.add_argument("--root")
+    command.add_argument("--project", required=True)
+    command.add_argument("--device")
+    for name in ("settings-read", "settings-save"):  # the settings page
+        command = commands.add_parser(name)
+        command.add_argument("--project", required=True)
+        command.add_argument("--root")
+        command.add_argument("--device")
+    command.add_argument("--changes", required=True, help='JSON: {"changes": [[item, name, value]], "links": [[address, id]]}')
+    command = commands.add_parser("connection", help="an S7 connection to an address, for the PLC's own PUT and GET")
+    command.add_argument("partner")
+    command.add_argument("--id", default="100", help="as the blocks have it, hexadecimal")
     command.add_argument("--root")
     command.add_argument("--project", required=True)
     command.add_argument("--device")

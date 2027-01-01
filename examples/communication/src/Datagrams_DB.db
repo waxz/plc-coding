@@ -1,0 +1,9 @@
+DATA_BLOCK "Datagrams_DB"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+"Datagrams"
+
+BEGIN
+
+END_DATA_BLOCK
+

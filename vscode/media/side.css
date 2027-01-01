@@ -8,6 +8,8 @@ body { margin: 0; padding: 6px 6px 16px; font: var(--vscode-font-size, 13px) var
 .row:hover { background: color-mix(in srgb, var(--tone) 18%, transparent); }
 .row:focus-visible, .head:focus-visible, .job button:focus-visible { outline: 1px solid var(--vscode-focusBorder, #06c); outline-offset: -1px; }
 .row.group { margin-top: 5px; border-top: 1px solid color-mix(in srgb, var(--tone) 30%, transparent); font-weight: 600; }
+.row.button { margin: 5px 6px; padding: 2px 6px 2px 0; border-radius: 3px; background: var(--vscode-button-background, #0e639c); color: var(--vscode-button-foreground, #fff); } .row.button .fold { width: 4px; } .row.button .label { font-weight: 600; } .row.button .text { opacity: .9; }
+.row.button:hover { background: var(--vscode-button-hoverBackground, #1177bb); } body.vscode-high-contrast .row.button, body.vscode-high-contrast-light .row.button { border: 1px solid var(--vscode-contrastBorder); }
 .icon { font: 16px/1 codicon; width: 16px; margin-right: 5px; flex: none; text-align: center; }
 .fold { font: 14px/1 codicon; width: 16px; flex: none; opacity: .8; }
 .label { flex: none; max-width: 75%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .strong { font-weight: 600; }

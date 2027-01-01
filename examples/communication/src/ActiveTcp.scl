@@ -1,0 +1,93 @@
+FUNCTION_BLOCK "ActiveTcp"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// TCON, TSEND, TRCV, TDISCON as a client: connect, send four bytes, get them back in reverse order, close
+   VAR 
+      par {InstructionName := 'TCON_IP_v4'; LibVersion := '1.0'} : TCON_IP_v4;
+      con {InstructionName := 'TCON'; LibVersion := '4.0'} : TCON;
+      snd {InstructionName := 'TSEND'; LibVersion := '4.0'} : TSEND;
+      rcv {InstructionName := 'TRCV'; LibVersion := '4.0'} : TRCV;
+      dis {InstructionName := 'TDISCON'; LibVersion := '2.1'} : TDISCON;
+      pause {InstructionName := 'TON_TIME'; LibVersion := '1.0'} : TON_TIME;
+      timeout {InstructionName := 'TON_TIME'; LibVersion := '1.0'} : TON_TIME;
+      tx : Array[0..3] of Byte;
+      rx : Array[0..3] of Byte;
+      step : Int;
+      turn : Int;
+      good : Int;
+      bad : Int;
+      status : Word;   // of the last error
+      closed : Int;
+   END_VAR
+
+
+BEGIN
+	   #par.InterfaceId := 64;  // the CPU's PROFINET interface: Local~PROFINET_interface_1
+	   #par.ID := 16#1;
+	   #par.ConnectionType := 16#0B;
+	   #par.ActiveEstablished := TRUE;
+	   #par.RemoteAddress.ADDR[1] := "Partner".address[0];
+	   #par.RemoteAddress.ADDR[2] := "Partner".address[1];
+	   #par.RemoteAddress.ADDR[3] := "Partner".address[2];
+	   #par.RemoteAddress.ADDR[4] := "Partner".address[3];
+	   #par.RemotePort := 2010;
+	   #tx[0] := 16#50;
+	   #tx[1] := 16#4C;
+	   #tx[2] := 16#43;
+	   #tx[3] := INT_TO_BYTE(#turn MOD 100);  // another one each time: an old answer does not count
+	   #pause(IN := #step = 0, PT := T#1s);
+	   #timeout(IN := #step > 0 AND #step < 4, PT := T#5s);
+	   #con(REQ := #step = 1, ID := 16#1, CONNECT := #par);
+	   #snd(REQ := #step = 2, ID := 16#1, LEN := 4, DATA := #tx);
+	   #rcv(EN_R := #step = 3, ID := 16#1, LEN := 4, DATA := #rx);
+	   #dis(REQ := #step = 4, ID := 16#1);
+	   CASE #step OF
+	       0:
+	           IF #pause.Q THEN
+	               #turn := (#turn + 1) MOD 10000;
+	               #step := 1;
+	           END_IF;
+	       1:
+	           IF #con.DONE THEN
+	               #step := 2;
+	           ELSIF #con.ERROR THEN
+	               #status := #con.STATUS;
+	               #bad := #bad + 1;
+	               #step := 4;
+	           END_IF;
+	       2:
+	           IF #snd.DONE THEN
+	               #step := 3;
+	           ELSIF #snd.ERROR THEN
+	               #status := #snd.STATUS;
+	               #bad := #bad + 1;
+	               #step := 4;
+	           END_IF;
+	       3:
+	           IF #rcv.NDR THEN
+	               IF #rx[0] = #tx[3] AND #rx[1] = #tx[2] AND #rx[2] = #tx[1] AND #rx[3] = #tx[0] THEN
+	                   #good := #good + 1;
+	               ELSE
+	                   #bad := #bad + 1;
+	               END_IF;
+	               #step := 4;
+	           ELSIF #rcv.ERROR THEN
+	               #status := #rcv.STATUS;
+	               #bad := #bad + 1;
+	               #step := 4;
+	           END_IF;
+	       4:
+	           IF #dis.DONE THEN
+	               #closed := #closed + 1;
+	               #step := 0;
+	           ELSIF #dis.ERROR THEN
+	               #step := 0;
+	           END_IF;
+	   END_CASE;
+	   IF #timeout.Q AND #step > 0 AND #step < 4 THEN
+	       #status := 16#FFFF;  // no answer
+	       #bad := #bad + 1;
+	       #step := 4;
+	   END_IF;
+END_FUNCTION_BLOCK
+

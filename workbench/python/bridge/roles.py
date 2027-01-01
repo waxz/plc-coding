@@ -52,7 +52,7 @@ def for_command(words):
         "units": action == "list",
         "device": action == "attribute" and len(rest) < 2 and not any(w.startswith("--") for w in rest),  # two: it sets
         "station": action in ("addresses", "inspect"),
-        "network": action in ("list", "devices"),
+        "network": action in ("list", "devices", "connections"),
         "technology": action == "list",
         "file": action in ("get", "list", "delete"),  # the bridge keeps these to the sessions' own folder
     }

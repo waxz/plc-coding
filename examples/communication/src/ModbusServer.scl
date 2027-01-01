@@ -1,0 +1,36 @@
+FUNCTION_BLOCK "ModbusServer"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// MB_SERVER on port 2502: the holding registers are "Holding".reg
+   VAR 
+      par {InstructionName := 'TCON_IP_v4'; LibVersion := '1.0'} : TCON_IP_v4;
+      server {InstructionName := 'MB_SERVER'; LibVersion := '5.3'} : MB_SERVER;
+      writes : Int;
+      reads : Int;
+      refused : Word;   // the status of a request beyond the registers
+      status : Word;   // of any other error
+   END_VAR
+
+
+BEGIN
+	   #par.InterfaceId := 64;  // the CPU's PROFINET interface: Local~PROFINET_interface_1
+	   #par.ID := 16#6;
+	   #par.ConnectionType := 16#0B;
+	   #par.ActiveEstablished := FALSE;
+	   #par.LocalPort := 2502;
+	   #server(DISCONNECT := FALSE, CONNECT := #par, MB_HOLD_REG := "Holding".reg);
+	   IF #server.NDR THEN
+	       #writes := #writes + 1;
+	   END_IF;
+	   IF #server.DR THEN
+	       #reads := #reads + 1;
+	   END_IF;
+	   IF #server.ERROR THEN
+	       IF (#server.STATUS AND 16#FF80) = 16#8380 THEN
+	           #refused := #server.STATUS;
+	       ELSE
+	           #status := #server.STATUS;
+	       END_IF;
+	   END_IF;
+END_FUNCTION_BLOCK
+

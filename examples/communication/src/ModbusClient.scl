@@ -1,0 +1,87 @@
+FUNCTION_BLOCK "ModbusClient"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// MB_CLIENT: seven jobs, one after the other, and again
+   VAR 
+      par {InstructionName := 'TCON_IP_v4'; LibVersion := '1.0'} : TCON_IP_v4;
+      client {InstructionName := 'MB_CLIENT'; LibVersion := '6.0'} : MB_CLIENT;
+      pause {InstructionName := 'TON_TIME'; LibVersion := '1.0'} : TON_TIME;
+      go : Bool;   // FALSE for the first call of a job: each has an edge of REQ
+      step : Int;
+      turn : Int;   // jobs 1 to 7 all done
+      bad : Int;
+      refused : Word;   // of job 7
+      status : Word;   // of any other error
+   END_VAR
+
+
+BEGIN
+	   #par.InterfaceId := 64;  // the CPU's PROFINET interface: Local~PROFINET_interface_1
+	   #par.ID := 16#7;
+	   #par.ConnectionType := 16#0B;
+	   #par.ActiveEstablished := TRUE;
+	   #par.RemoteAddress.ADDR[1] := "Partner".address[0];
+	   #par.RemoteAddress.ADDR[2] := "Partner".address[1];
+	   #par.RemoteAddress.ADDR[3] := "Partner".address[2];
+	   #par.RemoteAddress.ADDR[4] := "Partner".address[3];
+	   #par.RemotePort := 2503;
+	   "Master".send[0] := INT_TO_WORD(#turn + 1);
+	   "Master".send[1] := 16#16;
+	   "Master".send[2] := 16#21;
+	   "Master".send[3] := 16#2C;
+	   "Master".coils[0] := TRUE;
+	   "Master".coils[3] := TRUE;
+	   "Master".coils[9] := TRUE;
+	   #pause(IN := #step = 0, PT := T#1s);
+	   CASE #step OF
+	       0:
+	           #go := FALSE;
+	           IF #pause.Q THEN
+	               #step := 1;
+	               RETURN;
+	           END_IF;
+	       1:  // four holding registers, function 16
+	           #client(REQ := #go, DISCONNECT := FALSE, MB_MODE := 1, MB_DATA_ADDR := 40001, MB_DATA_LEN := 4,
+	                   CONNECT := #par, MB_DATA_PTR := "Master".send);
+	       2:  // and back, function 3
+	           #client(REQ := #go, DISCONNECT := FALSE, MB_MODE := 0, MB_DATA_ADDR := 40001, MB_DATA_LEN := 4,
+	                   CONNECT := #par, MB_DATA_PTR := "Master".back);
+	       3:  // ten coils, function 15
+	           #client(REQ := #go, DISCONNECT := FALSE, MB_MODE := 1, MB_DATA_ADDR := 1, MB_DATA_LEN := 10,
+	                   CONNECT := #par, MB_DATA_PTR := "Master".coils);
+	       4:  // and back, function 1
+	           #client(REQ := #go, DISCONNECT := FALSE, MB_MODE := 0, MB_DATA_ADDR := 1, MB_DATA_LEN := 10,
+	                   CONNECT := #par, MB_DATA_PTR := "Master".coilsBack);
+	       5:  // discrete inputs, function 2
+	           #client(REQ := #go, DISCONNECT := FALSE, MB_MODE := 0, MB_DATA_ADDR := 10001, MB_DATA_LEN := 8,
+	                   CONNECT := #par, MB_DATA_PTR := "Master".inputs);
+	       6:  // input registers, function 4
+	           #client(REQ := #go, DISCONNECT := FALSE, MB_MODE := 0, MB_DATA_ADDR := 30001, MB_DATA_LEN := 2,
+	                   CONNECT := #par, MB_DATA_PTR := "Master".analog);
+	       7:  // an address the partner does not have
+	           #client(REQ := #go, DISCONNECT := FALSE, MB_MODE := 0, MB_DATA_ADDR := 49000, MB_DATA_LEN := 1,
+	                   CONNECT := #par, MB_DATA_PTR := "Master".analog);
+	   END_CASE;
+	   IF #step > 0 THEN
+	       IF NOT #go THEN
+	           #go := TRUE;
+	       ELSIF #client.DONE THEN
+	           #go := FALSE;
+	           #step := #step + 1;
+	       ELSIF #client.ERROR THEN
+	           #go := FALSE;
+	           IF #step = 7 THEN
+	               #refused := #client.STATUS;
+	               #turn := (#turn + 1) MOD 10000;
+	           ELSE
+	               #status := #client.STATUS;
+	               #bad := #bad + 1;
+	           END_IF;
+	           #step := 0;
+	       END_IF;
+	       IF #step > 7 THEN
+	           #step := 0;
+	       END_IF;
+	   END_IF;
+END_FUNCTION_BLOCK
+

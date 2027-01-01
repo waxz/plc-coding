@@ -1,0 +1,9 @@
+DATA_BLOCK "CompactReceive_DB"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+"CompactReceive"
+
+BEGIN
+
+END_DATA_BLOCK
+

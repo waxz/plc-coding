@@ -4,7 +4,7 @@ Made by `python coverage_report.py` on 2027-01-01; don't edit by hand.
 
 Each row is a small program run in the interpreter (Python) and compiled (C++).
 **yes** means it ran, the value in the last column (where one is given) came out, and C++ gave the same values as Python.
-**PLCSIM**: yes means TIA Portal V21 compiled the row's program and a CPU 1511-1 PN in PLCSIM Advanced gave the same value (measured 2027-01-01, `verify.py --against`). Empty means it was **not** compared with a CPU: the expected value is then our reading of Siemens' documentation.
+**PLCSIM**: yes means TIA Portal V21 compiled the row's program and a CPU 1511-1 PN in PLCSIM Advanced gave the same value (measured 2027-01-01, `verify.py --against`). Empty means it was **not** compared with a CPU: the expected value is then our reading of Siemens' documentation. For the communication rows it means that the exchange with a PC came right: `partner.py --against`.
 
 ## Summary
 
@@ -21,10 +21,10 @@ Each row is a small program run in the interpreter (Python) and compiled (C++).
 | Strings | 10 | 10 | 10 | 10 |
 | Words | 4 | 4 | 4 | 4 |
 | Program control | 13 | 13 | 12 | 13 |
-| Communication | 10 | 10 | 0 | 10 |
+| Communication | 10 | 10 | 10 | 10 |
 | Date and time | 8 | 8 | 5 | 8 |
 | Extended: hardware, files, diagnostics | 0 | 0 | 0 | 21 |
-| **All** | **118** | **118** | **98** | **139** |
+| **All** | **118** | **118** | **108** | **139** |
 
 ## Runs here, not compared with a CPU
 
@@ -34,7 +34,6 @@ Each row is a small program run in the interpreter (Python) and compiled (C++).
 | not in the PLC program yet: it could be | `"DB".%DBX .%DBB .%DBW .%DBD` |
 | the program reaches a data block by its number, which TIA gives | `%DB1.DBW0 (by block number)`, `POKE`, `POKE_BLK` |
 | no value to compare | `STP` |
-| needs a partner | `TCON, TDISCON`, `TSEND, TRCV`, `TSEND_C`, `TRCV_C`, `PUT`, `GET`, `MB_CLIENT`, `MB_SERVER`, `TUSEND`, `TURCV` |
 
 ## Missing, by priority
 
@@ -210,16 +209,16 @@ P1: common in programs, needs no hardware. P2: less common. P3: needs hardware.
 
 | Instruction or feature | Python | C++ | PLCSIM | Priority | Checked value | Note |
 |---|---|---|---|---|---|---|
-| `TCON, TDISCON` | yes | yes |  |  |  | exchange with a loopback partner: tests/test_cpp.py |
-| `TSEND, TRCV` | yes | yes |  |  |  | the same |
-| `TSEND_C` | yes | yes |  |  |  | exchange with a loopback partner: tests/test_compact_putget.py |
-| `TRCV_C` | yes | yes |  |  |  | exchange with a loopback partner: tests/test_compact_putget.py |
-| `PUT` | yes | yes |  |  |  | against snap7's S7 server: tests/test_compact_putget.py |
-| `GET` | yes | yes |  |  |  | against snap7's S7 server: tests/test_compact_putget.py |
-| `MB_CLIENT` | yes | yes |  |  |  | against pymodbus: verify.py |
-| `MB_SERVER` | yes | yes |  |  |  | against pymodbus: verify.py |
-| `TUSEND` | yes | yes |  |  |  | datagrams from and to a loopback partner: tests/test_extended.py |
-| `TURCV` | yes | yes |  |  |  | datagrams from and to a loopback partner: tests/test_extended.py |
+| `TCON, TDISCON` | yes | yes | yes |  |  | exchange with a loopback partner: tests/test_cpp.py |
+| `TSEND, TRCV` | yes | yes | yes |  |  | the same |
+| `TSEND_C` | yes | yes | yes |  |  | exchange with a loopback partner: tests/test_compact_putget.py |
+| `TRCV_C` | yes | yes | yes |  |  | exchange with a loopback partner: tests/test_compact_putget.py |
+| `PUT` | yes | yes | yes |  |  | against snap7's S7 server: tests/test_compact_putget.py |
+| `GET` | yes | yes | yes |  |  | against snap7's S7 server: tests/test_compact_putget.py |
+| `MB_CLIENT` | yes | yes | yes |  |  | against pymodbus: verify.py |
+| `MB_SERVER` | yes | yes | yes |  |  | against pymodbus: verify.py |
+| `TUSEND` | yes | yes | yes |  |  | datagrams from and to a loopback partner: tests/test_extended.py |
+| `TURCV` | yes | yes | yes |  |  | datagrams from and to a loopback partner: tests/test_extended.py |
 
 ## Date and time
 

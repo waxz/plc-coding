@@ -29,6 +29,7 @@ const compareView = require("./compare");
 const mergeView = require("./merge");
 let merging;  // the diffs and merges of the comparison, once the extension runs
 const reports = require("./report");
+const settingsPage = require("./settings");
 const online = require("./online");
 const ladder = require("./ladder");
 const monitor = require("./monitor");
@@ -332,7 +333,9 @@ async function settingsJob(context, title, args, after) {
     progress => bridge([...args, ...root, ...device, "--project", projectFile], message => progress.report({ message }))));
   if (!result) return;
   for (const found of result.findings || []) output.appendLine(`${found.severity}: ${found.message}`);
-  if (result.unchanged) return vscode.window.showInformationMessage("Nothing changed in the hardware file since the pull.");
+  if (result.unchanged) return vscode.window.showInformationMessage(result.partner
+    ? `${result.plc} has the S7 connection ${result.id} to ${result.partner} already. PUT and GET use it after a hardware download.`
+    : "Nothing changed in the hardware file since the pull.");
   if (!result.saved) {
     const why = (result.findings || []).filter(f => f.severity === "error").map(f => f.message).join("; ").slice(0, 400);
     const failed = `Not saved: the hardware does not compile (${result.errors} error(s)). ${why}`;
@@ -350,13 +353,56 @@ async function enableSetting(context, what) {
   const putget = what === "putget";
   const detail = putget
     ? "PUT/GET lets anyone who reaches the PLC on the network read and write its data over S7, without a login. "
-      + "Needed for S7 monitoring of absolute addresses; OPC UA does not need it."
+      + "Needed for S7 monitoring of absolute addresses; OPC UA does not need it.\n\n"
+      + "For PUT and GET instructions in this PLC's own program it is not enough: use Add S7 Connection for PUT/GET."
     : "Switches on the PLC's OPC UA server (symbolic access for the watch table and test scripts) and chooses the "
       + "runtime licence the hardware compile asks for (SIMATIC OPC UA S7-1500 small). Guest access, unsecured.";
   const go = putget ? "Enable PUT/GET" : "Enable OPC UA server";
   if (await vscode.window.showWarningMessage(`${go} in the TIA project?`, { modal: true, detail: detail
     + "\n\nThe project is changed and saved (after a backup) only if the hardware then compiles; nothing is downloaded." }, go) !== go) return;
   return settingsJob(context, go, ["enable", what]);
+}
+
+// What PUT and GET in the PLC's own program need; enableSetting("putget") is for others that access this PLC.
+async function addConnection(context) {
+  const ip = text => /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(text.trim());
+  const partner = await vscode.window.showInputBox({ title: "S7 connection for PUT/GET (1/2): the partner's IP address",
+    prompt: "The PLC or PC that this PLC reads from and writes to", placeHolder: "192.168.0.10", ignoreFocusOut: true,
+    validateInput: text => ip(text) ? undefined : "an IPv4 address, such as 192.168.0.10" });
+  if (!partner) return;
+  const id = await vscode.window.showInputBox({ title: "S7 connection for PUT/GET (2/2): the connection's ID",
+    prompt: "The same as at ID of PUT and GET: 100 is W#16#100", value: "100", ignoreFocusOut: true,
+    validateInput: text => /^((W#)?16#)?(?!0+$)[0-9A-F]{1,3}$/i.test(text.trim()) ? undefined : "hexadecimal, 1 to FFF" });
+  if (!id) return;
+  const go = "Add S7 connection";
+  if (await vscode.window.showWarningMessage(`Add an S7 connection to ${partner.trim()} in the TIA project?`, { modal: true, detail:
+    `PUT and GET in the PLC's program use it with the ID W#16#${id.trim().replace(/^.*#/, "").toUpperCase()}. This PLC opens the connection; `
+    + "it has no login and is not encrypted. If the partner is an S7-1200 or S7-1500, PUT/GET must be enabled there."
+    + "\n\nThe project is changed and saved (after a backup) only if the hardware then compiles; nothing is downloaded." }, go) !== go) return;
+  return settingsJob(context, go, ["connection", partner.trim(), "--id", id.trim()]);
+}
+
+// The page with the switches, the S7 connections and all other settings (settings.js)
+function settingsPanel(context) {
+  const root = () => projectFiles.folder() ? ["--root", projectFiles.folder()] : [];
+  const job = (title, args) => vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title },
+    progress => bridge(args, message => progress.report({ message })));
+  return settingsPage.show(context, {
+    project: () => chooseProject(context),
+    read: async file => {
+      const read = await forPlc(device => job("Read the PLC's settings", ["settings-read", ...device, ...root(), "--project", file]));
+      if (read) return read;
+      throw new Error("no PLC was chosen");
+    },
+    // --device is the PLC as it was read, named as TIA does: the chosen one may be another by now
+    save: async (file, plc, changes, links) => {
+      const result = await job("Save the PLC's settings", ["settings-save", "--device", plc, "--project", file, "--changes", JSON.stringify({ changes, links })]);
+      for (const found of result.findings || []) output.appendLine(`${found.severity}: ${found.message}`);
+      return result;
+    },
+    own: currentPlc,
+    download: plc => vscode.commands.executeCommand("tiaScl.download", "hardware", ...plc ? [plc] : [])
+  }, run => failures.guard("settingsPanel", run));
 }
 
 async function pullSettings(context) {
@@ -424,7 +470,7 @@ async function chooseProject(context, ask = false) {
 
 // Runs check or compile and returns what the bridge found.
 // these start TIA Portal: the server runs them, on one session with the viewer
-const TIA_JOBS = new Set(["settings-pull", "settings-push", "enable", "check", "compile", "compare", "pull", "push", "download", "upload", "plcdiff", "config", "build"]);
+const TIA_JOBS = new Set(["settings-pull", "settings-push", "settings-read", "settings-save", "enable", "connection", "check", "compile", "compare", "pull", "push", "download", "upload", "plcdiff", "config", "build"]);
 function bridge(args, report, input) {  // input: one line for its standard input
   if (TIA_JOBS.has(args[0])) return viewer.job(start, output, args, report).then(projectFiles.respell);
   return new Promise((resolve, reject) => {
@@ -1346,10 +1392,10 @@ function views(context) {
     plcDownloadHardware: chosen => vscode.commands.executeCommand("tiaScl.download", "hardware", chosen),
     plcDownloadFirst: chosen => vscode.commands.executeCommand("tiaScl.download", "first", chosen)
   })) command(`tiaScl.${name}`, async node => run(node?.plc));  // download and deploy choose for themselves
-  const OFFLINE = new Set(["plcCompare", "plcCompile", "plcPullSettings", "plcPushSettings", "plcPutGet", "plcOpcUa"]);  // the project only
-  for (const [name, target] of Object.entries({ plcCompare: "compare", plcCompareOnline: "comparePlc",
+  const OFFLINE = new Set(["plcSettings", "plcCompare", "plcCompile", "plcPullSettings", "plcPushSettings", "plcPutGet", "plcS7Connection", "plcOpcUa"]);  // the project only
+  for (const [name, target] of Object.entries({ plcSettings: "settingsPanel", plcCompare: "compare", plcCompareOnline: "comparePlc",
     plcCompile: "compileProject", plcPullSettings: "pullSettings", plcPushSettings: "pushSettings",
-    plcPutGet: "enablePutGet", plcOpcUa: "enableOpcUa", plcTarget: "" })) {
+    plcPutGet: "enablePutGet", plcS7Connection: "addS7Connection", plcOpcUa: "enableOpcUa", plcTarget: "" })) {
     command(`tiaScl.${name}`, async node => {
       if (await selectPlc(node, !OFFLINE.has(name)) && target) return vscode.commands.executeCommand(`tiaScl.${target}`);
     });
@@ -1926,6 +1972,8 @@ function activate(context) {
     failures.command("tiaScl.selectProject", () => chooseProject(context, true)),
     failures.command("tiaScl.setBridge", setBridge),
     failures.command("tiaScl.enablePutGet", () => enableSetting(context, "putget")),
+    failures.command("tiaScl.settingsPanel", () => settingsPanel(context)),
+    failures.command("tiaScl.addS7Connection", () => addConnection(context)),
     failures.command("tiaScl.enableOpcUa", () => enableSetting(context, "opcua")),
     failures.command("tiaScl.pullSettings", () => pullSettings(context)),
     // from the Explorer, the side bar or an editor: a ladder block's drawing or an SCL source, with its values on or off

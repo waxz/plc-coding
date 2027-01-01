@@ -6,19 +6,21 @@ MB_CLIENT: while REQ is TRUE and no job runs, one starts. MB_DATA_ADDR: 1.. coil
 registers, 40001.. or 400001.. holding registers. MB_MODE 0 reads, 1 writes (one value: function 5 or 6), 2 writes
 with 15 or 16.
 
-STATUS: 7000 nothing to do, 7001 connecting, 7002 waiting for the partner, 8380 + the Modbus exception code,
-80C8 no answer within 2 s, 8188 / 8189 / 818A a bad mode, address or length. Not compared with a CPU.
+STATUS: 7000 nothing to do, 7001 connecting, 7002 waiting for the partner, 80C5 the partner refuses or has closed,
+8381 / 8383 / 8382 the Modbus exceptions 1, 2 and 3, 8384 any other and a wrong coil value: these as a CPU 1511-1 PN in PLCSIM
+Advanced gave them (partner.py). Not compared: 80C8 no connection within 10 s or no answer within 2 s, 8188 / 8189 / 818A a bad mode, address or length.
 """
 import struct
 import time
 
 from . import Block, Registry
-from .communication import BAD_PARAMETER, NOT_CONNECTED, UDP, VARIANT, Connection
+from .communication import BAD_PARAMETER, BY_PARTNER, UDP, VARIANT, Connection
 from .remote import _bytes_of
 from ..values import Struct, Unsupported
 
 NO_ANSWER, BAD_MODE, BAD_ADDRESS, BAD_LENGTH = 0x80C8, 0x8188, 0x8189, 0x818A
-TIMEOUT_S = 2.0
+EXCEPTIONS, OTHER_EXCEPTION = {1: 0x8381, 2: 0x8383, 3: 0x8382}, 0x8384
+TIMEOUT_S, CONNECT_S = 2.0, 10.0  # for an answer, and for the connection before it
 BITS, INPUT_WORDS = 8192, 512
 READS = {"coil": 1, "input": 2, "holding": 3, "register": 4}
 MOST = {1: 2000, 2: 2000, 3: 125, 4: 125, 5: 1, 6: 1, 15: 1968, 16: 123}  # values in one request
@@ -105,10 +107,9 @@ class MB_SERVER(_Modbus):
             state.set("STATUS", 0x7001)
             return
         new = found.receive(max(1, 1024 - len(found.rx)))
-        if new is None:
+        if new is None:  # the client has left: said once, and the block listens again
             self.drop(state)
-            state.set("STATUS", 0x7001)
-            return
+            return self.end(state, BY_PARTNER)
         found.rx += new
         if len(found.rx) < 8:
             state.set("STATUS", 0x7002)
@@ -129,9 +130,9 @@ class MB_SERVER(_Modbus):
             found.send(struct.pack(">HHHB", transaction, 0, len(answer) + 1, unit) + answer)
         except OSError:
             self.drop(state)
-            return self.end(state, NOT_CONNECTED)
-        if code:
-            return self.end(state, 0x8380 + code)
+            return self.end(state, BY_PARTNER)
+        if code:  # a coil that is neither 0 nor FF00 is a wrong value, not a wrong length
+            return self.end(state, OTHER_EXCEPTION if request[0] == 5 and code == 3 else EXCEPTIONS[code])
         state.set("NDR" if request[0] in (5, 6, 15, 16) else "DR", True)
         state.set("STATUS", 0)
 
@@ -213,6 +214,8 @@ class MB_CLIENT(_Modbus):
         found = self.connection(cpu, state)
         if found is None:
             return self.fail(state, BAD_PARAMETER)
+        if found.state == "down":
+            return self.fail(state, found.status)
         if time.monotonic() > job["until"]:
             return self.fail(state, NO_ANSWER)
         if found.state != "up":
@@ -224,11 +227,11 @@ class MB_CLIENT(_Modbus):
             try:
                 found.send(job["request"])
             except OSError:
-                return self.fail(state, NOT_CONNECTED)
-            job["sent"] = True
+                return self.fail(state, BY_PARTNER)
+            job["sent"], job["until"] = True, time.monotonic() + TIMEOUT_S
         new = found.receive(max(1, 1024 - len(found.rx)))
         if new is None:
-            return self.fail(state, NOT_CONNECTED)
+            return self.fail(state, BY_PARTNER)
         found.rx += new
         if len(found.rx) < 9 or len(found.rx) < 6 + struct.unpack(">H", found.rx[4:6])[0]:
             state.set("BUSY", True)
@@ -242,7 +245,7 @@ class MB_CLIENT(_Modbus):
             return self.fail(state, 0x8380)
         if answer[0] & 0x80:
             state.job = None
-            return self.end(state, 0x8380 + answer[1])
+            return self.end(state, EXCEPTIONS.get(answer[1], OTHER_EXCEPTION))
         if job["function"] <= 4:
             count = job["count"]
             wanted = (count + 7) // 8 if job["function"] <= 2 else 2 * count
@@ -290,7 +293,7 @@ class MB_CLIENT(_Modbus):
         state.transaction = (getattr(state, "transaction", 0) + 1) & 0xFFFF
         request = struct.pack(">HHHB", state.transaction, 0, len(pdu) + 1, 1) + pdu
         return {"request": request, "function": function, "count": count, "sent": False,
-                "until": time.monotonic() + TIMEOUT_S}, None
+                "until": time.monotonic() + CONNECT_S}, None
 
     def fail(self, state, status):
         state.job = None

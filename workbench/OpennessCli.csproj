@@ -8,6 +8,8 @@
     <AssemblyName>tia.core</AssemblyName>
     <RootNamespace>OpennessCli</RootNamespace>
     <TiaVersion Condition="'$(TiaVersion)' == ''">21</TiaVersion>
+    <!-- Openness can make connections since V21 -->
+    <DefineConstants Condition="$(TiaVersion) &gt;= 21">$(DefineConstants);CONNECTIONS</DefineConstants>
     <TiaLocation Condition="'$(TiaLocation)' == ''">$([MSBuild]::GetRegistryValueFromView('HKEY_LOCAL_MACHINE\SOFTWARE\Siemens\Automation\_InstalledSW\TIAP$(TiaVersion)\Global', 'Path', '', RegistryView.Registry64))</TiaLocation>
     <TiaApi Condition="'$(TiaApi)' == ''">$(TiaLocation)\PublicAPI\V$(TiaVersion)\net48</TiaApi>
   </PropertyGroup>

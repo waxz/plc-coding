@@ -4,13 +4,16 @@ using System.Linq;
 using Siemens.Engineering;
 using Siemens.Engineering.HW;
 using Siemens.Engineering.HW.Features;
+#if CONNECTIONS
+using Siemens.Engineering.HW.CommunicationConnections;
+#endif
 
 namespace OpennessCli
 {
     /// <summary>The PROFINET connections between PLCs: subnets, IO systems, I-devices and their transfer areas.</summary>
     internal static class NetworkCommands
     {
-        private const string Usage = "network list|devices|subnet|iosystem|connect|area|start";
+        private const string Usage = "network list|devices|connections|subnet|iosystem|connect|area|start|s7";
 
         public static int Network(Session session, Args args)
         {
@@ -18,6 +21,8 @@ namespace OpennessCli
             {
                 case "list": return List(session);
                 case "devices": return Devices(session);
+                case "connections": return Connections(session);
+                case "s7": return S7(session, args);
                 case "start":
                 {
                     // network start <device> <n> <address>: the n-th of the addresses 'network devices' tells
@@ -116,6 +121,80 @@ namespace OpennessCli
             foreach (var i in found) Console.WriteLine($"{i.name} {i.@interface}  {i.subnet}  {i.addresses.Count} address(es)");
             return 0;
         }
+
+#if CONNECTIONS
+        private static IEnumerable<S7Connection> S7Of(Plc plc) =>
+            plc.Cpu.GetService<CommunicationManagement>()?.Connections.OfType<S7Connection>() ?? Enumerable.Empty<S7Connection>();
+
+        private static object Describe(string plc, S7Connection one) => new
+        {
+            plc, id = one.LocalConnectionId, name = one.LocalConnectionName, partner = one.PartnerAddress,
+            rack = one.PartnerRack, slot = one.PartnerSlot, active = one.LocalActiveEstablishment, valid = one.IsValid,
+            unspecified = one.PartnerTarget == null
+        };
+
+        /// <summary>100, 16#100 and W#16#100 are the same ID.</summary>
+        private static int Id(string text)
+        {
+            var digits = (text ?? "").Substring((text ?? "").LastIndexOf('#') + 1);
+            return int.TryParse(digits, System.Globalization.NumberStyles.AllowHexSpecifier,
+                System.Globalization.CultureInfo.InvariantCulture, out var id) ? id : -1;
+        }
+
+        private static int Connections(Session session)
+        {
+            var found = Plc.Known(session.Project).SelectMany(p => S7Of(p).Select(c => Describe(p.Name, c))).ToList();
+            foreach (var one in found) Console.WriteLine(one);
+            Console.Error.WriteLine($"{found.Count} S7 connection(s)");
+            Reply.Data = found;
+            return 0;
+        }
+
+        /// <summary>network s7 plc[/n] address [id] [rack slot]: what this PLC's own PUT and GET need.</summary>
+        private static int S7(Session session, Args args)
+        {
+            var at = Of(session, args.Need(2, "PLC, or PLC/interface number"));
+            var address = args.Need(3, "the partner's IP address");
+            if (!System.Net.IPAddress.TryParse(address, out var ip) || ip.ToString() != address || address.Contains(":"))
+                throw new UsageException($"'{address}' is no IPv4 address");
+            var id = Id(args[4] ?? "100");
+            if (id < 1 || id > 0xFFF) throw new UsageException($"'{args[4]}' is no connection ID: hexadecimal, 1 to FFF");
+            var rack = Number(args[5] ?? "0");
+            var slot = Number(args[6] ?? "1");
+            var plc = Plc.Known(session.Project).FirstOrDefault(p => p.Name == at.Plc)
+                      ?? throw new InvalidOperationException($"{at.Plc} is no PLC");
+            if (S7Of(plc).Any(c => Id(c.LocalConnectionId) == id))
+                throw new InvalidOperationException($"{plc.Name} has an S7 connection with the ID 16#{id:X} already");
+            var service = plc.Cpu.GetService<CommunicationManagement>()
+                          ?? throw new InvalidOperationException($"{plc.Name} offers no connections");
+            // no partner: "unspecified" in TIA Portal, so its address has to be told
+            var made = service.Connections.Create<S7Connection>(at.Network.Nodes.First(), null, null) as S7Connection
+                       ?? throw new InvalidOperationException("TIA Portal made no S7 connection");
+            try
+            {
+                made.LocalConnectionId = id.ToString("X");
+                made.LocalActiveEstablishment = true;
+                made.PartnerAddress = address;
+                made.PartnerRack = rack;
+                made.PartnerSlot = slot;
+                if (Id(made.LocalConnectionId) != id || made.PartnerAddress != address)
+                    throw new InvalidOperationException($"TIA Portal took the ID {made.LocalConnectionId} and the partner {made.PartnerAddress} instead");
+            }
+            catch
+            {
+                made.Delete();
+                throw;
+            }
+            session.Changed();
+            Reply.Data = Describe(plc.Name, made);
+            Console.WriteLine($"{plc.Name}: S7 connection {made.LocalConnectionName}, ID 16#{id:X}, to {address}");
+            return 0;
+        }
+#else
+        private static int Connections(Session session) => throw new InvalidOperationException("Openness has connections since TIA Portal V21");
+
+        private static int S7(Session session, Args args) => Connections(session);
+#endif
 
         /// <summary>A station's inputs and outputs, always in the same order.</summary>
         private static IEnumerable<KeyValuePair<string, Address>> Places(Device station) =>

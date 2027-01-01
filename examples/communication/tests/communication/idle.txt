@@ -1,0 +1,6 @@
+# The exchanges need a partner: softplc/partner.py runs them, here and with a PLC. Without one: switched off, nothing opens.
+set "Partner".run = FALSE
+wait 3
+expect "ActiveTcp_DB".step == 0
+expect "ActiveTcp_DB".bad == 0
+expect "ModbusServer_DB".status == 0

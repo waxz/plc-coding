@@ -1,0 +1,19 @@
+DATA_BLOCK "Partner"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+NON_RETAIN
+   VAR 
+      address : Array[0..3] of Byte;   // the PC that runs softplc/partner.py
+      run : Bool;
+   END_VAR
+
+
+BEGIN
+   address[0] := 16#00C0;
+   address[1] := 16#00A8;
+   address[2] := 16#000A;
+   address[3] := 16#000B;
+   run := TRUE;
+
+END_DATA_BLOCK
+

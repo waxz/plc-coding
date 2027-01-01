@@ -377,7 +377,7 @@ def report(python, native):
              "**yes** means it ran, the value in the last column (where one is given) came out, and C++ gave the same values as Python.",
              *([f"**PLCSIM**: yes means TIA Portal {measured()['tia']} compiled the row's program and {measured()['cpu']} gave "
                 f"the same value (measured {measured()['date']}, `verify.py --against`). Empty means it was **not** compared with a CPU: the "
-                "expected value is then our reading of Siemens' documentation."] if measured() else
+                "expected value is then our reading of Siemens' documentation. For the communication rows it means that the exchange with a PC came right: `partner.py --against`."] if measured() else
                ["It does **not** mean a CPU does the same: nothing here was compared with PLCSIM or a PLC."]), ""]
     totals = []
     for group in dict.fromkeys(found["group"] for found in ROWS):
@@ -390,7 +390,7 @@ def report(python, native):
     open_ = [(f"`{found['what']}`".replace("|", "\\|"), "the row was changed since" if on_plcsim(found) else "not in the PLC program yet: it could be" if found["what"].startswith('"DB".%')
               else "the program reaches a data block by its number, which TIA gives"
               if "16#84" in found["body"] or "%DB" in found["body"] else "it would change the CPU: its clock, its time zone or its load memory" if "not in the PLC program" in found["note"]
-              else "needs a partner" if found["group"] == "Communication" else "in the PLC program, not measured yet" if found["expect"] else "no value to compare")
+              else "needs an S7 connection in the TIA project: examples/communication" if found["group"] == "Communication" else "in the PLC program, not measured yet" if found["expect"] else "no value to compare")
              for n, found in enumerate(ROWS) if found["body"] is not None and python[n][0] and on_plcsim(found) != "yes"]
     if measured() and open_:
         why = {}

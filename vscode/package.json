@@ -335,6 +335,18 @@
         "icon": "$(unlock)"
       },
       {
+        "command": "tiaScl.settingsPanel",
+        "title": "PLC Settings: PUT/GET, OPC UA, S7 Connections…",
+        "category": "PLC Proof",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "tiaScl.addS7Connection",
+        "title": "Add S7 Connection for PUT/GET to the TIA Project…",
+        "category": "PLC Proof",
+        "icon": "$(plug)"
+      },
+      {
         "command": "tiaScl.enableOpcUa",
         "title": "Enable OPC UA Server in the TIA Project…",
         "category": "PLC Proof",
@@ -602,6 +614,17 @@
       {
         "command": "tiaScl.plcPutGet",
         "title": "Enable PUT/GET",
+        "category": "PLC Proof"
+      },
+      {
+        "command": "tiaScl.plcSettings",
+        "title": "PLC Settings: PUT/GET, OPC UA…",
+        "category": "PLC Proof",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "tiaScl.plcS7Connection",
+        "title": "Add S7 Connection for PUT/GET…",
         "category": "PLC Proof"
       },
       {
@@ -1083,9 +1106,14 @@
           "group": "4_settings@3"
         },
         {
-          "command": "tiaScl.plcOpcUa",
+          "command": "tiaScl.plcS7Connection",
           "when": "view == tiaScl.main && viewItem == tiaPlc",
           "group": "4_settings@4"
+        },
+        {
+          "command": "tiaScl.plcOpcUa",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "4_settings@5"
         },
         {
           "command": "tiaScl.plcTarget",
@@ -1171,6 +1199,16 @@
           "command": "tiaScl.plcDeploy",
           "when": "view == tiaScl.main && viewItem == tiaPlc",
           "group": "inline@4"
+        },
+        {
+          "command": "tiaScl.plcSettings",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "inline@3"
+        },
+        {
+          "command": "tiaScl.plcSettings",
+          "when": "view == tiaScl.main && viewItem == tiaPlc",
+          "group": "4_settings@0"
         },
         {
           "command": "tiaScl.plcVerify",
@@ -1592,6 +1630,14 @@
         },
         {
           "command": "tiaScl.plcPutGet",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.plcSettings",
+          "when": "false"
+        },
+        {
+          "command": "tiaScl.plcS7Connection",
           "when": "false"
         },
         {

@@ -1,0 +1,9 @@
+DATA_BLOCK "PassiveTcp_DB"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+"PassiveTcp"
+
+BEGIN
+
+END_DATA_BLOCK
+

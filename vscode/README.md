@@ -181,7 +181,7 @@ Five panels, each with a colour of its own, in the order the work goes. Each say
 
 **Working folder:** the first row. It is the folder open in the editor, unless you choose another; everything works on it. Right-click it for the **source folder** (`tia-source` unless changed): changing it **moves** an existing folder with its pull record.
 
-**A PLC's node** (Project) is where you say which sources go to which PLC. Its first row is **Monitor**: this PLC's watch tables and trends, with its ladder blocks below. A right-click has Deploy, **Download to device** (software changes, all software, hardware and software, or a **First load** that erases a new or empty PLC before it loads everything), Pull, Compile, settings, PUT/GET, OPC UA and **Set as Online Target**. Every download asks first.
+**A PLC's node** (Project) is where you say which sources go to which PLC. Its first row is **Monitor**: this PLC's watch tables and trends, with its ladder blocks below. A right-click has Deploy, **Download to device** (software changes, all software, hardware and software, or a **First load** that erases a new or empty PLC before it loads everything), Pull, Compile, settings, PUT/GET, an S7 connection, OPC UA and **Set as Online Target**. Every download asks first.
 
 **Make, rename and delete** (right-click a row):
 
@@ -705,7 +705,9 @@ Through the bridge, every button works on the PC:
 - **Confirmations:** when a download or write to a real PLC waits for a person, and the bridge allows answers from the editor (`-RemoteApproval totp` or `open`), the extension shows the same details as the PC's window, on a page. In `totp` mode it has a field for the 6-digit code from your authenticator app. The bridge sends it only to the editor window that asked. Other windows don't get it, nor do older versions of the extension; a script's is shown in all windows that use the token. The TIA PC's screen always shows it. An editor where nobody is logged in to PLC Proof asks nothing. It names your PLC Proof account and the role of the bridge's token.
 
 **PLC settings in the project** (right-click the PLC's node, or the project under **TIA Portal**):
+- **PLC Settings** (the button in the TIA Portal panel, or the gear at a PLC under Project): one page with PUT/GET, the OPC UA server, the S7 connections, and every other setting TIA lists for the PLC's station, with a search. Change what you need, then **Save to the TIA project…**: it shows the list and asks, makes a backup, and saves all of it only when the hardware compiles. It shows the project's settings, not the running PLC's; that one has them after a hardware download.
 - **Enable PUT/GET** and **Enable OPC UA server:** one click each, after a dialog that says what it means. PUT/GET lets anyone on the network read and write the PLC over S7 without a login. OPC UA also chooses the runtime licence the hardware compile asks for.
+- **Add S7 connection for PUT/GET:** for `PUT` and `GET` in the PLC's **own** program, which **Enable PUT/GET** doesn't help: that one lets others access this PLC. It asks for the partner's IP address and the connection's ID (`100` is `W#16#100`, as at `ID` of the instructions), makes a connection to an unspecified partner (rack 0, slot 1), puts the PLC's interface into a subnet of its own if it is in none (TIA needs one for the connection), compiles the hardware and saves only without errors. TIA Portal V21 and a current `tia.exe` are needed. The PLC has it after a hardware download.
 - **Pull project settings:** writes every writable setting of the PLC's station to `hardware/<station>.json`.
 - **Push project settings:** applies only what you changed there.
 

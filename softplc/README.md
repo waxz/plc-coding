@@ -167,7 +167,7 @@ Main.scl:5:1: warning: "D".u is a USInt (0..255): 300 does not fit [overflow; cy
   `softplc.json` can set any OB.
 - **Time:** a simulated clock that advances by the cycle time, 10 ms by default. In `serve`, the wall clock.
 - **Faults** put the CPU in STOP with the reason, as on a CPU without an error OB: division by zero, an index out of range, a loop that never ends, calls nested too deep. Each fault is a report too, with or without the sanitizer: block, file, line, and the calls that led there (the C++ program says block and line).
-- **Refusals:** an instruction, data type or LAD part the runner doesn't model stops the run and names it. Nothing is guessed. Today that includes `TUSEND`/`TURCV`, Modbus RTU, `REF` of a tag, `DATE_AND_TIME`, an `LT#`, `LTOD#` or `LDT#` literal with less than a millisecond, STL blocks, and SCL that the parser skipped.
+- **Refusals:** an instruction, data type or LAD part the runner doesn't model stops the run and names it. Nothing is guessed. Today that includes Modbus RTU, `REF` of a tag, `DATE_AND_TIME`, an `LT#`, `LTOD#` or `LDT#` literal with less than a millisecond, STL blocks, and SCL that the parser skipped.
 
 ## SCL: grammar, reserved words, instructions
 
@@ -241,7 +241,7 @@ A variable's bytes in S7's standard layout (`softplc/memory.py`), big-endian, th
 
 ## Communication and serialization
 
-- **TCP:** `TCON`, `TSEND`, `TRCV` (ad hoc or fixed length) and `TDISCON` run on real sockets of this machine, with `TCON_IP_v4`. A program that uses them makes the CPU follow the wall clock, so a partner on the network sees real cycle times. An active TCON keeps trying while BUSY, as on an S7-1500. A partner that closes gives STATUS 16#80A1.
+- **TCP:** `TCON`, `TSEND`, `TRCV` (ad hoc or fixed length) and `TDISCON` run on real sockets of this machine, with `TCON_IP_v4`. A program that uses them makes the CPU follow the wall clock, so a partner on the network sees real cycle times. Where nobody listens, an active TCON ends with the error 16#80C5, and the program has to start it again; a partner that closes gives 16#80C5 too. Both as a CPU 1511-1 PN in PLCSIM Advanced did. That CPU closed its own connections with a reset, which softplc does as a normal close.
 - **`TSEND_C` / `TRCV_C`:** the connection of `CONNECT` is open while `CONT` is TRUE and closed when it is not; the two share it when their `TCON_IP_v4` has the same `ID`. STATUS: 7000 closed, 7001 opening, 7002 waiting for data, 7004 open and idle. After an error the connection is closed and opened again at the next call with `CONT`. The STATUS sequence hasn't been compared with a CPU.
 - **`PUT` / `GET`:** see below.
 - **`Serialize` / `Deserialize`:** S7's standard memory layout (`softplc/layout.py`): Bools packed, 16-bit and longer types on even bytes, structs and arrays padded to even, `String[n]` with its two length bytes. The layout agrees with a hand-written one (the TcpFrame demo telegram). A CPU's own output hasn't been compared yet.
@@ -275,13 +275,16 @@ In TIA Portal the `ID` belongs to an S7 connection of the hardware configuration
 
 - **`MB_SERVER`**, one request each call: coils (functions 1, 5, 15) are %Q0.0..%Q1023.7, discrete inputs (2) %I, input registers (4) %IW0..%IW1022, holding registers (3, 6, 16) the words of `MB_HOLD_REG`. `NDR`: a client wrote; `DR`: a client read. One client at a time. `LocalPort` of the `TCON_IP_v4` is the port (502 needs root on Ubuntu).
 - **`MB_CLIENT`**: while `REQ` is TRUE and no job runs, one starts. `MB_DATA_ADDR` 1.. coils, 10001.. discrete inputs, 30001.. input registers, 40001.. or 400001.. holding registers; `MB_MODE` 0 reads, 1 writes, 2 writes with function 15 or 16. Unit ID 1.
-- STATUS: 16#8380 + the Modbus exception code, 16#80C8 no answer within 2 s, 16#8188 / 8189 / 818A a bad mode, address or length. Not compared with a CPU. `MB_HOLD_REG` isn't checked for standard access.
+- STATUS, as a CPU 1511-1 PN in PLCSIM Advanced gave it: 16#8381, 16#8383 and 16#8382 for the Modbus exceptions 1, 2 and 3, 16#8384 for any other and for a wrong coil value, 16#80C5 when the partner refuses or has closed.
+- STATUS, not compared with a CPU: 16#80C8 no connection within 10 s or no answer within 2 s, 16#8188 / 8189 / 818A a bad mode, address or length. `MB_HOLD_REG` isn't checked for standard access.
 
 ## Verified from outside
 
 `python verify.py` serves PLC programs and watches and drives them with Python's protocol libraries: asyncua and snap7 read each instruction's result, by name and by the byte, and pymodbus, snap7's server and plain sockets are the partners of the communication instructions ([verify/Comm.scl](verify/Comm.scl)). Both backends; the result is [VERIFICATION.md](VERIFICATION.md). `build.py` runs it as a test.
 
 **Against a CPU:** [examples/instructions](../examples/instructions/README.md) is the same program as a TIA project. With it on PLCSIM or a spare PLC, `python verify.py --against opc.tcp://<address>:4840` compares each value; it only reads. With `--record`, and when the program's steps ran once only, it notes the rows that are right in `plcsim.json`, and `python coverage_report.py` fills the PLCSIM column from it. A row that is changed later says "changed since".
+
+**Communication against a CPU:** `python partner.py --against opc.tcp://<address>:4840` makes this PC the partner of [examples/communication](../examples/communication/README.md): sockets, snap7 and pymodbus. Without `--against` it does the same with softplc, in both backends.
 
 ## Extending it (PROFINET devices, technology objects, the plant)
 
@@ -330,6 +333,7 @@ The side bar's **softplc (this machine)** section has:
 - `tests/test_s7_and_cpu.py`, `tests/test_cpp.py`, `tests/test_memory.py`: S7, CPU types, the C++ backend, mapped data.
 - `coverage_report.py`: writes `COVERAGE.md`.
 - `tests/test_extended.py`: array data blocks, local errors, `ATH`, `HTA`, the time zone and UDP, in both backends.
+- `tests/test_partner.py`: `partner.py` with softplc, in both backends.
 - `tests/test_instance.py`: instances. `tests/test_softplc.py`: 20 tests (`python -m unittest discover -s tests`).
 - `tests/test_examples.py`: every folder in `../examples` compiles, runs and passes its own scripts.
 - `tests/test_real_programs.py`: what programs pulled from real projects use. `tests/test_sanitizer.py`: each error is caught, correct programs stay silent.

@@ -1,0 +1,17 @@
+ORGANIZATION_BLOCK "Main"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+
+BEGIN
+	   IF "Partner".run THEN
+	       "ActiveTcp_DB"();
+	       "PassiveTcp_DB"();
+	       "CompactSend_DB"();
+	       "CompactReceive_DB"();
+	       "Datagrams_DB"();
+	       "S7Link_DB"();
+	       "ModbusServer_DB"();
+	       "ModbusClient_DB"();
+	   END_IF;
+END_ORGANIZATION_BLOCK
+

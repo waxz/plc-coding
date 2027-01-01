@@ -303,10 +303,14 @@ def against(url, record=False):
         client.disconnect()
 
 
-def noted(rows, cpu="a CPU 1511-1 PN in PLCSIM Advanced", tia="V21"):
+def noted(rows, group=None, cpu="a CPU 1511-1 PN in PLCSIM Advanced", tia="V21"):
+    """group: what partner.py measured. Each of the two scripts leaves what the other one noted."""
+    groups = {found["what"]: found["group"] for found in coverage_report.ROWS}
+    kept = {what: held for what, held in coverage_report.measured().get("rows", {}).items()
+            if (groups.get(what) == "Communication") != (group == "Communication")}
     coverage_report.MEASURED.write_text(json.dumps({
         "date": f"{datetime.date.today():%Y-%m-%d}", "cpu": cpu, "tia": tia,
-        "rows": {found["what"]: coverage_report.fingerprint(found) for _, found in rows}}, indent=1) + "\n", encoding="utf-8", newline="\n")
+        "rows": {**kept, **{found["what"]: coverage_report.fingerprint(found) for _, found in rows}}}, indent=1) + "\n", encoding="utf-8", newline="\n")
     print(f"wrote {coverage_report.MEASURED}: python coverage_report.py takes it into COVERAGE.md")
 
 
@@ -368,8 +372,8 @@ class Echo:
 class ModbusPartner:
     """pymodbus's server, in an event loop of its own thread."""
 
-    def __init__(self):
-        self.port = free_port()
+    def __init__(self, address="127.0.0.1", port=None):
+        self.address, self.port = address, port or free_port()
         self.loop = asyncio.new_event_loop()
         threading.Thread(target=self.loop.run_forever, daemon=True).start()
         self._do(self._start())
@@ -378,7 +382,7 @@ class ModbusPartner:
         def block(values):  # the data store counts from 1
             return ModbusSequentialDataBlock(1, values + [0] * (100 - len(values)))
         device = ModbusDeviceContext(di=block([True, False, True, True]), co=block([]), ir=block([1234, 5678]), hr=block([]))
-        self.server = ModbusTcpServer(ModbusServerContext(devices=device, single=True), address=("127.0.0.1", self.port))
+        self.server = ModbusTcpServer(ModbusServerContext(devices=device, single=True), address=(self.address, self.port))
         await self.server.serve_forever(background=True)
 
     def _do(self, job):
@@ -508,9 +512,9 @@ def verify_modbus_server(plc, port, attempt):
         attempt(name, "function 2: discrete inputs are %I",
                 lambda: client.read_discrete_inputs(0, count=3).bits[:3] == [True, False, True])
         attempt(name, "function 4: input registers are %IW", lambda: client.read_input_registers(1, count=1).registers == [0x1234])
-        attempt(name, "a register beyond MB_HOLD_REG: exception 2, STATUS 16#8382", lambda: (
+        attempt(name, "a register beyond MB_HOLD_REG: exception 2, STATUS 16#8383", lambda: (
             client.read_holding_registers(50, count=1).exception_code == 2
-            and plc.until(lambda: plc.read(f"{db}.lastError") == 0x8382)))
+            and plc.until(lambda: plc.read(f"{db}.lastError") == 0x8383)))
         attempt(name, "NDR and DR counted by the program",
                 lambda: plc.until(lambda: plc.read(f"{db}.writes") == 4 and plc.read(f"{db}.reads") >= 5))
     finally:
@@ -535,7 +539,7 @@ def verify_modbus_client(plc, partner, attempt):
                 lambda: [plc.read(f'"Master".inputs[{n}]') for n in range(4)] == [True, False, True, True])
         attempt(name, "function 4: input registers",
                 lambda: [plc.read(f'"Master".analog[{n}]') for n in range(2)] == [1234, 5678])
-        attempt(name, "an unknown address: STATUS 16#8382", lambda: plc.read('"Master".refused') == 0x8382)
+        attempt(name, "an unknown address: STATUS 16#8383", lambda: plc.read('"Master".refused') == 0x8383)
     finally:
         client.close()
 
@@ -546,7 +550,7 @@ def report(results):
              f"Made by `python verify.py` on {datetime.date.today():%Y-%m-%d}; don't edit by hand.", "",
              "`softplc serve` ran the programs; asyncua, snap7, pymodbus and sockets watched and drove them. This page is about",
              "softplc alone. Which instructions gave the same value on PLCSIM is in [COVERAGE.md](COVERAGE.md); the communication",
-             "checks were not compared with a CPU.", "",
+             "checks are compared with one by partner.py.", "",
              "## Summary", "", "| Backend | Instruction values | Communication checks |", "|---|---|---|"]
     for backend, (values, comm) in results.items():
         lines.append(f"| {backend} | {sum(all(v[3:]) for v in values)} of {len(values)} | {sum(c[2] for c in comm)} of {len(comm)} |")
