@@ -1,0 +1,302 @@
+// The communication instructions, each with a partner that verify.py makes from a Python library:
+//   TCON TSEND TRCV TDISCON   sockets: an echo server, and a client of the passive connection
+//   TSEND_C TRCV_C            sockets: an echo server
+//   PUT GET                   snap7's S7 server (the port is in softplc.json)
+//   MB_SERVER                 pymodbus's client
+//   MB_CLIENT                 pymodbus's server
+// verify.py writes the ports, sets "Cfg".go and watches everything over OPC UA and S7.
+
+DATA_BLOCK "Cfg"
+{ S7_Optimized_Access := 'FALSE' }
+VAR
+    echoPort : UInt;
+    echoPort2 : UInt;
+    listenPort : UInt;
+    modbusPort : UInt;
+    partnerPort : UInt;
+    go : Bool;
+END_VAR
+BEGIN
+END_DATA_BLOCK
+
+DATA_BLOCK "IO"
+{ S7_Optimized_Access := 'FALSE' }
+VAR
+    fromOpcUa : Int;
+    fromS7 : Int;
+    sum : DInt;
+    cycles : DInt;
+END_VAR
+BEGIN
+END_DATA_BLOCK
+
+DATA_BLOCK "Holding"
+{ S7_Optimized_Access := 'FALSE' }
+VAR
+    reg : Array[0..9] of Word;
+END_VAR
+BEGIN
+END_DATA_BLOCK
+
+DATA_BLOCK "Master"
+{ S7_Optimized_Access := 'FALSE' }
+VAR
+    send : Array[0..3] of Word;
+    back : Array[0..3] of Word;
+    coils : Array[0..9] of Bool;
+    coilsBack : Array[0..9] of Bool;
+    inputs : Array[0..7] of Bool;
+    analog : Array[0..1] of Word;
+    step : Int;
+    refused : Word;
+END_VAR
+BEGIN
+END_DATA_BLOCK
+
+DATA_BLOCK "Remote"
+{ S7_Optimized_Access := 'FALSE' }
+VAR
+    send : Array[0..3] of Byte := [16#DE, 16#AD, 16#BE, 16#EF];
+    got : Array[0..3] of Byte;
+    done : Bool;
+    ndr : Bool;
+    status : Word;
+END_VAR
+BEGIN
+END_DATA_BLOCK
+
+FUNCTION_BLOCK "OpenComm"
+VAR
+    active : TCON_IP_v4;
+    passive : TCON_IP_v4;
+    con : TCON;
+    snd : TSEND;
+    rcv : TRCV;
+    dis : TDISCON;
+    conP : TCON;
+    sndP : TSEND;
+    rcvP : TRCV;
+    tx : Array[0..4] of Byte;
+    rx : Array[0..9] of Byte;
+    txP : Array[0..3] of Byte;
+    rxP : Array[0..3] of Byte;
+    send : Bool;
+    up : Bool;
+    reply : Bool;
+    received : UDInt;
+    echoed : Bool;
+    closed : Bool;
+    answered : Int;
+END_VAR
+BEGIN
+    // active: connect, send "hello", read the echo, close
+    #active.ID := 1;
+    #active.ConnectionType := 16#0B;
+    #active.ActiveEstablished := TRUE;
+    #active.RemoteAddress.ADDR[1] := 127;
+    #active.RemoteAddress.ADDR[4] := 1;
+    #active.RemotePort := "Cfg".echoPort;
+    #con(REQ := NOT #echoed, ID := 1, CONNECT := #active);
+    IF #con.DONE THEN
+        #up := TRUE;
+        #send := TRUE;
+    END_IF;
+    #tx[0] := 104; #tx[1] := 101; #tx[2] := 108; #tx[3] := 108; #tx[4] := 111;
+    #snd(REQ := #send, ID := 1, LEN := 5, DATA := #tx);
+    #send := FALSE;
+    #rcv(EN_R := #up AND NOT #echoed, ID := 1, ADHOC := TRUE, DATA := #rx);
+    IF #rcv.NDR THEN
+        #received := #received + #rcv.RCVD_LEN;
+    END_IF;
+    #echoed := #received >= 5;
+    #dis(REQ := #echoed, ID := 1);
+    IF #dis.DONE THEN
+        #closed := TRUE;
+        #up := FALSE;
+    END_IF;
+
+    // passive: listen, answer four bytes with each of them plus one
+    #passive.ID := 2;
+    #passive.ConnectionType := 16#0B;
+    #passive.ActiveEstablished := FALSE;
+    #passive.LocalPort := "Cfg".listenPort;
+    #conP(REQ := TRUE, ID := 2, CONNECT := #passive);
+    #rcvP(EN_R := TRUE, ID := 2, LEN := 4, DATA := #rxP);
+    #reply := #rcvP.NDR;
+    IF #reply THEN
+        #txP[0] := #rxP[0] + 1; #txP[1] := #rxP[1] + 1; #txP[2] := #rxP[2] + 1; #txP[3] := #rxP[3] + 1;
+        #answered := #answered + 1;
+    END_IF;
+    #sndP(REQ := #reply, ID := 2, DATA := #txP);
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK "CompactComm"
+VAR
+    par : TCON_IP_v4;
+    snd : TSEND_C;
+    rcv : TRCV_C;
+    tx : Array[0..4] of Byte;
+    rx : Array[0..9] of Byte;
+    received : UDInt;
+    sent : Int;
+    finished : Bool;
+    closed : Bool;
+END_VAR
+BEGIN
+    #par.ID := 3;
+    #par.ConnectionType := 16#0B;
+    #par.ActiveEstablished := TRUE;
+    #par.RemoteAddress.ADDR[1] := 127;
+    #par.RemoteAddress.ADDR[4] := 1;
+    #par.RemotePort := "Cfg".echoPort2;
+    #tx[0] := 119; #tx[1] := 111; #tx[2] := 114; #tx[3] := 108; #tx[4] := 100;
+    #snd(REQ := TRUE, CONT := NOT #finished, LEN := 5, CONNECT := #par, DATA := #tx);
+    #rcv(EN_R := TRUE, CONT := NOT #finished, ADHOC := TRUE, CONNECT := #par, DATA := #rx);
+    IF #snd.DONE THEN
+        #sent := #sent + 1;
+    END_IF;
+    IF #rcv.DONE THEN
+        #received := #received + #rcv.RCVD_LEN;
+    END_IF;
+    IF #finished AND #snd.STATUS = 16#7000 AND #rcv.STATUS = 16#7000 THEN
+        #closed := TRUE;
+    END_IF;
+    #finished := #received >= 5;
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK "S7Comm"
+VAR
+    put : PUT;
+    get : GET;
+    written : Bool;
+END_VAR
+BEGIN
+    #put(REQ := NOT #written, ID := W#16#100, ADDR_1 := P#DB10.DBX0.0 BYTE 4, SD_1 := "Remote".send);
+    IF #put.DONE THEN
+        #written := TRUE;
+        "Remote".done := TRUE;
+    END_IF;
+    IF #put.ERROR THEN
+        "Remote".status := #put.STATUS;
+    END_IF;
+    #get(REQ := #written AND NOT "Remote".ndr, ID := W#16#100, ADDR_1 := P#DB10.DBX0.0 BYTE 4, RD_1 := "Remote".got);
+    IF #get.NDR THEN
+        "Remote".ndr := TRUE;
+    END_IF;
+    IF #get.ERROR THEN
+        "Remote".status := #get.STATUS;
+    END_IF;
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK "ModbusSlave"
+VAR
+    par : TCON_IP_v4;
+    server : MB_SERVER;
+    writes : Int;
+    reads : Int;
+    errors : Int;
+    lastError : Word;
+END_VAR
+BEGIN
+    #par.ID := 4;
+    #par.ConnectionType := 16#0B;
+    #par.ActiveEstablished := FALSE;
+    #par.LocalPort := "Cfg".modbusPort;
+    #server(DISCONNECT := FALSE, CONNECT := #par, MB_HOLD_REG := "Holding".reg);
+    IF #server.NDR THEN
+        #writes := #writes + 1;
+    END_IF;
+    IF #server.DR THEN
+        #reads := #reads + 1;
+    END_IF;
+    IF #server.ERROR THEN
+        #errors := #errors + 1;
+        #lastError := #server.STATUS;
+    END_IF;
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK "ModbusMaster"
+VAR
+    par : TCON_IP_v4;
+    client : MB_CLIENT;
+    mode : USInt;
+    address : UDInt;
+    len : UInt;
+    finished : Bool;
+END_VAR
+VAR_TEMP
+    run : Bool;
+END_VAR
+BEGIN
+    #par.ID := 5;
+    #par.ConnectionType := 16#0B;
+    #par.ActiveEstablished := TRUE;
+    #par.RemoteAddress.ADDR[1] := 127;
+    #par.RemoteAddress.ADDR[4] := 1;
+    #par.RemotePort := "Cfg".partnerPort;
+    "Master".send[0] := 11; "Master".send[1] := 22; "Master".send[2] := 33; "Master".send[3] := 44;
+    "Master".coils[0] := TRUE; "Master".coils[3] := TRUE; "Master".coils[9] := TRUE;
+    #run := NOT #finished;
+    // one job after the other: the step is its number
+    CASE "Master".step OF
+        0: // four holding registers, function 16
+            #mode := 1; #address := 40001; #len := 4;
+            #client(REQ := #run, DISCONNECT := FALSE, MB_MODE := #mode, MB_DATA_ADDR := #address, MB_DATA_LEN := #len,
+                    CONNECT := #par, MB_DATA_PTR := "Master".send);
+        1: // and back, function 3
+            #mode := 0; #address := 40001; #len := 4;
+            #client(REQ := #run, DISCONNECT := FALSE, MB_MODE := #mode, MB_DATA_ADDR := #address, MB_DATA_LEN := #len,
+                    CONNECT := #par, MB_DATA_PTR := "Master".back);
+        2: // ten coils, function 15
+            #mode := 1; #address := 1; #len := 10;
+            #client(REQ := #run, DISCONNECT := FALSE, MB_MODE := #mode, MB_DATA_ADDR := #address, MB_DATA_LEN := #len,
+                    CONNECT := #par, MB_DATA_PTR := "Master".coils);
+        3: // and back, function 1
+            #mode := 0; #address := 1; #len := 10;
+            #client(REQ := #run, DISCONNECT := FALSE, MB_MODE := #mode, MB_DATA_ADDR := #address, MB_DATA_LEN := #len,
+                    CONNECT := #par, MB_DATA_PTR := "Master".coilsBack);
+        4: // discrete inputs, function 2
+            #mode := 0; #address := 10001; #len := 8;
+            #client(REQ := #run, DISCONNECT := FALSE, MB_MODE := #mode, MB_DATA_ADDR := #address, MB_DATA_LEN := #len,
+                    CONNECT := #par, MB_DATA_PTR := "Master".inputs);
+        5: // input registers, function 4
+            #mode := 0; #address := 30001; #len := 2;
+            #client(REQ := #run, DISCONNECT := FALSE, MB_MODE := #mode, MB_DATA_ADDR := #address, MB_DATA_LEN := #len,
+                    CONNECT := #par, MB_DATA_PTR := "Master".analog);
+        6: // an address the partner does not have: exception 2
+            #mode := 0; #address := 49000; #len := 1;
+            #client(REQ := #run, DISCONNECT := FALSE, MB_MODE := #mode, MB_DATA_ADDR := #address, MB_DATA_LEN := #len,
+                    CONNECT := #par, MB_DATA_PTR := "Master".analog);
+    ELSE
+        #finished := TRUE;
+    END_CASE;
+    IF NOT #finished THEN
+        IF #client.DONE THEN
+            "Master".step := "Master".step + 1;
+        END_IF;
+        IF #client.ERROR THEN
+            "Master".refused := #client.STATUS;
+            "Master".step := "Master".step + 1;
+        END_IF;
+    END_IF;
+END_FUNCTION_BLOCK
+
+DATA_BLOCK "OpenComm_DB" "OpenComm" BEGIN END_DATA_BLOCK
+DATA_BLOCK "CompactComm_DB" "CompactComm" BEGIN END_DATA_BLOCK
+DATA_BLOCK "S7Comm_DB" "S7Comm" BEGIN END_DATA_BLOCK
+DATA_BLOCK "ModbusSlave_DB" "ModbusSlave" BEGIN END_DATA_BLOCK
+DATA_BLOCK "ModbusMaster_DB" "ModbusMaster" BEGIN END_DATA_BLOCK
+
+ORGANIZATION_BLOCK "Main"
+{ S7_Optimized_Access := 'TRUE' }
+BEGIN
+    "IO".sum := INT_TO_DINT("IO".fromOpcUa) + INT_TO_DINT("IO".fromS7);
+    "IO".cycles := "IO".cycles + 1;
+    IF "Cfg".go THEN
+        "OpenComm_DB"();
+        "CompactComm_DB"();
+        "S7Comm_DB"();
+        "ModbusSlave_DB"();
+        "ModbusMaster_DB"();
+    END_IF;
+END_ORGANIZATION_BLOCK

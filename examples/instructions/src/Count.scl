@@ -1,0 +1,12 @@
+FUNCTION "Count" : DInt
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT 
+      data : Array[*] of Byte;
+   END_VAR
+
+
+BEGIN
+	   #Count := UPPER_BOUND(ARR := #data, DIM := 1) - LOWER_BOUND(ARR := #data, DIM := 1) + 1;
+END_FUNCTION
+

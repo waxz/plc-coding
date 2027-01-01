@@ -11,7 +11,8 @@ const ID = "kilocode.kilo-code", AGENT = "plc", SERVER = "tia-scl";
 
 // The tools that need no question. Any other one, a later one too, asks first.
 const FREE = ["project_status", "check_program", "run_tests", "verify", "profile_program", "simulation", "read_values",
-  "write_simulation_value", "show_in_editor", "list_variables", "guide", "code_outline", "find_symbol", "check_file", "read_ladder"];
+  "write_simulation_value", "show_in_editor", "list_variables", "guide", "code_outline", "find_symbol", "check_file", "read_ladder", "compare_with_tia",
+  "deploy", "deploy_status"];  // deploy asks the person itself, with what it will do: one question, not two
 
 // Kilo takes the last rule that matches, so the general ones come first. The rules sit on the agent, which comes after
 // the person's own rules for all agents: in a merged object, those would keep their earlier places.

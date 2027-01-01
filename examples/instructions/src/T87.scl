@@ -1,0 +1,14 @@
+FUNCTION_BLOCK "T87"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      s : WString;
+      c : WChar;
+      n : Int;
+   END_VAR
+
+
+BEGIN
+	   #s := WSTRING#'abc'; #c := WCHAR#'d'; #n := LEN(#s);
+END_FUNCTION_BLOCK
+

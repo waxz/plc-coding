@@ -1,0 +1,13 @@
+FUNCTION_BLOCK "T46"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      a : Array[0..5] of Byte;
+      n : DInt;
+   END_VAR
+
+
+BEGIN
+	   #n := "Count"(data := #a);
+END_FUNCTION_BLOCK
+

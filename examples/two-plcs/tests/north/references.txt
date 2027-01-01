@@ -1,0 +1,12 @@
+# REF_TO, REF(), ^ and NULL
+wait 0.1
+expect "Status".programVersion == '1.0.2'
+expect "RefData".n == 5
+expect "RefData".read == 6
+expect "RefData".isSet == TRUE
+expect "RefData".element == 7
+expect "RefData".recs[1].speed == 10
+expect "RefData".recs[0].a[1] == 1
+expect "RefData".copy.speed == 20
+expect "RefData".copy.label == 'rec'
+expect "RefData".sum == 23

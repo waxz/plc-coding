@@ -17,11 +17,14 @@ import re
 
 from . import areas, extensions as _extensions
 from .instructions import clock, default_registry
-from .interpreter import Frame, Interpreter
+from .interpreter import Frame, Interpreter, where
 from .profiler import Profiler
-from .sanitizer import Sanitizer
+from .sanitizer import Sanitizer, called
+from .timing import MAX_CYCLE_MS, Meter, cpu_type as _cpu_type
 import time
 
+from .memory import Layout, Mapped, Overlay
+from .s7 import is_optimized
 from .values import ALIASES, REFERENCES, Array, Fault, Opaque, Struct, Unsupported, coerce, default, read_area, write_area
 
 CYCLIC_DEFAULT_MS = {30: 5000, 31: 2000, 32: 1000, 33: 500, 34: 200, 35: 100, 36: 50, 37: 20, 38: 10}
@@ -29,26 +32,34 @@ DEPTH_LIMIT = 24  # nesting depth of calls (S7-1500: 24 per priority class)
 
 
 class Cpu:
-    def __init__(self, program, registry=None, extensions=(), cycle_ms=10, obs=None, sanitize=False, profile=False):
+    def __init__(self, program, registry=None, extensions=(), cycle_ms=10, obs=None, sanitize=False, profile=False,
+                 cpu_type=None, max_cycle_ms=None):
         self.program = program
         self.registry = registry or default_registry()
         self.cycle_ms = cycle_ms
         self.now_ms = 0
         self.started_at = clock.started_at()  # what RD_SYS_T counts from
         self.state, self.reason = "STOP", ""
+        self.fault = None  # what stopped it: {file, line, message, block, calls...}, as the sanitizer reports
         self.cycles = 0
+        self.layouts, self.standard, self._mapped = {}, {}, {}  # memory.py: AT, "DB".DBW0, PEEK, POKE
         self.inputs, self.outputs, self.memory = bytearray(65536), bytearray(65536), bytearray(65536)
         self.dbs = {}  # UPPER name -> Struct
         self.views = {}  # UPPER name of a tag of a PLC data type -> its view (areas.py)
         self.depth = 0
         self.sanitizer = Sanitizer(self) if sanitize else None  # sanitizer.py
         self.profiler = Profiler(self) if profile else None  # profiler.py
+        chosen = _cpu_type(cpu_type)  # timing.py: None is a CPU that takes no time and has no limits
+        self.meter = Meter(chosen, max_cycle_ms or MAX_CYCLE_MS) if chosen else None
+        self.last_cycle_ms, self.longest_cycle_ms, self.data_bytes = cycle_ms, 0.0, 0
         self.interpreter = Interpreter(self)
         self.extensions = []
         self.ob_settings = obs or {}
         self.realtime = False  # set by instructions that talk to the world (TCP): cycles then follow the wall clock
         self._wall = None
         self.resources = []  # sockets and the like: closed by close()
+        self.zone = None  # SET_TIMEZONE's rules (clock.Zone); None: this machine's time zone
+        self.starting = False  # the startup OBs are running
         for extension in extensions:
             self.add(extension)
 
@@ -87,7 +98,8 @@ class Cpu:
         """A new value of a declared type (sclang's type forms)."""
         if isinstance(type_, str):
             if type_.upper() in self.registry.structs:  # DTL
-                return self.make(("named", type_, False), None, frame)
+                return self.make(("named", type_, False), None, frame) if init is None else \
+                    self.interpreter.value(init, frame or Frame(None))
             value = default(type_)
             if init is not None:
                 value = coerce(self.interpreter.value(init, frame or Frame(None)), type_)
@@ -99,12 +111,17 @@ class Cpu:
             _, element, bounds = type_
             if not bounds or any(b is None for b in bounds):
                 raise Unsupported("an array with bounds that are not numbers")
-            return self._array(element, bounds)
+            found = self._array(element, bounds)
+            if init is not None and init[0] == "list":
+                self._start_values(found, init[1], frame)
+            return found
         if kind == "struct":
             found = Struct()
             for var in type_[1].values():
                 found.add(var.name, var.type, self.make(var.type, var.init, frame))
             return found
+        if kind == "ref_to":
+            return None  # NULL
         if kind == "named":
             name = type_[1]
             if name.upper() in REFERENCES:
@@ -132,6 +149,23 @@ class Cpu:
             raise Unsupported(f'the data type "{name}"')
         raise Unsupported(f"a type of kind {kind}")
 
+    def _start_values(self, array, listed, frame):
+        """The start values of [a, n(b), ...], element by element, the last dimension first."""
+        def places(found):
+            for n, item in enumerate(found.items):
+                if isinstance(item, Array):
+                    yield from places(item)
+                else:
+                    yield found, n, item
+        wanted = [expression for count, expression in listed for _ in range(count)]
+        slots = list(places(array))
+        if len(wanted) > len(slots):
+            raise Unsupported(f"{len(wanted)} start values for an array of {len(slots)}")
+        for (holder, n, item), expression in zip(slots, wanted):
+            if isinstance(item, Struct):
+                raise Unsupported("start values for an array of structures")
+            holder.items[n] = coerce(self.interpreter.value(expression, frame or Frame(None)), holder.element)
+
     def _array(self, element, bounds):
         low, high = bounds[0]
         rest = bounds[1:]
@@ -143,11 +177,68 @@ class Cpu:
         found.sections = {}
         for var in block.vars.values():
             if var.section in sections:
+                if var.overlay:
+                    continue  # no memory of its own: below
                 # an Array[*] in-out has the caller's bounds: nothing until a call gives it an array
-                open_array = var.section == "VAR_IN_OUT" and var.type and var.type[0] == "array" and None in var.type[2]
+                open_array = (var.section == "VAR_IN_OUT" or var.section == "VAR_INPUT" and block.kind == "FC") \
+                    and var.type and var.type[0] == "array" and None in var.type[2]
                 found.add(var.name, var.type, None if open_array else self.make(var.type, var.init, Frame(block)))
                 found.sections[var.name.upper()] = var.section
+        for var in block.vars.values():
+            if var.section in sections and var.overlay:
+                self._overlay(block, found, var)
         return found
+
+    def _overlay(self, block, found, var):
+        """var AT var.overlay : ... : the two are the same memory."""
+        said = f'"{block.name}": {var.name} AT {var.overlay}'
+        self.need_standard_access(block, said)
+        target = var.overlay.upper()
+        if target not in found.values or found.values[target] is None:
+            raise Unsupported(f"{said}: an overlay of a variable of the same section, itself not an overlay")
+        if (block.name, var.name) not in self.layouts:
+            value = found.values[target]
+            type_ = found.types[target]
+            whole = Layout(value, type_)
+            size = Layout(self.make(var.type), var.type).size
+            if size > whole.size:
+                raise Unsupported(f"{said}: {size} bytes on a variable of {whole.size}")
+            self.layouts[block.name, var.name] = whole, size
+        key = var.name.upper()
+        found.overlays = {**found.overlays, key: Overlay(self, found, target, var.type, *self.layouts[block.name, var.name],
+                                                         f"#{var.name}")}
+        found.types[key], found.names[key] = var.type, var.name
+
+    def need_standard_access(self, block, what):
+        """AT, absolute addresses and PEEK/POKE need "S7_Optimized_Access := 'FALSE'", as in TIA Portal."""
+        if block.name not in self.standard:
+            self.standard[block.name] = not is_optimized(self.program, block)
+        if not self.standard[block.name]:
+            raise Unsupported(f'{what}: "{block.name}" has optimized block access; set '
+                              "{ S7_Optimized_Access := 'FALSE' }")
+
+    def mapped(self, key):
+        """The bytes of a data block with standard access (memory.Mapped)."""
+        if key not in self._mapped:
+            block = self.program.block(key, ("DB",))
+            self.need_standard_access(block, f'the bytes of "{block.name}"')
+            db = self.dbs[key]
+            self._mapped[key] = Mapped(Layout(db), lambda: db, f'"{block.name}"')
+        return self._mapped[key]
+
+    def numbered(self, number):
+        """The name of data block DB<number>."""
+        for key in self.dbs:
+            block = self.program.block(key, ("DB",))
+            if block is not None and self.program.number(block) == number:
+                return key
+        raise Fault(f"there is no data block with the number {number}")
+
+    def mapped_number(self, number):
+        try:
+            return self.mapped(self.numbered(number))
+        except Fault as error:
+            raise Fault(f"PEEK/POKE: {error}") from None
 
     def instance(self, block):
         found = self._members(block, ("VAR_INPUT", "VAR_OUTPUT", "VAR_IN_OUT", "VAR"))
@@ -160,6 +251,8 @@ class Cpu:
         if self.sanitizer:  # what a call has to write before it is read, or before it returns
             found.unset = {key for key, section in found.sections.items()
                            if section in ("VAR_TEMP", "VAR_OUTPUT") and isinstance(found.types[key], str)}
+            # one with an overlay is written through it too, which the interpreter doesn't follow
+            found.unset -= {var.overlay.upper() for var in block.vars.values() if var.overlay}
         return found  # optimized blocks: temps start at 0 in every call
 
     def enter(self, block):
@@ -179,7 +272,7 @@ class Cpu:
             self.profiler.leave()
 
     def _build_dbs(self):
-        self.dbs = {}
+        self.dbs, self._mapped = {}, {}
         for block in self.program.blocks.values():
             if block.kind != "DB":
                 continue
@@ -191,7 +284,29 @@ class Cpu:
                 db = self._members(block, ("VAR", "VAR_INPUT", "VAR_OUTPUT", "VAR_IN_OUT", "MEMBER"))
             self.dbs[block.name.upper()] = db
             if block.start:  # start values after BEGIN: plain words are the DB's members
-                self.interpreter.run(block.start, Frame(block, None, Struct(), words=db))
+                words = db
+                if isinstance(db, Array):  # an ARRAY data block: THIS[2] := 5;
+                    words = Struct()
+                    words.add("THIS", block.type, db)
+                self.interpreter.run(block.start, Frame(block, None, Struct(), words=words))
+
+    def start_values(self):
+        """INIT_RD: every data block as it was before the first startup OB ran, in place, and M cleared."""
+        kept = self.dbs, self._mapped
+        self._build_dbs()
+        fresh, (self.dbs, self._mapped) = self.dbs, kept
+
+        def put(held, new):
+            pairs = held.values.keys() if isinstance(held, Struct) else range(len(held.items))
+            into, source = (held.values, new.values) if isinstance(held, Struct) else (held.items, new.items)
+            for key in pairs:
+                if isinstance(into[key], (Struct, Array)) and isinstance(source[key], (Struct, Array)):
+                    put(into[key], source[key])
+                else:
+                    into[key] = source[key]
+        for key, db in self.dbs.items():
+            put(db, fresh[key])
+        self.memory[:] = bytes(len(self.memory))
 
     # ---- the OBs ----
     def obs(self):
@@ -221,15 +336,35 @@ class Cpu:
     def start(self):
         """Builds memory, runs the startup OBs, goes to RUN. Returns self."""
         self._build_dbs()
+        if self.meter:
+            self._fits()
         self.schedule = self.obs()
         self._next_cyclic = {block.name: every for block, every in self.schedule["cyclic"]}
         for extension in self.extensions:
             extension.started(self)
         self.state, self.reason = "RUN", ""
+        self._startup()
+        return self
+
+    def _startup(self):
+        self.starting = True
         for block in self.schedule["startup"]:
             if not self._run_ob(block):
                 break
-        return self
+        self.starting = False
+
+    def _fits(self):
+        """The data blocks against the CPU type's data work memory, as far as their sizes can be told."""
+        from .s7 import fields
+        self.data_bytes = 0
+        for db in self.dbs.values():
+            try:
+                self.data_bytes += fields(db)[1]
+            except Unsupported:
+                pass
+        if self.data_bytes > self.meter.type.data_bytes:
+            raise Unsupported(f"the data blocks take {self.data_bytes} bytes: a CPU {self.meter.type.name} has "
+                              f"{self.meter.type.data_bytes} bytes of data work memory")
 
     def stop(self, reason="stopped"):
         self.state, self.reason = "STOP", reason
@@ -237,10 +372,8 @@ class Cpu:
     def resume(self):
         """STOP back to RUN: memory is kept, the startup OBs run again (a warm restart)."""
         self._next_cyclic = {block.name: self.now_ms + every for block, every in self.schedule["cyclic"]}
-        self.state, self.reason, self._wall = "RUN", "", None
-        for block in self.schedule["startup"]:
-            if not self._run_ob(block):
-                break
+        self.state, self.reason, self.fault, self._wall = "RUN", "", None, None
+        self._startup()
 
     def _run_ob(self, block):
         try:
@@ -255,11 +388,22 @@ class Cpu:
             return True
         except (Fault, Unsupported, RecursionError) as error:
             what = "not supported" if isinstance(error, Unsupported) else "fault"
+            self.fault = self._fault(block, error)
             self.stop(f"{what} in {block.name}: {error}")
             return False
         finally:
             while self.profiler and self.profiler.stack:
                 self.profiler.leave()
+
+    def _fault(self, block, error):
+        """What stopped the CPU, shaped as the sanitizer's reports are, with or without the sanitizer."""
+        at = where(error) or [(block, getattr(block, "pos", (1,))[0], 1)]
+        block, line, column = at[0]
+        kind = "recursion" if isinstance(error, RecursionError) else "not supported" if isinstance(error, Unsupported) else "fault"
+        report = {"file": str(getattr(block, "file", "")), "line": line, "column": column, "severity": "error", "kind": kind,
+                  "message": re.sub(r" \(line \d+\)$", "", str(error)), "block": block.name,
+                  **called([(b, n) for b, n, _ in at[1:]]), "cycle": self.cycles, "count": 1, "stop": True}
+        return self.sanitizer.fault(report) if self.sanitizer else report
 
     def cycle(self):
         """One cycle: inputs from the extensions, the program cycle OBs, the cyclic interrupts that are due,
@@ -268,6 +412,8 @@ class Cpu:
             self.now_ms += self.cycle_ms
             return
         began = time.perf_counter()
+        if self.meter:
+            self.meter.begin()
         for extension in self.extensions:
             extension.before_cycle(self)
         for block in self.schedule["cycle"]:
@@ -282,13 +428,21 @@ class Cpu:
         if self.profiler:
             self.profiler.cycle(time.perf_counter() - began)
         self.cycles += 1
-        self.now_ms += self.cycle_ms
-        if self.realtime:  # wait for the wall clock, so a partner on the network sees real time
-            if self._wall is None:
-                self._wall = time.monotonic() - self.now_ms / 1000
-            late = self._wall + self.now_ms / 1000 - time.monotonic()
-            if late > 0:
-                time.sleep(late)
+        if self.meter:  # as long as the CPU would take, at least the minimum cycle time
+            took = self.meter.end()
+            self.longest_cycle_ms = max(self.longest_cycle_ms, took)
+            self.last_cycle_ms = max(self.cycle_ms, took)
+        self.now_ms += self.last_cycle_ms
+        if self.realtime:
+            self.wait_for_the_clock()
+
+    def wait_for_the_clock(self):
+        """Until the wall clock is where the CPU's is, so a partner on the network sees real time."""
+        if self._wall is None:
+            self._wall = time.monotonic() - self.now_ms / 1000
+        late = self._wall + self.now_ms / 1000 - time.monotonic()
+        if late > 0:
+            time.sleep(late)
 
     def close(self):
         """Closes what the program opened (TCP connections)."""
@@ -338,22 +492,21 @@ class Cpu:
         """[(name as OPC UA shows it, getter, setter, type)] of every DB member and tag: what a server exposes."""
         found = []
 
+        # holder() looks up what holds the value each time: a structure that is assigned whole is another one afterwards
         def walk(prefix, value, holder, key, type_):
+            inner = (lambda: value) if holder is None else lambda: holder().get(key)
             if isinstance(value, Struct):
                 for name, member in value.items():
                     if name.startswith("_"):
                         continue
-                    walk(f'{prefix}."{name}"', member, value, name, value.types[name.upper()])
+                    walk(f'{prefix}."{name}"', member, inner, name, value.types[name.upper()])
             elif isinstance(value, Array):
                 # as an S7-1500's OPC UA server names them: by position from 0, whatever the declared bounds
                 # (seen on PLCSIM 2026-12-28: ADDR of Array[1..4] is "ADDR"[0] to "ADDR"[3] there)
                 for n, item in enumerate(value.items):
-                    walk(f"{prefix}[{n}]", item, value, value.low + n, value.element)
+                    walk(f"{prefix}[{n}]", item, inner, value.low + n, value.element)
             elif holder is not None and isinstance(type_, str):
-                if isinstance(holder, Array):
-                    found.append((prefix, lambda h=holder, k=key: h.get(k), lambda v, h=holder, k=key: h.set(k, v), type_))
-                else:
-                    found.append((prefix, lambda h=holder, k=key: h.get(k), lambda v, h=holder, k=key: h.set(k, v), type_))
+                found.append((prefix, lambda: holder().get(key), lambda v: holder().set(key, v), type_))
 
         for key, db in self.dbs.items():
             name = next(b.name for b in self.program.blocks.values() if b.name.upper() == key)

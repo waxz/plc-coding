@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "span": 60,
+  "tables": [
+    {
+      "name": "Watch table_1",
+      "rows": [
+        {
+          "name": "\"Results\".\"cycle\"",
+          "format": "Auto",
+          "modify": "1",
+          "apply": true
+        },
+        {
+          "name": "\"Results\".\"ok\"[1]",
+          "format": "Auto"
+        },
+        {
+          "name": "\"T115_DB\".\"t\".\"YEAR\"",
+          "format": "Auto",
+          "modify": "2027",
+          "apply": true
+        },
+        {
+          "name": "\"T115_DB\".\"t\".\"MONTH\"",
+          "format": "Auto"
+        },
+        {
+          "name": "\"T115_DB\".\"t\".\"DAY\"",
+          "format": "Auto",
+          "modify": "3",
+          "apply": true
+        }
+      ]
+    }
+  ],
+  "trends": [
+    {
+      "name": "Trend 1",
+      "variables": []
+    }
+  ]
+}

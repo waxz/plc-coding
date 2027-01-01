@@ -1,0 +1,13 @@
+FUNCTION_BLOCK "T88"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      v : Word;
+      w : Word;
+   END_VAR
+
+
+BEGIN
+	   #v := W#16#1234; #w := SHL(IN := #v, N := 4);
+END_FUNCTION_BLOCK
+

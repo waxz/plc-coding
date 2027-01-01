@@ -11,6 +11,8 @@ from pathlib import Path
 
 from sclang import addresses, ladder, lad2scl, organization, plcs
 from sclang.parser import parse
+from sclang.semantics import REFUSED_DECLARATION
+from sclang.writes import mark_optimized
 
 from .values import Unsupported
 
@@ -24,14 +26,38 @@ class Tag:
     address: object  # sclang.addresses.Address
 
 
+class Tags(dict):
+    """UPPER name -> Tag. An absolute address written in SCL, %MW10, answers as a tag too, without being one of the
+    table's: it is not listed, so a server does not show it."""
+    TYPES = {1: "Bool", 8: "Byte", 16: "Word", 32: "DWord", 64: "LWord"}
+
+    def get(self, key, default=None):
+        found = super().get(key)
+        if found is None and key.startswith("%"):
+            address, _ = addresses.read(key)
+            if address is not None and address.area in "IQM":
+                return Tag(key, self.TYPES[address.bits], address)
+        return default if found is None else found
+
+    def __contains__(self, key):
+        return self.get(key) is not None
+
+    def __getitem__(self, key):
+        found = self.get(key)
+        if found is None:
+            raise KeyError(key)
+        return found
+
+
 @dataclass
 class Program:
     blocks: dict = field(default_factory=dict)  # UPPER name -> sclang Block (FB, FC, OB, DB)
     types: dict = field(default_factory=dict)  # UPPER name -> Block of kind UDT
-    tags: dict = field(default_factory=dict)  # UPPER name -> Tag
+    tags: dict = field(default_factory=Tags)  # UPPER name -> Tag
     numbers: dict = field(default_factory=dict)  # block name -> number (from tia-project.json)
     files: list = field(default_factory=list)
     problems: list = field(default_factory=list)  # what was not loaded, and why
+    s7_connections: dict = field(default_factory=dict)  # softplc.json: where the ID of a PUT or GET leads
 
     def block(self, name, kind=None):
         found = self.blocks.get(name.upper())
@@ -135,6 +161,7 @@ def load(*paths, numbers=None):
     files = []
     for path in map(Path, paths):
         if path.is_dir():
+            program.s7_connections.update(settings_of(path).get("s7_connections", {}))
             found, more = sources_of(path)
             files += found
             program.numbers.update(more)
@@ -154,10 +181,16 @@ def load(*paths, numbers=None):
         if path.suffix.lower() == ".awl":
             program.problems.append(f"{path.name}: STL is not run")
             continue
-        for block in parse(path.read_text(encoding="utf-8-sig", errors="replace")):
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
+        parsed = parse(text)
+        mark_optimized(parsed, text)  # "S7_Optimized_Access", for AT, absolute addresses, PEEK/POKE and S7
+        for block in parsed:
             block.file = str(path)
             if block.partial:
                 program.problems.append(f"{path.name}: {block.name} has statements the parser skipped")
+            for name, pos in block.unquoted if block.kind in ("OB", "FB", "FC") else ():
+                if name.upper() in REFUSED_DECLARATION:
+                    program.problems.append(f"{path.name}:{pos[0]}: {name} is a reserved word: TIA refuses a variable of this name")
             kept = program.types if block.kind == "UDT" else program.blocks
             first = kept.get(block.name.upper())
             if first is not None and Path(first.file) != path:

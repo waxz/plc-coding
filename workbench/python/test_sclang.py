@@ -6,13 +6,15 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
+from sclang.audit import audit
 from pathlib import Path
 
 import project_sync
 import vscode_bridge
 from sclang import navigate
 from sclang import Symbols, analyse
-from sclang.parser import parse
+from sclang.check import tokens
+from sclang.parser import parse, typed_value
 from sclang.lsp import path_of, Server, diagnostics
 from sclang.project import Workspace
 
@@ -803,6 +805,141 @@ class QuotedParameters(unittest.TestCase):
         from sclang.check import check
         text = 'FUNCTION "A" : Void\nBEGIN\n   "B"(ip := 1, "port" := 2000);\n   "B"("port" => "nowhere");\nEND_FUNCTION\n'
         self.assertEqual(['"nowhere" is not in the project'], [f["message"] if isinstance(f, dict) else f[2] for f in check(text, {"a", "b"})])
+
+
+class ReservedNames(unittest.TestCase):
+    def test_a_variable_of_a_reserved_name(self):
+        def said(name):
+            with tempfile.TemporaryDirectory() as folder:
+                Path(folder, "P.scl").write_text(f'FUNCTION_BLOCK "P"\nVAR\n    {name} : Int;\nEND_VAR\nBEGIN\n'
+                                                 f"    #{name} := 1;\nEND_FUNCTION_BLOCK\n", encoding="utf-8")
+                return [f["severity"] for f in audit([Path(folder)])["findings"]]
+        self.assertEqual(["error"], said("tod"))     # refused by TIA V21
+        self.assertEqual(["error"], said("dt"))
+        self.assertEqual([], said("ok"))             # reserved by Siemens' manual, and TIA takes it
+        self.assertEqual([], said("ltod"))
+        for word in ("CONSTANT", "END_VAR"):     # words of the declaration itself
+            self.assertIn("error", said(word), word)
+
+
+class Literals(unittest.TestCase):
+    def test_a_typed_literal_ends_where_its_value_does(self):
+        for text, parts in (("T#5s-#x", ["T#5s", "-", "#x"]), ("INT#1..INT#3", ["INT#1", "..", "INT#3"]), ("INT#5:", ["INT#5", ":"]),
+                            ("REAL#1.5e-3+1", ["REAL#1.5e-3", "+", "1"]), ("D#2024-01-02-1", ["D#2024-01-02", "-", "1"]),
+                            ("DTL#2024-01-02-12:00:00.5;", ["DTL#2024-01-02-12:00:00.5", ";"]), ("P#DB1.DBX0.0 BYTE 8", ["P#DB1.DBX0.0", "BYTE", "8"]),
+                            ("WSTRING#'a b'", ["WSTRING#'a b'"]), ("W#16#F_F", ["W#16#F_F"])):
+            self.assertEqual(parts, [value for _, value, _, _ in tokens(text, self.fail)], text)
+
+    def test_values(self):
+        for declared, text, value in (("Date", "1990-01-11", 10), ("Date", "2024-02-30", None), ("Date", "1989-12-31", None),
+                                      ("Time_Of_Day", "00:00:01.5", 1500), ("Time_Of_Day", "24:00:00", None), ("LTime_Of_Day", "0:0:0.000_000_001", 1),
+                                      ("LDT", "1970-01-02-00:00:00", 86400 * 10 ** 9), ("DTL", "1990-01-11-00:00:02", (1990, 1, 11, 5, 0, 0, 2, 0)),
+                                      ("Time", "1h2m", 3720000), ("Time", "5", None), ("Time", "25d", None), ("S5Time", "1m30s", 0x1900),
+                                      ("S5Time", "3h", None)):
+            self.assertEqual(value, typed_value(declared, text), f"{declared} {text}")
+
+    def test_what_the_check_says(self):
+        def said(body, variables="d : Date; w : WString; n : Word; t : Time; s : DTL;"):
+            with tempfile.TemporaryDirectory() as folder:
+                Path(folder, "P.scl").write_text(f'FUNCTION_BLOCK "P"\n{{ S7_Optimized_Access := \'TRUE\' }}\nVAR\n    {variables}\nEND_VAR\nBEGIN\n'
+                                                 f"    {body}\nEND_FUNCTION_BLOCK\n", encoding="utf-8")
+                return [f["message"] for f in audit([Path(folder)])["findings"] if f["severity"] == "error"]
+        for right in ("#d := D#2024-02-29;", "#w := WSTRING#'a';", "#t := T#5s-T#1s;", "#s := DTL#2024-01-02-12:00:00;", "#n := %DB1.DBW0;"):
+            self.assertEqual([], said(right), right)
+        self.assertIn("not a Date that exists", said("#d := D#2024-02-30;")[0])
+        self.assertIn("not a Time that exists", said("#t := T#25d;")[0])
+        self.assertIn("an address in the block is expected", said("#n := %DB1.speed;")[0])
+
+
+class MemberNames(unittest.TestCase):
+    def test_a_reserved_word_as_a_member(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "R.udt").write_text('TYPE "R"\nSTRUCT\n    name : Int; "name2" : Int; "type" : Int; array : Int; speed : Int;\nEND_STRUCT;\nEND_TYPE\n', encoding="utf-8")
+            found = [(f["severity"], f["message"].split()[0]) for f in audit([Path(folder)])["findings"]]
+        self.assertEqual([("error", "name"), ("warning", "array")], sorted(found))
+
+
+class RefusedByTia(unittest.TestCase):
+    """What V21 answered when the instruction program was pushed."""
+    HEAD = ("DATA_BLOCK \"Std\"\n{ S7_Optimized_Access := 'FALSE' }\nVAR\n    w : Word; DBW4 : Word;\nEND_VAR\nBEGIN\nEND_DATA_BLOCK\n"
+            'FUNCTION "P" : Void\nVAR_INPUT\n    open : Array[*] of Int; what : Variant;\nEND_VAR\nVAR_TEMP\n'
+            "    a : Array[2..5] of Int; n : DInt; u : UDInt; r : Real; i : Int; w : Word; s : String; d : Date; t : Time_Of_Day; l : DTL;\nEND_VAR\nBEGIN\n    ")
+
+    def errors(self, body):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "P.scl").write_text(self.HEAD + body + "\nEND_FUNCTION\n", encoding="utf-8")
+            return [f["message"] for f in audit([Path(folder)])["findings"] if f["severity"] == "error"]
+
+    def test_refused(self):
+        for body, said in (("#l := T_COMBINE(IN1 := #d, IN2 := #t);", "CONCAT_DATE_TOD"), ("S_CONV(IN := #s, OUT => #i);", "STRING_TO_INT"),
+                           ("#n := LOWER_BOUND(ARR := #a, DIM := 1);", "Array[*]"), ("#n := UPPER_BOUND(ARR := #a, DIM := 1);", "Array[*]"),
+                           ("#u := CountOfElements(#a);", "Variant"), ("#r := NORM_X(MIN := 0, VALUE := 5, MAX := 10);", "untyped"),
+                           ('#w := "Std".DBW0;', "number")):
+            with self.subTest(body):
+                found = self.errors(body)
+                self.assertEqual(1, len(found), found)
+                self.assertIn(said, found[0])
+
+    def test_taken(self):
+        for body in ("#l := CONCAT_DATE_TOD(IN1 := #d, IN2 := #t);", "#i := STRING_TO_INT(#s);", "#n := UPPER_BOUND(ARR := #open, DIM := 1);",
+                     "#u := CountOfElements(#what);", "#r := NORM_X(MIN := 0, VALUE := #i, MAX := 10);", '#w := "Std".DBW4;', "#w := %DB1.DBW0;"):
+            with self.subTest(body):
+                self.assertEqual([], self.errors(body))
+
+
+class References(unittest.TestCase):
+    TYPES = 'TYPE "M"\nSTRUCT\n    speed : Int; next : REF_TO "M"; a : Array[1..3] of Int;\nEND_STRUCT;\nEND_TYPE\n'
+
+    def text(self, body):
+        return self.TYPES + ('FUNCTION "P" : Void\nVAR_TEMP\n    p : REF_TO Int; q : REF_TO Int; r : REF_TO Real; m : REF_TO "M"; n : Int; x : Real; s : "M"; b : Bool;\n'
+                             f"END_VAR\nBEGIN\n    {body}\nEND_FUNCTION\n")
+
+    def said(self, body):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "P.scl").write_text(self.text(body), encoding="utf-8")
+            return [f["message"] for f in audit([Path(folder)])["findings"] if "never used" not in f["message"]]
+
+    def test_it_is_read(self):
+        from sclang.parser import parse
+        block = parse(self.text("#p := REF(#n); #m^.next^.a[2] := #p^ + 1; #b := #m <> NULL;"))[1]
+        self.assertFalse(block.partial)
+        self.assertEqual(("ref_to", "Int", False), block.vars["P"].type)
+        self.assertEqual(["deref", "member", "deref", "member", "index"], [step[0] for step in block.body[1][1][0][2]])
+
+    def test_correct_code(self):
+        for body in ("#n := 1; #p := REF(#n); #p^ := 5; #n := #p^; #p^ += 1; #b := #p = NULL OR #p <> NULL;",
+                     "#m := REF(#s); #m^.speed := 1; #m^.a[2] := #m^.next^.speed; #s := #m^; #p := REF(#s.a[1]); #p^ := 2;"):
+            self.assertEqual([], self.said(body), body)
+
+    def test_mistakes(self):
+        for body, message in (("#n := 1; #n^ := 1;", "#n is not a reference"), ("#p := REF(#n); #p := 5;", "write ^ after"),
+                              ("#p := REF(#n); #n := #p;", "write ^ after"), ("#n := 1; #p := #n;", "REF(...)"),
+                              ("#m := REF(#s); #m.speed := 1;", "write #m^"), ("#m := REF(#s); #m^.spead := 1;", "#m^ has no member spead"),
+                              ("#r := REF(#n);", "a reference to Real and one to Int"), ("#n := NULL;", "NULL is for references"),
+                              ("#p := REF(#n); #b := #p > #p;", "= and <> only"), ("#p := REF(#n); #p^ := TRUE;", "does not fit Int"),
+                              ("#m := REF(#s); #m^.a[4] := 1;", "outside"), ("#p := REF(5);", "REF takes one variable"),
+                              ("#p := NULL;", "does not let NULL be assigned"), ("#p := REF(#n); #b := #p = #p;", "does not compare two references"),
+                              ("#m := REF(#s); #p := REF(#m^.a[1]);", "another reference leads to"),
+                              ("#p^ := 1;", "#p is read before")):
+            self.assertTrue(any(message in one for one in self.said(body)), f"{body}: {self.said(body)}")
+
+    def test_a_value_changed_through_a_reference_is_not_known(self):
+        self.assertEqual([], [m for m in self.said("#n := 9; #p := REF(#n); #p^ := 1; #s.a[#n] := 1;") if "outside" in m])
+
+    def test_navigation_and_completion(self):
+        from sclang import completion, navigate
+        from sclang.project import Workspace
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "P.scl")
+            text = self.text("#m^.next^.speed := 1;\n    #m^.")
+            path.write_text(text, encoding="utf-8")
+            lines = text.split("\n")
+            row = next(n for n, line in enumerate(lines, 1) if "next^.speed" in line)
+            workspace = Workspace([Path(folder)])
+            found = navigate.Index(workspace, path, text).definition(row, lines[row - 1].index("speed") + 1)
+            self.assertEqual("speed : Int", found.label.split("  ")[0])
+            labels = [i["label"] for i in completion.complete(workspace, path, text, row + 1, len(lines[row]) + 1)]
+            self.assertEqual(["speed", "next", "a"], labels)
 
 
 if __name__ == "__main__":

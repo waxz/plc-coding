@@ -34,13 +34,13 @@ def _write_json(path, data):
 def hardware_of(root, config=None):
     """The hardware file's content, or None for a folder from before it existed."""
     config = config or load(root)
-    path = Path(root) / config.get("hardware", "")
+    path = Path(root) / (config.get("hardware") or "")  # a folder of one PLC says None, as entries() fills it
     return json.loads(path.read_text(encoding="utf-8")) if config.get("hardware") and path.is_file() else None
 
 
 def commissioning_of(root, config=None):
     config = config or load(root)
-    path = Path(root) / config.get("commissioning", "")
+    path = Path(root) / (config.get("commissioning") or "")
     return json.loads(path.read_text(encoding="utf-8")) if config.get("commissioning") and path.is_file() else {}
 
 

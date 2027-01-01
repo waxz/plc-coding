@@ -16,14 +16,18 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bridge import credentials
+
+def notes_folder():
+    """Where the editor leaves its notes: as noted() in vscode/mcp.js, also when PLC_CODING_CREDENTIALS puts the bridge's
+    token elsewhere."""
+    base = os.environ.get("XDG_CONFIG_HOME") or (os.environ.get("APPDATA") if os.name == "nt" else None) or Path.home() / ".config"
+    return Path(base) / "plc-coding" / "editors"
 
 
 def windows(folder=None):
     """[{url, token, folder}] of the editor windows that left a note."""
     found = []
-    for file in sorted(Path(folder or credentials.path().parent / "editors").glob("*.json")):
+    for file in sorted(Path(folder or notes_folder()).glob("*.json")):
         try:
             said = json.loads(file.read_text(encoding="utf-8"))
             if str(said["url"]).startswith("http://127.0.0.1:"):

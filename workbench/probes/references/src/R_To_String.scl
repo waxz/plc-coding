@@ -1,0 +1,8 @@
+FUNCTION "R_To_String" : Void
+{ S7_Optimized_Access := 'TRUE' }
+VAR_TEMP
+    p : REF_TO String; t : String;
+END_VAR
+BEGIN
+    #p := REF("Data".t); #t := #p^;
+END_FUNCTION

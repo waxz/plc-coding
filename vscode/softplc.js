@@ -11,8 +11,28 @@ const path = require("path");
 const readline = require("readline");
 const projectFiles = require("./project");
 const blocks = require("./blocks");
+const ioeditor = require("./ioeditor");
+const viewer = require("./exceptions");
 
 const NONE = vscode.TreeItemCollapsibleState.None;
+const CLOSED = vscode.TreeItemCollapsibleState.Collapsed;
+const IO_FILE = "softplc-io.json";  // transfer areas between the simulated PLCs (softplc/exchange.py)
+const size = bytes => bytes < 1024 ? `${bytes} B` : bytes < 1048576 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1048576).toFixed(1)} MB`;
+const ms = value => `${value < 10 ? value.toFixed(2) : value.toFixed(0)} ms`;
+
+// what a running simulation says of itself, as [label, text] rows
+function statusRows(status) {
+  if (!status) return [];
+  const cycle = `${ms(status.average_ms)} average · ${ms(status.longest_ms)} longest on this PC · every ${status.cycle_ms} ms`;
+  const rows = [["Cycle time", cycle]];
+  if (status.cpu) rows.push([`On a CPU ${status.cpu}`, `at least ${ms(status.modeled_ms)} of ${status.max_cycle_ms} ms`]);
+  rows.push(["Data blocks", `${size(status.data_bytes)}${status.data_limit ? ` of ${size(status.data_limit)}` : ""}${status.data_unknown ? ` · ${status.data_unknown} not counted` : ""}`],
+    ["I / Q / M", `${status.areas.I} / ${status.areas.Q} / ${status.areas.M} bytes, up to the last tag`],
+    ["Program", `${status.blocks} blocks · ${size(status.program_bytes)} of source`]);
+  if (status.process_bytes) rows.push(["Memory on this PC", size(status.process_bytes)]);
+  if (status.io) rows.push(["I/O exchange", `sends ${status.io.sends} B, takes ${status.io.takes} B${status.io.partners.map(p => ` · ${p.plc} ${p.there ? "ok" : "missing"}`).join("")}`]);
+  return rows;
+}
 const OPEN = vscode.TreeItemCollapsibleState.Expanded;
 const TESTS = "{**/tests/**/*.txt,**/*_test.txt,**/*.plctest}";
 const SKIP = "{**/.tia-sync/**,**/.softplc/**,**/node_modules/**,**/.git/**,**/bin/**,**/obj/**}";  // bin, obj: a build's .txt lists
@@ -43,6 +63,8 @@ class SoftPlc {
     this.plcs = [];  // [{name, folder, port, path, deployed, loaded, pending, changed}] (softplc/instance.py)
     this.checked = undefined;  // the last check's result
     this.results = new Map();  // script path -> {passed, failed, total}
+    this.exceptions = new Map();  // what went wrong while the program ran: key -> {plc, kind, severity, message, file, line, count, at, stop, source, stack, scripts}
+    this.held = undefined;  // the folder's scripts and instances, kept while only a status changes
     this.scripts = [];
     this.changed = new vscode.EventEmitter();
     this.onDidChangeTreeData = this.changed.event;
@@ -59,6 +81,7 @@ class SoftPlc {
     this.checked = undefined;
     this.results.clear();
     this.problems.clear();
+    this.exceptions.clear();
     this.refresh();
   }
   // what the instances are and hold; asked again when the side bar is drawn and before every action
@@ -85,7 +108,74 @@ class SoftPlc {
     return picked?.plc;
   }
   port() { return vscode.workspace.getConfiguration("tiaScl").get("softplcPort") || 4841; }
-  refresh() { this.changed.fire(); }
+  refresh() { this.held = undefined; this.changed.fire(); }
+  redraw() { this.changed.fire(); }  // nothing of the folder changed: it is not asked again
+
+  // ---- exceptions ----
+  // script: the test it happened in, none for a simulation. copy: the file as it ran, where it is another one
+  exception({ script, copy, ...found }) {
+    const key = [script ? "test" : "", found.plc, found.kind, found.file, found.line, found.message].join("|");
+    const held = this.exceptions.get(key);
+    this.exceptions.delete(key);  // the latest one is listed first
+    this.exceptions.set(key, { severity: "error", ...found, stop: found.stop || held?.stop, count: found.count || (held?.count || 0) + 1, at: Date.now(),
+      source: viewer.excerpt(copy || found.file, found.line), scripts: script ? [...new Set([...(held?.scripts || []), script])] : undefined });
+    if (this.exceptions.size > 100) this.exceptions.delete(this.exceptions.keys().next().value);
+    this.redraw();
+  }
+  // all of them, or those of one PLC's simulation
+  clearExceptions(plc) {
+    for (const [key, found] of this.exceptions) if (!plc || found.plc === plc && !found.scripts) this.exceptions.delete(key);
+    this.redraw();
+  }
+  clearException(key) { this.exceptions.delete(key); this.redraw(); }
+  // these scripts run again: what they said before is gone
+  forgetTests(scripts) {
+    for (const [key, found] of this.exceptions) if (found.scripts) {
+      found.scripts = found.scripts.filter(script => !scripts.includes(script));
+      if (!found.scripts.length) this.exceptions.delete(key);
+    }
+  }
+  // what put this PLC's simulation into STOP
+  stopped(plc) { return [...this.exceptions].reverse().find(([, found]) => found.plc === plc && found.stop && !found.scripts); }
+  exceptionRows(row) {
+    const several = this.plcs.length > 1;
+    return [...this.exceptions].reverse().map(([key, found], n) => {
+      const { title, hint } = viewer.explain(found);
+      return row(viewer.where(found), icon(found.severity === "error" ? "error" : "warning", found.severity === "error" ? "testing.iconFailed" : "problemsWarningIcon.foreground"),
+        [title, found.count > 1 && `${found.count}×`, several && found.plc].filter(Boolean).join(" · "),
+        { command: "tiaScl.softplcExceptions", title: "Show", arguments: [key] },
+        { id: `verify:exception:${n}`, found, contextValue: found.file ? "softplcException" : undefined,
+          tooltip: [`${found.plc}: ${found.message}`, found.file && `${found.file}${found.line ? `:${found.line}` : ""}`, hint].filter(Boolean).join("\n") });
+    });
+  }
+
+  // ---- transfer areas between PLCs ----
+  transfers() {
+    try { return JSON.parse(fs.readFileSync(path.join(this.root(), IO_FILE), "utf8")).transfers.length; } catch { return 0; }
+  }
+  // the table (ioeditor.js); the file is made when it is saved the first time
+  async editTransfers() {
+    const file = path.join(this.need(), IO_FILE);
+    const plcs = (await this.instances()).map(p => p.name);
+    if (plcs.length < 2) throw new Error("an exchange needs two PLCs in the project");
+    ioeditor.show(this.deps.context, file, { plcs, saved: () => this.refresh() });
+    return { file };
+  }
+  // what runs the program, in the simulations and the test runs: "python", or "c++" (compiled: faster, no sanitizer)
+  backend() { return vscode.workspace.getConfiguration("tiaScl").get("softplcBackend") === "c++" ? "c++" : "python"; }
+  async chooseBackend(given) {
+    const picked = given || (await vscode.window.showQuickPick([
+      { label: "Python", value: "python", description: "the default", detail: "The whole language PLC Proof knows, with the sanitizer." },
+      { label: "C++", value: "c++", description: "faster, for long or heavy tests",
+        detail: "Needs a C++ compiler. No sanitizer; no strings, TCP, extensions or CPU types. The check, the profile and Verify stay on Python." }]
+      .map(item => ({ ...item, picked: item.value === this.backend() })), { title: "What runs the simulations and tests? Now: " + (this.backend() === "c++" ? "C++" : "Python") }))?.value;
+    if (!picked) return;
+    await vscode.workspace.getConfiguration("tiaScl").update("softplcBackend", picked,
+      vscode.workspace.workspaceFolders ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global);
+    this.redraw();
+    if (this.runs.size) vscode.window.showInformationMessage("PLC Proof: a simulation that is running changes its backend when it is restarted.");
+    return { backend: picked };
+  }
   getTreeItem(item) { return item; }
 
   getChildren() { return []; }  // parts() gives the rows
@@ -130,10 +220,12 @@ class SoftPlc {
   async parts() {
     const row = (label, iconPath, description, command, more) =>
       Object.assign(new vscode.TreeItem(label, more?.collapsibleState ?? NONE), { iconPath, description, command }, more);
-    this.scripts = await this.tests();
-    const listed = await this.instances().catch(() => this.plcs);
+    this.held ||= { scripts: await this.tests(), listed: await this.instances().catch(() => this.plcs) };
+    this.scripts = this.held.scripts;
+    const listed = this.held.listed;
     const lead = this.profiled?.blocks[0];
-    return { tests: this.testRows(row, listed), scripts: this.scripts.length, several: listed.length > 1, folder: fs.existsSync(path.join(this.root() || "", "tests")), instances: listed.map(plc => this.instanceRow(row, plc)),
+    const all = [...this.exceptions.values()], errors = all.filter(e => e.severity === "error").length;
+    return { exceptions: this.exceptionRows(row), errors, warnings: all.length - errors, transfers: this.transfers(), backend: this.backend(), tests: this.testRows(row, listed), scripts: this.scripts.length, several: listed.length > 1, folder: fs.existsSync(path.join(this.root() || "", "tests")), instances: listed.map(plc => this.instanceRow(row, plc)),
       running: [...this.runs.values()].filter(run => run.state === "run").length,
       profile: !this.profiled ? "heat map of the cycle" : lead ? `${lead.block} takes ${Math.round(lead.self * 100)}%` : "nothing ran" };
   }
@@ -143,10 +235,14 @@ class SoftPlc {
     const state = run?.state || "off";
     const mark = { run: icon("debug-start", "testing.iconPassed"), stop: icon("debug-stop", "testing.iconFailed"),
       starting: icon("loading~spin"), off: icon("circle-outline") }[state];
+    const [key, why] = state === "stop" && this.stopped(plc.name) || [];
     const note = plc.pending ? "deployed, not downloaded" : plc.changed ? "files changed" : !plc.loaded ? "nothing downloaded" : "";
-    const said = [{ run: `RUN :${run?.port}`, stop: `STOP ${run?.reason || ""}`, starting: "starting…", off: `off :${plc.port}` }[state], note]
+    const said = [run?.compiled ? "C++" : run && this.backend() === "c++" ? "Python" : "", { run: `RUN :${run?.port}`, stop: why ? `STOP in ${viewer.where(why)}: ${viewer.explain(why).title}` : `STOP ${run?.reason || ""}`, starting: "starting…", off: `off :${plc.port}` }[state], note]
       .filter(Boolean).join(" · ");
-    return row(plc.name, mark, said, undefined, { contextValue: `softplc-${state}${plc.changed || plc.pending ? "-changed" : ""}`, plc: plc.name, tooltip:
+    const status = run ? statusRows(run.status) : [];
+    return row(plc.name, mark, said, key ? { command: "tiaScl.softplcExceptions", title: "Show why", arguments: [key] } : undefined, { contextValue: `softplc-${state}${plc.changed || plc.pending ? "-changed" : ""}`, plc: plc.name,
+      id: `verify:plc:${plc.name}`, collapsibleState: status.length ? CLOSED : NONE,
+      children: status.length ? async () => status.map(([label, text]) => row(label, icon("dashboard"), text, undefined, { id: `verify:status:${plc.name}:${label}`, tooltip: `${label}: ${text}` })) : undefined, tooltip:
       `${plc.folder}\n${state === "run" ? this.url(run) : `OPC UA :${plc.port} when it runs`}\n${run?.reason || ""}\n` +
       "It runs what was downloaded to it, not the files as you edit them: Load Changes brings it up to date." });
   }
@@ -310,12 +406,13 @@ class SoftPlc {
     const checked = await this.check(plc.name);
     if (checked.state !== "RUN" || checked.problems.some(p => !p.startsWith("no program cycle"))) return { ok: false, plc: plc.name, check: checked };
     const listed = await this.instances(), scripts = (await this.tests()).filter(file => this.owner(listed, file)?.name === plc.name);
-    const tests = scripts.length ? await this.test(scripts.map(file => vscode.Uri.file(file))) : undefined;
+    const tests = scripts.length ? await this.test(scripts.map(file => vscode.Uri.file(file)), false, "python") : undefined;
     return { ok: !tests || tests.scripts.every(s => s.passed), plc: plc.name, check: checked, tests };
   }
 
-  // quiet: the caller says what came out
-  async test(uri, quiet) {
+  // quiet: the caller says what came out. A quiet run is a verification: Python, with the sanitizer, whatever is chosen
+  async test(uri, quiet, backend = quiet ? "python" : this.backend()) {
+    const compiled = backend === "c++";
     this.need();
     const at = Date.now();
     const listed = await this.instances();
@@ -330,16 +427,24 @@ class SoftPlc {
       if (!plc) throw new Error(`${path.basename(script)} belongs to no PLC: put it into the folder of one, or into tests/<PLC>/ (${listed.map(p => p.name).join(", ")})`);
       groups.set(plc.folder, [...(groups.get(plc.folder) || []), script]);
     }
-    const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "PLC Proof: running tests" },
+    const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `PLC Proof: running tests${compiled ? " (C++)" : ""}` },
       async progress => {
         const all = [];
-        for (const [root, files] of groups)
-          all.push(...(await this.deps.bridge(["softplc", "test", "--root", root, ...files], message => progress.report({ message }))).scripts);
+        for (const [root, files] of groups) {
+          const found = await this.deps.bridge(["softplc", "test", "--root", root, ...(compiled ? ["--backend", "cpp"] : []), ...files], message => progress.report({ message }));
+          if (found.fallback) this.exception({ plc: this.owner(listed, files[0])?.name || "tests", kind: "backend", severity: "warning", message: `tested with Python: ${found.fallback}`, count: 1 });
+          all.push(...found.scripts);
+        }
         return { scripts: all };
       });
     const out = this.deps.output;
+    this.forgetTests(scripts);
     let passed = 0;
     for (const found of result.scripts) {
+      const plc = this.owner(listed, found.script)?.name || "tests";
+      for (const report of found.reports || []) this.exception({ ...report, message: viewer.bare(report.message), plc, script: found.script });
+      if (found.state && found.state !== "RUN" && !(found.reports || []).some(r => r.severity === "error"))
+        this.exception({ plc, kind: "STOP", stop: true, message: found.reason, file: found.script, line: 1, script: found.script });
       const steps = found.results || [];
       const ok = steps.filter(s => s.ok).length;
       this.results.set(found.script, { passed: found.passed, ok, total: steps.length });
@@ -371,11 +476,12 @@ class SoftPlc {
     const total = result.scripts.length;
     const all = await this.tests(), held = all.map(file => this.results.get(file)).filter(Boolean);
     const good = held.filter(r => r.passed).length;
-    if (held.length) this.deps.tested?.(good === held.length, held.length === all.length ? `${good}/${all.length} passed`
-      : `${good}/${held.length} passed, ${all.length - held.length} not run`, at);
+    const note = compiled ? " (C++, no sanitizer)" : "";
+    if (held.length) this.deps.tested?.(good === held.length, (held.length === all.length ? `${good}/${all.length} passed`
+      : `${good}/${held.length} passed, ${all.length - held.length} not run`) + note, at);
     if (quiet) return { ...result, passed, total, reports: reports.size };
     const say = passed === total ? vscode.window.showInformationMessage : vscode.window.showErrorMessage;
-    say(`PLC Proof: ${passed}/${total} test script${total === 1 ? "" : "s"} passed (simulated time)` +
+    say(`PLC Proof: ${passed}/${total} test script${total === 1 ? "" : "s"} passed (simulated time)${note}` +
       (reports.size ? `; the sanitizer found ${reports.size}: see Problems` : ""), ...(passed === total && !reports.size ? [] : ["Show"])).then(pick => pick === "Show" && out.show(true));
     return result;
   }
@@ -428,23 +534,51 @@ class SoftPlc {
 
   async power(plc) {
     if (!await portFree(plc.port)) throw new Error(portTaken(plc.name, plc.port));
+    const compiled = this.backend() === "c++";
+    const transfers = path.join(this.need(), IO_FILE);
+    this.clearExceptions(plc.name);  // a new start: what the last run did is gone
     const child = this.deps.start(["softplc", "serve", "--root", plc.path, "--port", String(plc.port), "--control",
+      ...(fs.existsSync(transfers) ? ["--io", transfers, "--plc", plc.name] : []),
+      ...(compiled ? ["--backend", "cpp"] : []),  // the sanitizer too: for a program that falls back to Python
       ...(vscode.workspace.getConfiguration("tiaScl").get("softplcSanitizer") === false ? [] : ["--sanitize"])]);
-    const run = { child, state: "starting", reason: "", endpoint: "", port: plc.port };
+    const run = { child, state: "starting", reason: "", endpoint: "", port: plc.port, compiled };
     this.runs.set(plc.name, run);
-    this.refresh();
+    this.redraw();
     const out = this.deps.output;
     const line = text => {
       if (text.startsWith("REPORT ")) {
         const report = JSON.parse(text.slice(7));
         out.appendLine(`${plc.name}: ${report.severity}: ${report.block} line ${report.line}: ${report.message}`);
+        const own = file => file && this.origin(plc, projectFiles.respell(file));
+        this.exception({ ...report, file: own(report.file), copy: report.file, stack: (report.stack || []).map(c => ({ ...c, file: own(c.file) })), plc: plc.name });
         return this.live(plc, report);
       }
+      if (text.startsWith("BACKEND python: ")) {
+        run.compiled = false;
+        this.exception({ plc: plc.name, kind: "backend", severity: "warning", message: `runs on Python: ${text.slice(16)}`, count: 1 });
+      }
+      if (text.startsWith("STATUS ")) {  // every two seconds: not for the log
+        const status = JSON.parse(text.slice(7)), before = JSON.stringify(statusRows(run.status));
+        run.status = status;
+        if (JSON.stringify(statusRows(status)) !== before) this.redraw();
+        return;
+      }
+      const io = /^IO (ok|missing) (.+?): (.*)$/.exec(text);
+      if (io && io[1] === "missing") this.exception({ plc: plc.name, kind: "I/O", severity: "warning", message: `${io[2]}: ${io[3]}`, file: transfers, line: 1, count: 1 });
+      else if (io) for (const [key, found] of this.exceptions) if (found.plc === plc.name && found.kind === "I/O" && found.message.startsWith(`${io[2]}:`)) this.exceptions.delete(key);
       out.appendLine(`${plc.name}: ${text}`);
       const found = /OPC UA on (opc\.tcp:\/\/\S+?),/.exec(text);
       if (found) run.endpoint = found[1];
       const state = /^STATE (RUN|STOP) ?(.*)$/.exec(text);
-      if (state) { run.state = state[1].toLowerCase(); run.reason = state[2]; this.refresh(); }
+      if (state) {
+        run.state = state[1].toLowerCase(); run.reason = state[2];
+        if (run.state === "stop" && run.reason !== "stopped by the user") {
+          if (!this.stopped(plc.name)) this.exception({ plc: plc.name, kind: "STOP", stop: true, message: run.reason });  // no place is known
+          const [key, why] = this.stopped(plc.name);
+          offer(`The simulation of ${plc.name} stopped in ${viewer.where(why)}: ${viewer.explain(why).title}`, [{ label: "Show why", command: "tiaScl.softplcExceptions", args: [key] }]);
+        } else for (const found of this.exceptions.values()) if (found.plc === plc.name && !found.scripts) found.stop = false;  // it runs again
+        this.refresh();
+      }
       else if (/^(STOP|not compiled):/.test(text)) run.reason = text.replace(/^[^:]*:\s*/, "");
     };
     readline.createInterface({ input: child.stdout }).on("line", line);
@@ -536,7 +670,7 @@ const offer = (text, fixes) => vscode.window.showErrorMessage(text, ...fixes.map
 });
 
 function register(context, deps) {
-  const soft = new SoftPlc(deps);
+  const soft = new SoftPlc({ ...deps, context });
   const command = (name, run) => context.subscriptions.push(failures.command(name, async (...args) => {
     try { return await run(...args); } catch (error) {
       deps.output.appendLine(error.message);
@@ -549,6 +683,20 @@ function register(context, deps) {
   command("tiaScl.softplcCheck", () => soft.check());
   command("tiaScl.plcVerify", node => soft.verifyPlc(node));
   command("tiaScl.softplcTest", uri => soft.test(uri));
+  command("tiaScl.softplcClearExceptions", () => soft.clearExceptions());
+  command("tiaScl.softplcExceptions", key => viewer.show(context, soft, typeof key === "string" ? key : undefined));
+  // the line itself: (file, line, column), or an exception's row
+  command("tiaScl.softplcShowException", async (target, line, column) => {
+    const file = typeof target === "string" ? target : target?.found?.file;
+    if (!file) return;
+    if (!fs.existsSync(file)) throw new Error(`${file} is not there any more`);
+    if (/\.xml$/i.test(file) && isLadder(fs.readFileSync(file, "utf8"))) return vscode.commands.executeCommand("tiaScl.showLadder", vscode.Uri.file(file));
+    line ||= target?.found?.line; column ||= target?.found?.column;
+    const at = new vscode.Position(Math.max(0, (line || 1) - 1), Math.max(0, (column || 1) - 1));
+    await vscode.window.showTextDocument(vscode.Uri.file(file), { selection: new vscode.Range(at, at) });
+  });
+  command("tiaScl.softplcTransfers", () => soft.editTransfers());
+  command("tiaScl.softplcBackend", given => soft.chooseBackend(typeof given === "string" ? given : undefined));
   command("tiaScl.editTest", node => vscode.window.showTextDocument(fileOf(node)));
   command("tiaScl.softplcPort", (node, port) => soft.setPort(node, port));
   command("tiaScl.softplcProfile", uri => soft.profile(uri));
@@ -559,6 +707,7 @@ function register(context, deps) {
   context.subscriptions.push(soft, vscode.workspace.onDidCreateFiles(() => soft.refresh()),
     vscode.workspace.onDidSaveTextDocument(() => soft.refresh()),  // "files changed"
     vscode.workspace.onDidDeleteFiles(() => soft.refresh()),
+    vscode.workspace.onDidChangeConfiguration(event => event.affectsConfiguration("tiaScl.softplcBackend") && soft.refresh()),
     vscode.window.onDidChangeVisibleTextEditors(() => soft.profiled && soft.heat()),
     vscode.workspace.onDidChangeTextDocument(({ document, contentChanges }) => {  // its lines have moved
       if (soft.profiled && contentChanges.length && soft.profiled.lines.some(l => l.file === document.uri.fsPath)) soft.clearHeat();

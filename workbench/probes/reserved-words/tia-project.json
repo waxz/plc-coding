@@ -1,0 +1,9 @@
+{
+  "project": "ReservedWordsProbe",
+  "sources": ".",
+  "plc": {
+    "name": "probe",
+    "type": "OrderNumber:6ES7 511-1AK02-0AB0/V2.9",
+    "address": "192.168.10.250"
+  }
+}

@@ -1,0 +1,12 @@
+FUNCTION_BLOCK "T28"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      v : Real;
+   END_VAR
+
+
+BEGIN
+	   #v := TAN(0.0);
+END_FUNCTION_BLOCK
+

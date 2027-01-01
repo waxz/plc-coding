@@ -1,0 +1,14 @@
+FUNCTION_BLOCK "T76"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      t : String := '0a23';
+      w : Word;
+      s : Word := 1;
+   END_VAR
+
+
+BEGIN
+	   #s := ATH(IN := #t, N := 4, OUT => #w);
+END_FUNCTION_BLOCK
+

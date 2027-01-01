@@ -13,9 +13,12 @@ INTEGERS = {  # name: (bits, signed)
     "USInt": (8, False), "UInt": (16, False), "UDInt": (32, False), "ULInt": (64, False),
     "Byte": (8, False), "Word": (16, False), "DWord": (32, False), "LWord": (64, False),
     "Time": (32, True), "LTime": (64, True), "Date": (16, False), "Time_Of_Day": (32, False),
+    "LTime_Of_Day": (64, False), "LDT": (64, True),
     "S5Time": (16, False),
 }
 REALS = {"Real", "LReal"}
+NANOSECONDS = ("LTime", "LTime_Of_Day", "LDT")  # what a CPU counts in nanoseconds: milliseconds in here
+MILLISECONDS = ("Time", "Time_Of_Day", *NANOSECONDS)
 
 
 REFERENCES = ("VARIANT", "ANY", "POINTER")  # what the caller passes, not a copy
@@ -32,6 +35,8 @@ class Unsupported(Exception):
 class Struct:
     """Members by name, case-insensitive as in TIA; .types keeps each member's declared type."""
 
+    overlays = {}  # AT: names that are another member's memory (memory.Overlay); not among .values
+
     def __init__(self, kind="struct", block=None):
         self.kind, self.block = kind, block  # kind: struct | udt | fb | system; block: the FB or instruction
         self.values, self.types, self.names = {}, {}, {}
@@ -41,17 +46,21 @@ class Struct:
         self.values[key], self.types[key], self.names[key] = value, type_, name
 
     def has(self, name):
-        return name.upper() in self.values
+        return name.upper() in self.values or name.upper() in self.overlays
 
     def get(self, name):
         try:
             return self.values[name.upper()]
         except KeyError:
+            if name.upper() in self.overlays:
+                return self.overlays[name.upper()].read()
             raise Fault(f"no member {name}") from None
 
     def set(self, name, value):
         key = name.upper()
         if key not in self.values:
+            if key in self.overlays:
+                return self.overlays[key].write(value)
             raise Fault(f"no member {name}")
         self.values[key] = coerce(value, self.types[key])
 
@@ -83,6 +92,30 @@ class Array:
 
     def plain(self):
         return [plain(v) for v in self.items]
+
+
+class Reference:
+    """What REF(x) gives: where x is, as the way to it from what holds it, so that it stays right when a structure on
+    the way is assigned whole. None is NULL."""
+
+    def __init__(self, root, path, type_, text):
+        self.root, self.path, self.type, self.text = root, path, type_, text  # path: names and indices
+
+    def holder(self):
+        """(what holds the variable, its name or index there)"""
+        found = self.root
+        for key in self.path[:-1]:
+            found = found.get(key)
+        return found, self.path[-1]
+
+    def __eq__(self, other):
+        return isinstance(other, Reference) and self.root is other.root and self.path == other.path
+
+    def __hash__(self):
+        return hash((id(self.root), self.path))
+
+    def plain(self):
+        return f"REF({self.text})"
 
 
 def copied(value, type_=None):
@@ -120,7 +153,7 @@ class Opaque(Struct):
 
 
 def plain(value):
-    return value.plain() if isinstance(value, (Struct, Array)) else value
+    return value.plain() if isinstance(value, (Struct, Array, Reference)) else value
 
 
 def elementary(type_):
@@ -141,7 +174,7 @@ def coerce(value, type_):
         if isinstance(value, bool):
             value = int(value)
         if isinstance(value, float):
-            if name in ("Time", "LTime") and value != int(value):
+            if name in MILLISECONDS and value != int(value):
                 value = round(value)
             value = int(value)  # an implicit Real -> Int is refused by TIA; the checker says so
         mask = (1 << bits) - 1
@@ -194,7 +227,7 @@ def read_area(area, address, type_):
     if fmt is None:
         raise Unsupported(f"{type_} at an absolute address")
     byte = address.first // 8
-    value = _struct.unpack_from(">" + fmt, area, byte)[0]
+    value = _struct.unpack(">" + fmt, bytes(area[byte:byte + _struct.calcsize(fmt)]))[0]
     return value.decode("latin-1") if fmt == "c" else value
 
 
@@ -207,4 +240,5 @@ def write_area(area, address, type_, value):
     if fmt is None:
         raise Unsupported(f"{type_} at an absolute address")
     value = coerce(value, type_)
-    _struct.pack_into(">" + fmt, area, address.first // 8, value.encode("latin-1") if fmt == "c" else value)
+    data = _struct.pack(">" + fmt, value.encode("latin-1") if fmt == "c" else value)
+    area[address.first // 8:address.first // 8 + len(data)] = data

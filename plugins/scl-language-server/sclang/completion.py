@@ -45,13 +45,14 @@ BUILTINS = {
     "LEFT": (("IN", "L"), "String", "The first L characters."), "RIGHT": (("IN", "L"), "String", "The last L characters."),
     "MID": (("IN", "L", "P"), "String", "L characters from position P."),
     "FIND": (("IN1", "IN2"), "Int", "Position of IN2 in IN1, 0 when not found."),
+    "REF": (("IN",), "REF_TO", "A reference to the variable: p := REF(#x); then p^ is #x."),
     "MOVE_BLK": (("IN", "COUNT", "OUT"), "Void", "Copies COUNT array elements."),
     "FILL_BLK": (("IN", "COUNT", "OUT"), "Void", "Fills COUNT array elements with IN."),
 }
 CONVERTIBLE = ["Bool", "Byte", "Word", "DWord", *SIGNED[:3], *UNSIGNED[:3], "Real", "LReal"]
 KEYWORDS = ("IF THEN ELSIF ELSE END_IF CASE OF END_CASE FOR TO BY DO END_FOR WHILE END_WHILE REPEAT UNTIL END_REPEAT "
             "EXIT CONTINUE RETURN REGION END_REGION AND OR XOR NOT MOD TRUE FALSE").split()
-OPERATORS = "AND OR XOR NOT MOD TRUE FALSE THEN DO OF TO BY".split()
+OPERATORS = "AND OR XOR NOT MOD TRUE FALSE NULL THEN DO OF TO BY".split()
 DECLARATION_WORDS = "VAR VAR_INPUT VAR_OUTPUT VAR_IN_OUT VAR_TEMP END_VAR CONSTANT RETAIN STRUCT END_STRUCT Array BEGIN".split()
 SYSTEM_TYPES = ["TON_TIME", "TOF_TIME", "TP_TIME", "IEC_TIMER", "R_TRIG", "F_TRIG", "IEC_COUNTER", "CTU", "CTD", "CTUD"]
 
@@ -123,6 +124,8 @@ def escape(text):
 
 
 def shown(declared):
+    if isinstance(declared, tuple) and declared[0] == "ref_to":
+        return f"REF_TO {shown(declared[1])}"
     return navigate.shown(declared) if not isinstance(declared, tuple) or declared[0] != "array" else \
         "Array[" + ", ".join("*" if b is None else f"{b[0]}..{b[1]}" for b in declared[2]) + f"] of {navigate.shown(declared[1])}"
 
@@ -200,8 +203,8 @@ class Context:
         return None
 
     def type_of(self, chain):
-        """The declared type at the end of [(name token, indexed)], or None."""
-        (kind, value), indexed = chain[0]
+        """The declared type at the end of [(name token, what follows it: "[" an index, "^")], or None."""
+        (kind, value), _ = chain[0]
         name = bare(value).upper()
         declared = None
         variable = next((v for v in self.locals() if v.name.upper() == name), None)
@@ -211,35 +214,39 @@ class Context:
             declared = self.block_type(self.symbols.blocks[name])
         elif name in self.symbols.tags:
             declared = self.symbols.tags[name]
-        for position, ((_, part), index) in enumerate(chain):
+        for position, ((_, part), after) in enumerate(chain):
             if position:
                 found = next((v for v, _ in self.members(declared) if v.name.upper() == bare(part).upper()), None)
                 if found is None:
                     return None
                 declared = found.type
-            if index:
+            for step in after:
                 resolved = self.checker.resolve(declared)
-                if not resolved or resolved[0] != "array":
+                if not resolved or resolved[0] != ("array" if step == "[" else "ref_to"):
                     return None
                 declared = resolved[1]
         return declared
 
     def chain_before(self, end):
-        """The chain "a.b[i].c" that ends just before token number end: [((kind, value), indexed)], or []."""
+        """The chain "a.b[i].c" that ends just before token number end: [((kind, value), after)], or [].
+        after: "" or what stands between the name and the next ".", "[" for an index and "^" for itself."""
         chain, at = [], end - 1
         while at >= 0:
-            indexed = False
-            while at >= 0 and self.tokens[at][1] == "]":
+            after = ""
+            while at >= 0 and self.tokens[at][1] in ("]", "^"):
+                if self.tokens[at][1] == "^":
+                    after, at = "^" + after, at - 1
+                    continue
                 depth = 0
                 while at >= 0:
                     depth += {"]": 1, "[": -1}.get(self.tokens[at][1], 0)
                     at -= 1
                     if not depth:
                         break
-                indexed = True
+                after = "[" + after
             if at < 0 or self.tokens[at][0] not in ("word", "local", "quoted"):
                 return []
-            chain.insert(0, ((self.tokens[at][0], self.tokens[at][1]), indexed))
+            chain.insert(0, ((self.tokens[at][0], self.tokens[at][1]), after))
             if at >= 1 and self.tokens[at - 1][1] == ".":
                 at -= 2
                 continue
@@ -407,6 +414,7 @@ def complete(workspace, path, text, line, column):
         out = [item(name, KEYWORD, "elementary type", sort="1", replace=replace) for name in sorted(set(ELEMENTARY.values()) - {"Void"})]
         out += [item("Array", STRUCT, "Array[a..b] of …", insert="Array[${1:0}..${2:9}] of ${3:Bool}", snippet=True, sort="2", replace=replace),
                 item("Struct", STRUCT, "anonymous structure", insert=f"Struct\n{I}${{1:member}} : ${{2:Bool}};\nEND_STRUCT", snippet=True, sort="2", replace=replace)]
+        out += [item("REF_TO", KEYWORD, "a reference to a variable of this type", insert="REF_TO ${1:Int}", snippet=True, sort="2", replace=replace)]
         out += [item(name, CLASS, "system data type", sort="3", replace=replace) for name in SYSTEM_TYPES]
         out += [item(name, CLASS, "system data type", sort="4", replace=replace) for name in SYSTEM_STRUCTS]
         named = [(b.name, "PLC data type") for b in context.symbols.types.values()] + \
@@ -454,7 +462,7 @@ def complete(workspace, path, text, line, column):
                             filter_text=name if typed_kind == "local" else variable.name, sort="1", replace=replace))
             found = context.checker.resolve(variable.type)
             if at_start and found and found[0] in ("fb", "instance"):
-                signature = context.signature([(("local", name), False)])
+                signature = context.signature([(("local", name), "")])
                 if signature:
                     out.append(item(f"{name}(…)", FUNCTION, f"call {signature[0]}", signature_doc(signature),
                                     insert=call_text(context, name, signature), filter_text=variable.name, snippet=True, sort="1", replace=replace))
@@ -472,13 +480,13 @@ def complete(workspace, path, text, line, column):
                 f"{found[1]} instance" if found and found[0] == "instance" else "data block"
             out.append(item(name, MODULE, what, filter_text=filtered(block.name), sort="2", replace=replace))
             if at_start and found and found[0] in ("fb", "instance"):
-                signature = context.signature([(("quoted", name), False)])
+                signature = context.signature([(("quoted", name), "")])
                 if signature:
                     out.append(item(f"{name}(…)", FUNCTION, f"call {signature[0]}", signature_doc(signature),
                                     insert=call_text(context, name, signature), filter_text=filtered(block.name),
                                     snippet=True, sort="2", replace=replace))
         elif block.kind == "FC":
-            signature = context.signature([(("quoted", name), False)])
+            signature = context.signature([(("quoted", name), "")])
             result = shown(block.result) if block.result else "Void"
             if not at_start and result == "Void":
                 continue

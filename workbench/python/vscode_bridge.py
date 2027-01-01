@@ -452,7 +452,9 @@ def softplc(arguments, say):
         extensions, cycle, obs = _settings(arguments.root, Options)
         if str(Path(arguments.root).resolve()) not in sys.path:
             sys.path.append(str(Path(arguments.root).resolve()))
-        return loaded, Cpu(loaded, extensions=extensions, cycle_ms=cycle, obs=obs, **watch)
+        settings = program.settings_of(arguments.root)
+        return loaded, Cpu(loaded, extensions=extensions, cycle_ms=cycle, obs=obs, cpu_type=settings.get("cpu"),
+                           max_cycle_ms=settings.get("max_cycle_ms"), **watch)
 
     say("Compiling (offline)…")
     findings = compiler.check(arguments.root)
@@ -483,6 +485,11 @@ def softplc(arguments, say):
         found = profile(cpu, arguments.cycles, script_text)
         return {"root": str(arguments.root), **found, "state": cpu.state, "reason": cpu.reason,
                 "problems": [] if schedule["cycle"] or schedule["cyclic"] else [NOTHING_RUNS]}
+    if arguments.backend == "cpp":
+        try:
+            return {**summary, "backend": "cpp", "scripts": _compiled_tests(fresh, arguments.scripts, say)}
+        except CannotCompile as why:  # these run on Python, and the editor says so
+            summary["fallback"] = f"C++ can't run this program ({str(why).splitlines()[0]})"
     results = []
     for path in arguments.scripts:
         say(f"Running {Path(path).name}…")
@@ -495,6 +502,25 @@ def softplc(arguments, say):
         results.append({"script": str(Path(path).resolve()), **found, "state": cpu.state, "reason": cpu.reason,
                         "reports": cpu.sanitizer.findings()})
     return {**summary, "scripts": results}
+
+
+class CannotCompile(Exception):
+    pass
+
+
+def _compiled_tests(fresh, paths, say):
+    """The test scripts as one C++ program (softplc/cpp.py): fast, without the sanitizer."""
+    from softplc import cpp
+    from softplc.values import Fault, Unsupported
+    say("Compiling to C++…")
+    _, cpu = fresh()
+    try:
+        if cpu.meter:
+            raise Unsupported("softplc.json names a CPU type, which needs Python")
+        found = cpp.test(cpu, [(Path(path).name, Path(path).read_text(encoding="utf-8")) for path in paths])
+    except (Unsupported, Fault, ValueError) as error:
+        raise CannotCompile(str(error)) from None
+    return [{"script": str(Path(path).resolve()), **result} for path, result in zip(paths, found)]
 
 
 def plcsim(action, name):
@@ -540,7 +566,10 @@ def download(arguments, say):
                 raise ValueError(f"Not downloaded: the project has several PLCs ({', '.join(names)}); choose one")
         plc = tia.plc(arguments.device)
         if arguments.address:  # TIA goes to the address in the project, whatever was chosen in the editor
-            name = arguments.device or tia.project_info()["plcs"][0]["name"]
+            names = [p["name"] for p in tia.project_info()["plcs"]]
+            name = arguments.device or names[0]
+            if name not in names:
+                raise ValueError(f"Not downloaded: the TIA project has no PLC {name}; it has: {', '.join(names)}")
             there = addresses(name)
             if arguments.address not in there:
                 raise ValueError(f"Not downloaded: you chose the PLC at {arguments.address}, but {name} is at "
@@ -845,9 +874,11 @@ def parser():
     command.add_argument("action", choices=("check", "test", "serve", "instances", "deploy", "load", "profile"))
     command.add_argument("--cycles", type=int, default=200)
     command.add_argument("--sanitize", action="store_true")
+    command.add_argument("--backend", choices=("python", "cpp"), default="python", help="what runs the program in test and serve")
     command.add_argument("--root", required=True)
     command.add_argument("--port", type=int, default=4841)
     command.add_argument("--plc")
+    command.add_argument("--io", help="serve: softplc-io.json, transfer areas between simulated PLCs")
     command.add_argument("--control", action="store_true")
     command.add_argument("scripts", nargs="*")
     command = commands.add_parser("ladder")
@@ -958,7 +989,13 @@ def parser():
 
 
 def main(argv):
-    arguments = parser().parse_args(argv)
+    reader = parser()
+    arguments, more = reader.parse_known_args(argv)
+    # Python before 3.12.7 (Ubuntu 24.04's) leaves out the script names that come after an option
+    if more and (not hasattr(arguments, "scripts") or any(word.startswith("-") for word in more)):
+        reader.error(f"unrecognized arguments: {' '.join(more)}")
+    if more:
+        arguments.scripts = [*arguments.scripts, *more]
     if arguments.command == "lsp":
         from sclang.lsp import Server
         return Server(sys.stdin.buffer, sys.stdout.buffer).run()
@@ -978,7 +1015,9 @@ def main(argv):
         softplc_package()
         from softplc.__main__ import main as softplc_main
         return softplc_main(["serve", arguments.root, "--port", str(arguments.port), *(["--control"] if arguments.control else []),
-                             *(["--sanitize"] if arguments.sanitize else [])])
+                             *(["--sanitize"] if arguments.sanitize else []),
+                             *(["--backend", "cpp"] if arguments.backend == "cpp" else []),
+                             *(["--io", arguments.io, "--plc", arguments.plc] if arguments.io and arguments.plc else [])])
 
     def emit(**message):
         print(json.dumps(message), flush=True)  # ASCII only, so no console code page can spoil it

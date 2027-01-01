@@ -23,7 +23,7 @@ exports.run = async function () {
     // ---- the page: what each row offers ----
     const does = (row, other, careful) => compareView.operations({ file: "a.scl", ...row }, other, careful).map(o => o[0]).join();
     assert.deepStrictEqual(["here", "tia", "both", "only-here", "only-tia", "deleted", "gone", "same", "skipped", "removed", ""].map(status => does({ status, absent: status === "deleted" })),
-      ["push,tia,none", "tia,push,none", "none,tia,push", "push,delete,none", "tia,drop,none", "drop,tia,none", "none,delete", "none", "none", "none", "none"]);
+      ["push,tia,none", "tia,push,none", "none,tia,push", "push,delete,none", "tia,drop,none", "drop,tia,none", "none,push,delete", "none", "none", "none", "none"]);
     assert.deepStrictEqual(["here", "both", "only-here", "only-tia"].map(status => does({ status }, {})), ["none,tia,mine", "none,tia,mine", "none,delete", "tia,none"]);  // another project is never written to
     assert.deepStrictEqual([does({ status: "only-here" }, undefined, true), does({ status: "only-here", library: true }), does({ status: "both", library: true }, {})], ["none,push,delete", "push,none", "none"]);
     const project = { into: "Line1.ap21", side: "PLC" }, labels = (row, other) => compareView.operations({ file: "a.scl", ...row }, other).map(o => o[4]).filter(Boolean).join();

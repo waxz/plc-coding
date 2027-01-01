@@ -1,0 +1,5 @@
+# build.py: environments, native programs
+build/
+*.egg-info/
+# verify.py --export
+verify/plcsim.scl

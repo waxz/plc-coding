@@ -130,7 +130,7 @@ def held_types(kind):
         return set()
     if kind[0] == "named":
         return {str(kind[1]).upper()}
-    if kind[0] == "array":
+    if kind[0] in ("array", "ref_to"):
         return held_types(kind[1])
     if kind[0] == "struct":
         return set().union(*(held_types(v.type) for v in kind[1].values()))

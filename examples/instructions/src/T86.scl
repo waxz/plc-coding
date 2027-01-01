@@ -1,0 +1,14 @@
+FUNCTION_BLOCK "T86"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      a : Array[0..7] of Char;
+      s : String;
+      n : UInt;
+   END_VAR
+
+
+BEGIN
+	   Strg_TO_Chars(Strg := 'hi', pChars := 0, Cnt => #n, Chars := #a); Chars_TO_Strg(Chars := #a, pChars := 0, Cnt := 2, Strg => #s);
+END_FUNCTION_BLOCK
+

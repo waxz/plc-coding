@@ -258,7 +258,7 @@ a group to watch all of it.
   and connection settings as `layouts/<name>.json`. Forces and typed values are not stored. The
   page as you left it also comes back by itself.
 - **Interactive test:** add variables as controls (buttons, slider, entry) or indicators, or write
-  a script and press **Run test**. Each `expect` reports how long the PLC took to answer:
+  a script and press **Run test**. Each `expect` reports how long the PLC took to answer, and a failed one ends the test:
 
   ```text
   set Cmd.start = true
@@ -284,7 +284,7 @@ What the PLC needs:
 Limits:
 
 - **Force is not TIA's force.** The value is written again before every sample, and the program or
-  the input update can overwrite it in between. Forces end when you disconnect.
+  the input update can overwrite it in between. Forces end when you disconnect, and 90 s after the last page was closed.
 - **Sampling is by the PC**, 100 ms at the fastest: shorter pulses can be missed, unlike a TIA trace.
 - Not shown: `DTL` and other date types, `WString`, multi-dimensional arrays, arrays of structures.
 - The server listens on 127.0.0.1 only and has no login of its own.

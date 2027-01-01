@@ -1,0 +1,14 @@
+FUNCTION_BLOCK "T42"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      rec : "Rec";
+      bytes : Array[0..31] of Byte;
+      n : Int;
+   END_VAR
+
+
+BEGIN
+	   #n := "Size"(data := #rec, out := #bytes);
+END_FUNCTION_BLOCK
+

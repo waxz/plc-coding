@@ -1,0 +1,12 @@
+FUNCTION_BLOCK "T23"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      v : Real;
+   END_VAR
+
+
+BEGIN
+	   #v := SQRT(9.0);
+END_FUNCTION_BLOCK
+

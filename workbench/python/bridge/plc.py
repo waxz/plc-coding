@@ -41,6 +41,11 @@ NAME = r'("[^"]*"(?:\.[^\s=<>!~]+)?|[^\s=<>!~]+)'
 SIEMENS_URI = "http://www.siemens.com/simatic-s7-opcua"
 MAX_SECONDS = 600
 APPROVAL_SECONDS = 300
+MAX_SCRIPT_SECONDS = 3600  # all waits and "within" of a script together
+OPCUA_AUTO_HOURS = 8  # then OPC UA writes are confirmed again
+STATE_SECONDS = 10  # a status is shown that long before the PLC is asked again: it has only a few connections
+S7_GAP, S7_BLOCK = 16, 200  # bytes: tags this close are read in one request, which fits the smallest PDU
+STOPPED = "stopped: the connection was closed"
 
 
 class Denied(Exception):
@@ -344,6 +349,8 @@ def convert(value, type_name):
         return float(value)
     if type_name in ("String", "WString"):
         return str(value)
+    if isinstance(value, float) and not value.is_integer():
+        raise ValueError(f"{value} is not a whole number")
     return int(value) if not isinstance(value, str) else int(value.strip(), 0)
 
 
@@ -362,16 +369,27 @@ class S7Link:
         return getattr(Area, self.AREAS[area])
 
     def read(self, tags):
-        values = {}
-        for tag in tags:
-            area, db, byte, bit, type_name = s7_tag(tag)
-            if type_name == "Bool":
-                values[tag] = bool(self.client.read_area(self._area(area), db, byte, 1)[0] >> bit & 1)
+        """Tags that lie close together are read in one request: each is a round trip to the PLC."""
+        tags, blocks = list(tags), []  # blocks: [area, db, first byte, end, [(tag, byte, bit, type)]]
+        for (area, db, byte, bit, type_name), tag in sorted(((s7_tag(t), t) for t in tags),
+                                                            key=lambda p: (p[0][0], p[0][1] or 0, p[0][2])):
+            end = byte + (1 if type_name == "Bool" else struct.calcsize(S7_FORMAT[type_name]))
+            last = blocks[-1] if blocks else None
+            if last and last[:2] == [area, db] and byte <= last[3] + S7_GAP and end - last[2] <= S7_BLOCK:
+                last[3] = max(last[3], end)
+                last[4].append((tag, byte, bit, type_name))
             else:
-                data = self.client.read_area(self._area(area), db, byte, struct.calcsize(S7_FORMAT[type_name]))
-                value = struct.unpack(S7_FORMAT[type_name], bytes(data))[0]
-                values[tag] = value.decode("latin-1") if isinstance(value, bytes) else value
-        return values
+                blocks.append([area, db, byte, end, [(tag, byte, bit, type_name)]])
+        values = {}
+        for area, db, first, end, members in blocks:
+            data = bytes(self.client.read_area(self._area(area), db, first, end - first))
+            for tag, byte, bit, type_name in members:
+                if type_name == "Bool":
+                    values[tag] = bool(data[byte - first] >> bit & 1)
+                else:
+                    value = struct.unpack_from(S7_FORMAT[type_name], data, byte - first)[0]
+                    values[tag] = value.decode("latin-1") if isinstance(value, bytes) else value
+        return {tag: values[tag] for tag in tags}
 
     def write(self, values):
         from snap7.type import WordLen
@@ -411,9 +429,9 @@ class OpcUaLink:
         from asyncua import ua  # asyncua 3 takes NodeIds only, not text
         if tag.startswith("ns="):
             return self.client.get_node(ua.NodeId.from_string(tag))
-        parts = re.findall(r'"[^"]*"|[^."]+', tag)  # "Data".speed -> "Data"."speed"
-        quoted = ".".join(p if p.startswith('"') else f'"{p}"' if not re.fullmatch(r"\w+\[\d+\]", p)
-                          else '"{}"[{}]'.format(*re.fullmatch(r"(\w+)\[(\d+)\]", p).groups()) for p in parts)
+        # "Data".speed -> "Data"."speed"; an index stays with its name, quoted or not: a[1] and "a"[1] -> "a"[1]
+        parts = re.findall(r'(?:"([^"]*)"|([^."\[\]]+))(\[[\d, ]+\])?', tag)
+        quoted = ".".join(f'"{name or bare}"{index}' for name, bare, index in parts)
         return self.client.get_node(ua.NodeId(quoted, self.namespace))
 
     def read(self, tags):
@@ -504,6 +522,8 @@ def parse_script(script):
         steps.append(step)
     if not steps:
         raise ValueError("the script has no steps")
+    if sum(s.get("seconds", 0) for s in steps) > MAX_SCRIPT_SECONDS:
+        raise ValueError(f"the waits and time limits of a script add up to at most {MAX_SCRIPT_SECONDS} seconds")
     return steps
 
 
@@ -560,6 +580,7 @@ class Connection:
     log: list = field(default_factory=list)
     used: float = field(default_factory=time.monotonic)
     leased: bool = False  # made with the bridge's lease, and closed when that ends
+    stop: threading.Event = field(default_factory=threading.Event)  # set: what still runs on it ends
 
 
 class PlcService:
@@ -571,8 +592,9 @@ class PlcService:
             raise ValueError("confirm: all or real")
         self.confirm = confirm
         self.opcua_all = False  # started with --opcua-writes auto: nobody's OPC UA writes are confirmed
-        self._opcua = {}  # user -> whether at real PLCs too: whose OPC UA writes are free of confirmation
+        self._opcua = {}  # user -> (at real PLCs too, until when): whose OPC UA writes are free of confirmation
         self._shown = {}  # address: (when, kind) for state()
+        self._states = {}  # (address, rack, slot): (when, what state() found)
         self.targets = targets or Targets()
         self.approver = approver or NoPerson()
         self.opener = opener
@@ -680,7 +702,16 @@ class PlcService:
         return diagnose.collect(plc, server, port)
 
     def state(self, address, rack=0, slot=1):
-        """{state: RUN | STOP | ?, kind, instance?, error?} of the PLC at the address. Read only."""
+        """{state: RUN | STOP | ?, kind, instance?, error?} of the PLC at the address. Read only, and kept for
+        STATE_SECONDS, however many editors ask."""
+        asked = address, rack, slot
+        when, found = self._states.get(asked, (0, None))
+        if found is None or time.monotonic() - when >= STATE_SECONDS:
+            found = self._ask_state(address, rack, slot)
+            self._states[asked] = time.monotonic(), found
+        return dict(found)
+
+    def _ask_state(self, address, rack, slot):
         at, kind = self._shown.get(address, (0, None))
         if kind is None or time.monotonic() - at > 60:  # only shown here, and slow to find out: a download looks anew
             kind = self.targets.kind(address)
@@ -712,6 +743,7 @@ class PlcService:
             raise ValueError("name the PLCSIM instance")
         if action != "list" and name not in {i.get("name") for i in self.instances()}:
             raise ValueError(f"no PLCSIM instance named {name}")
+        self._states.clear()  # a simulator started or stopped shows at once
         return self._plcsim(action, name)
 
     @staticmethod
@@ -817,23 +849,39 @@ class PlcService:
 
     # ---- OPC UA writes that nobody confirms, one by one ----
     def opcua_auto(self, user=""):
-        return self.opcua_all or (user or "") in self._opcua
+        return self.opcua_all or self._switched(user) is not None
+
+    def _switched(self, user):
+        """None: this user's OPC UA writes are confirmed. Else whether they are free at real PLCs too."""
+        real, until = self._opcua.get(user or "", (None, 0))
+        return real if time.monotonic() < until else None
 
     def set_opcua_auto(self, on, user="", by=""):
-        """Whether this user's OPC UA writes are free of confirmation: at real PLCs too when the role covers them now. The
-        user decides it for the own login, and nobody is asked; it lasts until it is switched off or the bridge ends. S7
-        writes and downloads are confirmed as before."""
-        if on:
-            self._opcua[user or ""] = getattr(by, "real", False)
-        else:
-            self._opcua.pop(user or "", None)
+        """Whether this user's OPC UA writes are free of confirmation: at real PLCs too when the role covers them now.
+        Switching it on waits for a person, as a write does, so that no program frees its own writes; off needs nobody.
+        It lasts OPCUA_AUTO_HOURS, or until it is switched off or the bridge ends. S7 writes and downloads are confirmed as before."""
+        user = user or ""
+        if not on:
+            self._opcua.pop(user, None)
+        elif not self.opcua_all:
+            real = getattr(by, "real", False)
+            had = self._switched(user)
+            already = had is not None and (had or not real)
+            if not already and self.needs_person("real" if real else "plcsim"):
+                reach = "real PLCs and PLCSIM" if real else "PLCSIM simulators"  # who may answer goes by the first word
+                command = "\n".join([f"OPC UA writes to {reach}: stop asking for a confirmation.",
+                                     f"Every later OPC UA write and test script of {user or 'the bridge token'} then runs at once,",
+                                     f"from any program that has this login or token, for {OPCUA_AUTO_HOURS} hours, unless switched off before.",
+                                     *_asked(by)])
+                self.approver.ask({**_from(by), "action": "opcua-auto", "address": reach, "target": reach, "command": command})
+            self._opcua[user] = real, time.monotonic() + 3600 * OPCUA_AUTO_HOURS
         return {"opcua_auto": self.opcua_auto(user), "for_all": self.opcua_all}
 
     def _unasked(self, key, connection, by):
         user = getattr(by, "user", "")
         if connection.protocol != "opcua" or not self.opcua_auto(user):
             return False
-        return self.opcua_all or self._opcua.get(user) or self.kind_of(key, look=True) == "plcsim"  # allowed as an engineer: simulators
+        return self.opcua_all or self._switched(user) or self.kind_of(key, look=True) == "plcsim"  # allowed as an engineer: simulators
 
     @staticmethod
     def _granted(connection, decision):
@@ -847,6 +895,9 @@ class PlcService:
             now = connection.link.read(list(what))
         except Exception:
             now = {}
+        for tag, value in what.items():
+            if type(now.get(tag)) is int:  # before a person is asked about a value that would not be written
+                convert(value, "Int")
         lines = [f"{connection.protocol} write to {connection.address}:"]
         lines += [f"  {tag}: {json.dumps(now.get(tag, '?'))} -> {json.dumps(value)}" for tag, value in what.items()]
         decision = self.approver.ask({**_from(by), "action": "write", "address": connection.address, "protocol": connection.protocol,
@@ -858,6 +909,8 @@ class PlcService:
         connection = self._get(key)
         self._may_write(key, connection, values, by)  # may wait for a person: outside the lock
         with self._writer(connection):
+            if connection.stop.is_set():
+                raise ValueError(STOPPED)
             connection.link.write(dict(values))
         return {"written": list(values)}
 
@@ -893,11 +946,14 @@ class PlcService:
             started = time.monotonic()
             result = {"line": step["line"], "text": step["text"]}
             try:
+                if connection.stop.is_set():
+                    raise RuntimeError(STOPPED)
                 if step["kind"] == "set":
                     connection.link.write({step["name"]: step["value"]})
                     result.update(ok=True)
                 elif step["kind"] == "wait":
-                    time.sleep(step["seconds"])
+                    if connection.stop.wait(step["seconds"]):
+                        raise RuntimeError(STOPPED)
                     result.update(ok=True)
                 else:
                     end = started + step["seconds"]
@@ -910,7 +966,8 @@ class PlcService:
                             ok = OPERATORS[step["operator"]](a, e)
                         if ok or time.monotonic() >= end:
                             break
-                        time.sleep(self.poll)
+                        if connection.stop.wait(self.poll):
+                            raise RuntimeError(STOPPED)
                     result.update(ok=ok, read=actual)
             except Exception as error:
                 result.update(ok=False, error=str(error))
@@ -918,12 +975,21 @@ class PlcService:
                 break
             result["ms"] = round((time.monotonic() - started) * 1000)
             results.append(result)
+            if not result["ok"]:  # what follows counted on it: nothing more is written
+                break
         passed = all(r.get("ok") for r in results) and len(results) == len(steps)
         return {"passed": passed, "results": results}
+
+    def cancel(self, key):
+        """Ends a script that runs on the connection, without waiting for its turn as disconnect() does."""
+        connection = self.connections.get(key)
+        if connection:
+            connection.stop.set()
 
     def disconnect(self, key):
         connection = self.connections.pop(key, None)
         if connection:
+            connection.stop.set()
             connection.link.close()
         return {}
 

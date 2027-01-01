@@ -1,0 +1,8 @@
+ORGANIZATION_BLOCK "Main"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+
+BEGIN
+	   "Runner_DB"();
+END_ORGANIZATION_BLOCK
+

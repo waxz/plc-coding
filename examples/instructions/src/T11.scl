@@ -1,0 +1,13 @@
+FUNCTION_BLOCK "T11"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      c {InstructionName := 'CTUD_INT'; LibVersion := '1.0'} : CTUD_INT;
+      n : Int;
+   END_VAR
+
+
+BEGIN
+	   #c(CU := TRUE, CD := FALSE, R := FALSE, LD := FALSE, PV := 1); #n := #c.CV;
+END_FUNCTION_BLOCK
+

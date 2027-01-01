@@ -1,0 +1,12 @@
+FUNCTION_BLOCK "T95"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      n : Int;
+   END_VAR
+
+
+BEGIN
+	   #n := 0; WHILE #n < 3 DO #n += 1; END_WHILE; REPEAT #n += 1; UNTIL #n >= 6 END_REPEAT;
+END_FUNCTION_BLOCK
+

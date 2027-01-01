@@ -1,0 +1,13 @@
+FUNCTION_BLOCK "T74"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      s : String;
+      r : Real;
+   END_VAR
+
+
+BEGIN
+	   #s := '12.5 kg'; STRG_VAL(IN := #s, FORMAT := W#16#0000, P := 1, OUT => #r);
+END_FUNCTION_BLOCK
+

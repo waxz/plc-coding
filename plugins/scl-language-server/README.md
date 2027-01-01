@@ -49,6 +49,23 @@ Claude's `LSP` tool gets:
 
 The server also answers completion and signature help for editors that ask; Claude's `LSP` tool does not. TIA Portal's compile is still the last word; these checks only make its errors rarer.
 
+## SCL: grammar, reserved words, instructions
+
+What the language server's check takes is listed row by row in [softplc/LANGUAGE.md](../../softplc/LANGUAGE.md), beside
+what the SoftPLC compilers run:
+
+- **Basic grammar:** statements, expressions, literals and declarations are all read without a finding. A date or time
+  that does not exist (`D#2024-02-30`, `T#25d`) is an error.
+- **References:** `REF_TO`, `REF()`, `^` and `NULL` are checked, navigated and completed (`#p^.`). A reference mixed with a
+  value, `^` on something else, and references to two different elementary types are errors. Measured with TIA
+  Portal V21 on a CPU 1511-1 PN, and errors here too: assigning `NULL`, comparing two references, and `REF()` of what
+  another reference leads to. Where TIA allows a reference to be declared is not checked
+  (`python workbench/python/references_probe.py` makes a project that asks TIA).
+- **Reserved words:** a variable whose name TIA V21 refused is an error. Every word of
+  [docs/reserved-words.md](../../docs/reserved-words.md) was tried in TIA; words that are not in it were not.
+- **Built-in instructions:** an instruction it does not know is a warning. Many it knows by name only, so their
+  parameters are not checked (`ReadFromArrayDB`, `WAIT`, `UPDAT_PI`, `DataLogCreate` among them).
+
 ## The skill `tia-change-check`
 
 It tells Claude how to check a change before it reaches TIA Portal or a PLC, and what only a person may do:

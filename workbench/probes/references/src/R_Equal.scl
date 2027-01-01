@@ -1,0 +1,8 @@
+FUNCTION "R_Equal" : Void
+{ S7_Optimized_Access := 'TRUE' }
+VAR_TEMP
+    p : REF_TO Int; r : REF_TO Int; q : Bool;
+END_VAR
+BEGIN
+    #p := REF("Data".n); #r := #p; #q := #p = #r;
+END_FUNCTION

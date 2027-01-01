@@ -1,0 +1,8 @@
+FUNCTION "R_To_Bool" : Void
+{ S7_Optimized_Access := 'TRUE' }
+VAR_TEMP
+    p : REF_TO Bool; q : Bool;
+END_VAR
+BEGIN
+    #p := REF("Data".q); #q := #p^;
+END_FUNCTION

@@ -1,0 +1,16 @@
+FUNCTION_BLOCK "T1"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      r {InstructionName := 'R_TRIG'; LibVersion := '1.0'} : R_TRIG;
+      f {InstructionName := 'F_TRIG'; LibVersion := '1.0'} : F_TRIG;
+      go : Bool := TRUE;
+      up : Int;
+      down : Int;
+   END_VAR
+
+
+BEGIN
+	   #r(CLK := TRUE); IF #r.Q THEN #up += 1; END_IF; #f(CLK := #go); IF #f.Q THEN #down += 1; END_IF; #go := NOT #go;
+END_FUNCTION_BLOCK
+

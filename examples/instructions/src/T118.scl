@@ -1,0 +1,17 @@
+FUNCTION_BLOCK "T118"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      d : Date;
+      clock : Time_Of_Day;
+      stamp {InstructionName := 'DTL'; LibVersion := '1.0'} : DTL;
+      u {InstructionName := 'DTL'; LibVersion := '1.0'} : DTL;
+      ms : Time;
+      y : UInt;
+   END_VAR
+
+
+BEGIN
+	   #stamp := CONCAT_DATE_TOD(IN1 := #d, IN2 := #clock); #u := T_ADD(IN1 := #stamp, IN2 := T#90s); #ms := T_DIFF(IN1 := #u, IN2 := #stamp); #y := #stamp.YEAR;
+END_FUNCTION_BLOCK
+

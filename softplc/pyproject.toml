@@ -13,9 +13,14 @@ dependencies = []  # sclang (the SCL/LAD front end) comes from plc-coding's work
 
 [project.optional-dependencies]
 opcua = ["asyncua>=1.1"]
+s7 = ["python-snap7>=2"]
+verify = ["pymodbus>=3.9,<4"]  # verify.py: Modbus partners for MB_SERVER and MB_CLIENT
 
 [project.scripts]
 softplc = "softplc.__main__:main"
 
 [tool.setuptools.packages.find]
 include = ["softplc*"]
+
+[tool.setuptools.package-data]
+softplc = ["cpp_runtime.hpp", "cpp_comm.hpp"]

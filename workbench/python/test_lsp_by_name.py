@@ -49,7 +49,7 @@ class ByName(unittest.TestCase):
         self.assertEqual("north/tags/IO.xml", self.places([self.server.find({"name": "PumpRun"})["at"]])[0].split(":")[0])
 
     def test_a_local_name_by_its_line_and_a_wrong_name(self):
-        text = (self.root / "north" / "Tank.scl").read_text().splitlines()
+        text = [row.split("//")[0] for row in (self.root / "north" / "Tank.scl").read_text().splitlines()]  # code only
         line = next(n for n, row in enumerate(text, 1) if re.search(r"#\w", row))
         name = re.search(r"#(\w+)", text[line - 1]).group(1)
         self.assertTrue(self.places([self.server.find({"name": f"#{name}", "line": line, **self.of("north/Tank.scl")})["at"]])[0].startswith("north/Tank.scl:"))

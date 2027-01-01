@@ -189,6 +189,8 @@ expect "Rig".running == true within 2
 expect "Rig".speed ~ 600 +- 5 within 3
 wait 0.5
 ```
+A script stops at its first step that fails, a failed `expect` included, so nothing after it is written.
+Disconnecting stops a running script (Ctrl+C in `python -m bridge test` disconnects). The waits and time limits of a script add up to at most an hour.
 For a real PLC, a script that writes asks once, and the grant then covers the script's writes for 10 minutes.
 
 **Who is asked** (`--confirm`, set on the PC only): `all` (the default) asks a person for every download and write, PLCSIM included, so the simulator behaves like the real machine. `real` lets PLCSIM go ahead and confirms only real PLCs, for fast simulator runs. A real PLC in the lab gets no exception: it is a real PLC.

@@ -21,6 +21,7 @@ class Function:
     name = ""
     names = ()  # more names it answers to
     by_reference = False
+    with_frame = False  # call(cpu, args, frame): one that is about the block that calls it
 
     def call(self, cpu, args):
         raise NotImplementedError
@@ -88,11 +89,16 @@ class Registry:
 
 
 def default_registry():
-    from . import clock, communication, standard
+    from . import arraydb, clock, communication, control, convert, modbus, remote, standard
     registry = Registry()
     standard.install(registry)
     communication.install(registry)
     clock.install(registry)
+    remote.install(registry)
+    modbus.install(registry)
+    convert.install(registry)
+    arraydb.install(registry)
+    control.install(registry)
     return registry
 
 

@@ -15,11 +15,18 @@ def nested_comment(depth=8):
 
 
 COMMENT = nested_comment()
+# a typed literal ends where its value does: "T#5s-#x" and "INT#1..INT#3" are more than one token
+LITERAL = r"""P\#[\w.]+
+  | (?:D|DATE)\#\d+-\d+-\d+(?![\w:])
+  | (?:L?TOD|L?TIME_OF_DAY)\#\d+:\d+(?::\d+(?:\.\d\w*)?)?
+  | (?:DTL|L?DT|DATE_AND_TIME)\#\d+-\d+-\d+-\d+:\d+(?::\d+(?:\.\d\w*)?)?
+  | L?REAL\#[+-]?\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?(?![\w\#])
+  | [^\W\d]\w*\#[+-]?\w+(?:\#\w+)?(?:\.\d\w*)?"""
 TOKEN = re.compile(rf"""
     (?P<space>\s+) | (?P<comment>//[^\n]* | {COMMENT} | /\*.*?\*/) | (?P<open>\(\* | /\*)
   | (?P<attribute>\{{(?:'(?:\$.|[^'$])*'|[^}}'])*\}})
-  | (?P<string>'(?:\$.|[^'$\n])*') | (?P<local>\#(?:"[^"\n]*"|\w+)) | (?P<quoted>"[^"\n]*")
-  | (?P<badquote>['"]) | (?P<number>\d[\w\#.]*?(?=\.\.) | \d[\w\#.]*) | (?P<word>[^\W\d]\w*(?:\#[\w\#.\-:]+)?)
+  | (?P<string>(?:(?i:W?STRING|W?CHAR)\#)?'(?:\$.|[^'$\n])*') | (?P<local>\#(?:"[^"\n]*"|\w+)) | (?P<quoted>"[^"\n]*")
+  | (?P<badquote>['"]) | (?P<number>\d[\w\#.]*?(?=\.\.) | \d[\w\#.]*) | (?P<word>(?i:{LITERAL}) | [^\W\d]\w*)
   | (?P<symbol>:= | => | <= | >= | <> | \.\. | \*\* | \+= | -= | \*= | /= | .)""", re.VERBOSE | re.DOTALL)
 
 ASSIGNED = re.compile(r"[ \t]*(?::=|=>)")
@@ -171,7 +178,7 @@ def check(text, names=None, members=None):
             # two operands in a row, the second on a new line: the statement before was not ended
             if i and not waiting and kind in ("local", "quoted") and line > stream[i - 1][2]:
                 last = stream[i - 1]
-                if last[0] in ("local", "quoted", "number", "string") or last[1] in (")", "]") or (
+                if last[0] in ("local", "quoted", "number", "string") or last[1] in (")", "]", "^") or (
                         last[0] == "word" and i > 1 and stream[i - 2][1] == "."):
                     report(last[2], last[3], "';' is missing after this statement")
                     since = None
@@ -182,7 +189,7 @@ def check(text, names=None, members=None):
                 since = []
             elif word in SEPARATORS or word in ENDS or word == "REGION":
                 since = None
-            elif since is not None and word not in ("]", ")", "["):
+            elif since is not None and word not in ("]", ")", "[", "^"):
                 since.append(value)
         if body and kind == "quoted" and names and previous != ".":
             name = value[1:-1]

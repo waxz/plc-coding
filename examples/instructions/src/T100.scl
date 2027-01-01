@@ -1,0 +1,12 @@
+FUNCTION_BLOCK "T100"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      n : Int;
+   END_VAR
+
+
+BEGIN
+	   RE_TRIGR(); #n := 1;
+END_FUNCTION_BLOCK
+

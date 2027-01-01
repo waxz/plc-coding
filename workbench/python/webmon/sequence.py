@@ -116,6 +116,8 @@ class Runner:
                     break
                 result["ms"] = round((time.monotonic() - started) * 1000)
                 self.results.append(result)
+                if not result["ok"]:  # what follows counted on it: nothing more is written
+                    break
         finally:
             self.running = False
 

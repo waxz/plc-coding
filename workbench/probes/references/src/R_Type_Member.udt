@@ -1,0 +1,5 @@
+TYPE "R_Type_Member"
+STRUCT
+    p : REF_TO Int;
+END_STRUCT;
+END_TYPE

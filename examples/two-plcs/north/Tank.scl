@@ -20,6 +20,7 @@ VERSION : 0.1
       tick {InstructionName := 'TON_TIME'; LibVersion := '1.0'} : TON_TIME;
       history : Array[0..9] of Real;
       next : Int;
+      pulse : Bool;   // true for one scan, ten times a second
    END_VAR
 
    VAR_TEMP 
@@ -29,8 +30,9 @@ VERSION : 0.1
 
 
 BEGIN
-	  #tick(IN := NOT #tick.Q, PT := T#100ms);
-	  IF #tick.Q THEN
+	  // Q is taken from the call: reading #tick.Q elsewhere updates the timer on a real CPU, and the pulse is missed
+	  #tick(IN := NOT #pulse, PT := T#100ms, Q => #pulse);
+	  IF #pulse THEN
 	     IF #pump THEN
 	        #raw := MIN(IN1 := #raw + 500, IN2 := 27648);
 	     ELSIF #drain THEN

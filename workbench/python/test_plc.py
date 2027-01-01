@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 
 from bridge.client import HttpTia
-from bridge.plc import Denied, NoPerson, PlcService, Targets, parse_script
+from bridge.plc import Denied, NoPerson, PlcService, Targets, parse_script, convert
 from bridge.server import Bridge, make_server, tia_starter
 from tia import TiaError
 
@@ -188,8 +188,20 @@ class ServiceTests(unittest.TestCase):
         result = service.run(key, 'set "Cmd".start = true\nexpect "Rig".running == true within 1\n'
                                   'expect "Rig".speed ~ 600 +- 5\nwait 0.01')
         self.assertTrue(result["passed"], result)
-        failed = service.run(key, 'expect "Rig".speed > 700 within 0.05')
+        self.assertRaisesRegex(ValueError, "at most 3600", service.run, key, "wait 600\n" * 7)
+        stopper = threading.Timer(0.2, service.cancel, [key])
+        stopper.start()
+        began = time.monotonic()
+        stopped = service.run(key, 'wait 30\nset "Cmd".start = false')
+        self.assertLess(time.monotonic() - began, 10)
+        self.assertEqual((False, 1), (stopped["passed"], len(stopped["results"])))
+        self.assertIn("stopped", stopped["results"][0]["error"])
+        service.connections[key].stop.clear()
+        self.assertRaisesRegex(ValueError, "whole number", convert, 3.9, "Int")
+        self.assertEqual(3, convert(3.0, "Int"))
+        failed = service.run(key, 'expect "Rig".speed > 700 within 0.05\nset "Cmd".start = false')
         self.assertFalse(failed["passed"])
+        self.assertEqual(1, len(failed["results"]))  # it ends there: the write after it is not made
         self.assertEqual(598, failed["results"][0]["read"])
 
     def test_a_script_for_a_real_plc_asks_once(self):
@@ -256,7 +268,8 @@ class OpcUaTests(unittest.TestCase):
         index = cls.server.register_namespace(SIEMENS_URI)
         objects = cls.server.nodes.objects
         for name, value, kind in (('"Data"."speed"', 0, ua.VariantType.Int16), ('"Data"."run"', False, ua.VariantType.Boolean),
-                                  ('"Data"."level"', 1.5, ua.VariantType.Float)):
+                                  ('"Data"."level"', 1.5, ua.VariantType.Float),
+                                  ('"Data"."ok"[1]', True, ua.VariantType.Boolean), ('"Data"."my list"[2]."x"', 7, ua.VariantType.Int16)):
             objects.add_variable_with_id(ua.NodeId(name, index), ua.QualifiedName(name, index),
                                          ua.Variant(value, kind)).set_writable()
         cls.server.start()
@@ -274,6 +287,9 @@ class OpcUaTests(unittest.TestCase):
             self.assertEqual({'"Data".speed': 0}, values)
             self.assertIn("BadNodeIdUnknown", errors['"Gone".x'])
             self.assertIn("not a name", errors)
+            for name in ('"Data"."ok"[1]', '"Data".ok[1]', "Data.ok[1]"):  # the monitor's list writes the first
+                self.assertEqual({name: True}, link.read([name]))
+            self.assertEqual({'"Data"."my list"[2].x': 7}, link.read(['"Data"."my list"[2].x']))
             link.write({'"Data".speed': "42", '"Data".run': "true", '"Data".level': 2})
             values = link.read(['"Data".speed', '"Data".run', '"Data".level'])
             self.assertEqual((42, True, 2.0), (values['"Data".speed'], values['"Data".run'], values['"Data".level']))

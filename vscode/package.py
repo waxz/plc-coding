@@ -1,19 +1,21 @@
 """Packs the extension into tia-scl-<version>.vsix, without npm or vsce.
 
-    python package.py [--login-server https://login.example.com | --no-login-server]
+    python package.py [--login-server https://login.example.com | --no-login-server] [--linked]
 
 --login-server: the package needs activation: a user logs in at that server (login-server/), which gives a license.
 PLC_LOGIN_SERVER does the same, and the address is remembered beside the key (login-server/.keys/) for the next time.
 Without either it is the server in login-server.json, which holds its address and its public key: no secret, every
 package has them. --no-login-server: a package without activation, for everybody who has it.
 
-The package remembers where the tools are (this repository), so the installed extension needs no
-setting. A release has them inside instead: scripts/release.py. Install it with:  <editor>/bin/<editor>.cmd --install-extension tia-scl-<version>.vsix
+The package has the Python tools inside (tools/workbench and tools/softplc), so the installed extension needs neither
+this repository nor a setting. --linked: without them, using this repository's, for work on the tools. A release is
+built by scripts/release.py, for each platform. Install it with:  <editor>/bin/<editor>.cmd --install-extension tia-scl-<version>.vsix
 """
 import argparse
 import json
 import os
 import re
+import subprocess
 import zipfile
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -23,6 +25,28 @@ HERE = Path(__file__).resolve().parent
 FILES = [*sorted(f.name for f in HERE.glob("*.js")), *sorted(f"media/{f.name}" for f in (HERE / "media").iterdir() if f.is_file()),
          *sorted(f"guide/{f.name}" for f in (HERE / "guide").glob("*.md")), "vendor/plotly-basic.min.js", "vendor/plotly-LICENSE.txt", "package.json", "plc-project.schema.json", "icon.svg",
          "language-configuration.json", "scl.tmLanguage.json", "README.md"]
+
+REPOSITORY = HERE.parent
+TOOLS = ("workbench/python", "workbench/library", "softplc/softplc")  # they go into the package, side by side as here
+# tests, stand-ins and demos: they need the repository
+LEFT_OUT = re.compile(r"(^|/)(__pycache__/.*|[^/]*\.pyc|test_[^/]*|fake_[^/]*|testdata/.*|tests/.*|workflow_[^/]*|agent_probe\.py|example\.py)$")
+
+
+def tools():
+    """{path in the package: file} of the tools as they are here: what git knows and what is new and not ignored.
+    Without git (a downloaded copy of the repository), every file of their folders. (A release takes git's only.)"""
+    try:
+        said = subprocess.run(["git", "-C", str(REPOSITORY), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *TOOLS],
+                              capture_output=True, check=True).stdout.decode("utf-8")
+        names = [name for name in said.split("\0") if name]
+    except (OSError, subprocess.CalledProcessError):
+        names = [f.relative_to(REPOSITORY).as_posix() for folder in TOOLS for f in (REPOSITORY / folder).rglob("*") if f.is_file()]
+    found = {f"tools/{name}": REPOSITORY / name for name in names if not LEFT_OUT.search(name) and (REPOSITORY / name).is_file()}
+    for needed in ("tools/workbench/python/vscode_bridge.py", "tools/softplc/softplc/cpu.py"):
+        if needed not in found:
+            raise SystemExit(f"the package can't be built: {needed[6:]} is not there")
+    return found
+
 
 TYPES = """<?xml version="1.0" encoding="utf-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -119,5 +143,7 @@ if __name__ == "__main__":
     options = argparse.ArgumentParser()
     options.add_argument("--login-server", default="")
     options.add_argument("--no-login-server", action="store_true", help="no activation")
+    options.add_argument("--linked", action="store_true", help="without the tools: the extension uses this repository's")
     given = options.parse_args()
-    print(build(needs=needed(given.login_server, given.no_login_server)))
+    inside = {} if given.linked else {"tools": "tools/workbench", "bundle": tools()}
+    print(build(needs=needed(given.login_server, given.no_login_server), **inside))

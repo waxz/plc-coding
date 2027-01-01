@@ -7,6 +7,8 @@ from .model import SIZES
 from .s7 import S7Link, encode
 
 HISTORY = 6000  # samples kept: 20 minutes at 200 ms
+# seconds without a page asking, after which forces end. A browser may let a hidden tab ask only once a minute
+PAGE_GONE = 90
 
 
 class Monitor:
@@ -24,6 +26,8 @@ class Monitor:
         self.sequence = 0
         self.interval = 0.2
         self.message = ""
+        self.notice = ""  # why forces ended by themselves
+        self._seen = time.monotonic()
         self._stop = threading.Event()
         self._thread = None
 
@@ -39,7 +43,7 @@ class Monitor:
         self.disconnect()
         link = self.link_factory(address, rack, slot)
         with self.lock:
-            self.link, self.message = link, ""
+            self.link, self.message, self.notice = link, "", ""
             self.interval = min(max(interval, 0.05), 5.0)
             self.history.clear()
             self._stop = threading.Event()
@@ -112,6 +116,12 @@ class Monitor:
                 return
             self.write(name, text)
             self.forces[name] = (str(text), encode(self.variables[name], text))
+            self.notice = ""
+            self.seen()
+
+    def seen(self):
+        """A page is there."""
+        self._seen = time.monotonic()
 
     def read_one(self, name):
         with self.lock:
@@ -137,6 +147,9 @@ class Monitor:
         with self.lock:
             if not self.link:
                 return
+            if self.forces and time.monotonic() - self._seen > PAGE_GONE:
+                self.forces = {}
+                self.notice = f"forces ended: no page asked for {PAGE_GONE} s"
             for name, (_, data) in self.forces.items():
                 self.link.write(self.variables[name], data)
             values, self.errors = self.link.read([self.variables[n] for n in self.watched])
@@ -158,7 +171,7 @@ class Monitor:
         with self.lock:
             return {
                 "connected": self.link is not None,
-                "message": self.message,
+                "message": self.message or self.notice,
                 "sequence": self.sequence,
                 "watched": self.watched,
                 "forces": {name: text for name, (text, _) in self.forces.items()},

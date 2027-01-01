@@ -1,0 +1,15 @@
+FUNCTION_BLOCK "T39"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      a : Array[0..3] of Int;
+      b : Array[0..3] of Int;
+      n : Int;
+      s : Int;
+   END_VAR
+
+
+BEGIN
+	   #a[1] := 7; #s := MOVE_BLK_VARIANT(SRC := #a, COUNT := 1, SRC_INDEX := 1, DEST_INDEX := 2, DEST => #b); #n := #b[2] + #s;
+END_FUNCTION_BLOCK
+

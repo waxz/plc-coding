@@ -48,7 +48,7 @@ jobs:
         shell: bash
         run: |
           bad=0  # all of them run, also after one that fails
-          for t in project livemonitor types blocks firstload mergediff license manage; do echo "== $t"; python scripts/ci-run.py node vscode/test/$t.js || bad=1; done
+          for t in project livemonitor types blocks firstload mergediff license manage deploytool comparepage exceptions; do echo "== $t"; python scripts/ci-run.py node vscode/test/$t.js || bad=1; done
           python scripts/ci-run.py node --test "login-server/test/*.test.js" || bad=1
           exit $bad
 

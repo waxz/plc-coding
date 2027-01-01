@@ -1,0 +1,12 @@
+FUNCTION_BLOCK "T21"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      v : Int;
+   END_VAR
+
+
+BEGIN
+	   #v := LIMIT(MN := 1, IN := 9, MX := 5);
+END_FUNCTION_BLOCK
+

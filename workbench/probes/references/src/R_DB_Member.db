@@ -1,0 +1,7 @@
+DATA_BLOCK "R_DB_Member"
+{ S7_Optimized_Access := 'TRUE' }
+VAR
+    p : REF_TO Int;
+END_VAR
+BEGIN
+END_DATA_BLOCK

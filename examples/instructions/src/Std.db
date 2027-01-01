@@ -1,0 +1,14 @@
+DATA_BLOCK "Std"
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+   STRUCT 
+      w : Word;
+      d : DWord;
+      bytes : Array[0..7] of Byte;
+   END_STRUCT;
+
+
+BEGIN
+
+END_DATA_BLOCK
+

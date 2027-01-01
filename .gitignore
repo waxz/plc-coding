@@ -1,2 +1,4 @@
 __pycache__/
 dist/
+# the extension's sync state: base copies, logs
+.tia-sync/

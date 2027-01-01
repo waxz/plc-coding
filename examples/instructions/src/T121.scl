@@ -1,0 +1,13 @@
+FUNCTION_BLOCK "T121"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      d : DInt;
+      t : Time;
+   END_VAR
+
+
+BEGIN
+	   #d := TIME_TO_DINT(T#1s); #t := DINT_TO_TIME(5);
+END_FUNCTION_BLOCK
+

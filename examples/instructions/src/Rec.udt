@@ -1,0 +1,10 @@
+TYPE "Rec"
+VERSION : 0.1
+   STRUCT
+      a : Byte;
+      b : Bool;
+      n : Int;
+   END_STRUCT;
+
+END_TYPE
+

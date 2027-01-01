@@ -179,6 +179,20 @@ class LayoutTests(unittest.TestCase):
             self.assertRaises(ValueError, layouts.save, name, {})
 
 
+class ForceTests(unittest.TestCase):
+    def test_forces_end_when_no_page_asks(self):
+        monitor = Monitor(fake_link)
+        monitor.set_project({"n": var("n", "Int", 2)})
+        monitor.link = fake_link()
+        monitor.force("n", "5")
+        monitor.sample()
+        self.assertEqual({"n": "5"}, monitor.state(0)["forces"])
+        monitor._seen -= 91
+        monitor.sample()
+        self.assertEqual({}, monitor.state(0)["forces"])
+        self.assertIn("forces ended", monitor.state(0)["message"])
+
+
 class SequenceTests(unittest.TestCase):
     def setUp(self):
         self.monitor = Monitor(fake_link)
@@ -200,9 +214,10 @@ class SequenceTests(unittest.TestCase):
             expect x ~ 1.4 +- 0.2
             wait 0.01
         """)
-        self.assertEqual([True, True, True, False, True, True, True], [r["ok"] for r in results])
+        self.assertEqual([True, True, True, False], [r["ok"] for r in results])  # nothing after the failed expect
         self.assertEqual("read 40", results[3]["detail"])
         self.assertGreaterEqual(results[3]["ms"], 50)
+        self.assertEqual(2, len(self.monitor.link.client.writes))  # "set x" was not reached
 
     def test_a_bad_script_writes_nothing(self):
         for script in ("set go = true\nset nothing = 1", "set go = true\nset n = 99999",

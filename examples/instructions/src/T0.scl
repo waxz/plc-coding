@@ -1,0 +1,12 @@
+FUNCTION_BLOCK "T0"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      q : Bool;
+   END_VAR
+
+
+BEGIN
+	   #q := (TRUE & NOT FALSE) XOR (FALSE OR FALSE);
+END_FUNCTION_BLOCK
+

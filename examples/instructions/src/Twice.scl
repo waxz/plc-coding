@@ -1,0 +1,12 @@
+FUNCTION "Twice" : Int
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT 
+      in : Int;
+   END_VAR
+
+
+BEGIN
+	   #Twice := #in * 2;
+END_FUNCTION
+

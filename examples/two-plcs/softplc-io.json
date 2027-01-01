@@ -1,0 +1,14 @@
+{
+  "transfers": [
+    {
+      "from": "north %Q100",
+      "to": "south %I100",
+      "bytes": 512
+    },
+    {
+      "from": "south %Q100",
+      "to": "north %I100",
+      "bytes": 512
+    }
+  ]
+}

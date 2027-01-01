@@ -11,8 +11,8 @@ const PROMPT = "You are the assistant in the side bar of the PLC Proof editor ex
   "Work on PLC code with the language server, not by guessing from text: code_outline to find your way; find_symbol for where something is declared and used, " +
   "always before you rename, remove or change a declaration; read_ladder for LAD and FBD blocks instead of their XML. After each change of a source you are given the language server's " +
   "findings for it and for the files that use it (if not, call check_file): deal with errors before you go on. When the change is complete, call verify and report what it says.\n" +
-  "Each file change is shown to the person for approval. You can't push to TIA Portal or load a PLC: say when it is time and open " +
-  "the comparison page. Name places as path:line, relative to the project folder, so that they become links. Keep answers short: the side bar is narrow.";
+  "Each file change is shown to the person for approval. Nothing reaches TIA Portal or a PLC but through the tool deploy: call it only when the person asks for it; it asks the person itself. " +
+  "What was changed in TIA Portal too is merged by the person, on the comparison page. Name places as path:line, relative to the project folder, so that they become links. Keep answers short: the side bar is narrow.";
 
 const MOST = { own: 8000, agents: 16000 };  // characters: the whole goes on a command line, which Windows ends at 32,767
 const settings = () => vscode.workspace.getConfiguration("tiaScl");

@@ -1,0 +1,15 @@
+FUNCTION_BLOCK "T102"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      a : Array[0..3] of Int;
+      i : DInt := 9;
+      e {InstructionName := 'ErrorStruct'; LibVersion := '1.0'} : ErrorStruct;
+      n : Word;
+   END_VAR
+
+
+BEGIN
+	   #a[#i] := 7; GET_ERROR(#e); #n := #e.ERROR_ID;
+END_FUNCTION_BLOCK
+

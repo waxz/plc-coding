@@ -1,0 +1,12 @@
+FUNCTION_BLOCK "T63"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      v : Byte;
+   END_VAR
+
+
+BEGIN
+	   POKE_BOOL(area := 16#83, dbNumber := 0, byteOffset := 30, bitOffset := 2, value := TRUE); #v := PEEK(area := 16#83, dbNumber := 0, byteOffset := 30);
+END_FUNCTION_BLOCK
+

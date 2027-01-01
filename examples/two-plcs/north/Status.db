@@ -4,6 +4,7 @@ VERSION : 0.1
    VAR 
       high : Bool;   // written by Limits (LAD)
       low : Bool;
+      programVersion : String[16];   // of the program that runs: Main writes it
    END_VAR
 
 

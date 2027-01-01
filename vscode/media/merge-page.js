@@ -14,7 +14,10 @@
   // ---- the toolbar ----
   const press = { again: { again: true }, files: { files: true }, undo: { undo: true } };
   for (const [id, message] of Object.entries(press)) if ($(id)) $(id).onclick = () => { busy(); send(message); };
+  for (const way of ["go", "cancel"]) if ($(`gate-${way}`)) $(`gate-${way}`).onclick = () => { busy(); send({ gate: way }); };
   if ($("deploy")) $("deploy").onclick = () => send({ deploy: true });
+  if ($("load")) $("load").onclick = () => { busy(); send({ load: true }); };
+  if ($("other")) $("other").onclick = () => send({ other: true });
   if ($("more")) $("more").onclick = () => send({ more: true });
 
   // ---- the operation of each row ----
@@ -25,20 +28,27 @@
   const set = (r, what) => { const n = ops.get(r).findIndex(o => o[0] === what); if (n >= 0) draw(r, n); return n >= 0; };
   function draw(r, n) {
     r.dataset.at = n;
-    const [what, sign, colour, says] = now(r), cell = r.querySelector(".op");
-    cell.textContent = sign;
-    cell.className = `op ${colour}`;
-    cell.title = says + (ops.get(r).length > 1 ? "\nClick or press Space for something else" : "");
+    const [what, , , says] = now(r);
+    r.querySelector(".act").title = says;
     r.classList.toggle("does", what !== "none");
     for (const b of r.querySelectorAll(".act button")) b.classList.toggle("on", b.dataset.what === what);
   }
   const doing = list => list.filter(r => now(r)[0] !== "none").map(r => ({ file: r.dataset.open, side: now(r)[0] }));
+  // what Synchronize would do, in words, beside its button
+  const SAYS = { push: ["green", n => `\u2192 ${n} into TIA`], tia: ["blue", n => `\u2190 ${n} into ${document.body.dataset.side}`], mine: ["green", n => `\u2713 ${n} kept`], drop: ["red", n => `\u2715 ${n} deleted in TIA`], delete: ["red", n => `\u2715 ${n} deleted from ${document.body.dataset.side}`] };
+  function will() {
+    const said = Object.entries(SAYS).map(([what, [colour, text]]) => [colour, text, rows.filter(r => now(r)[0] === what).length]).filter(([, , n]) => n).map(([colour, text, n]) => el("b", { className: `op ${colour}`, textContent: text(n) }));
+    const open = rows.filter(r => r.dataset.status === "both" && !r.classList.contains("done") && now(r)[0] === "none").length;
+    if (open) said.push(el("b", { className: "bad", textContent: `? ${open} conflict${open > 1 ? "s" : ""} not decided` }));
+    $("will").replaceChildren(...(said.length ? said : [el("span", { className: "muted", textContent: rows.some(r => r.dataset.status !== "same" && ops.get(r).length > 1) ? "choose in the rows below" : "\u2713 nothing to do" })]));
+  }
   function counted(store = true) {
+    will();
     const all = doing(rows).length, some = doing(chosen()).length;
-    $("apply").textContent = `\u25b6\u25b6 ${WORD} all${all ? ` (${all})` : ""}`;
     $("apply").disabled = !all;
-    $("some").textContent = `\u25b6 ${WORD} selected${some ? ` (${some})` : ""}`;
+    $("some").textContent = `${WORD} selected${some ? ` (${some})` : ""}`;
     $("some").disabled = !some;
+    $("some").hidden = chosen().length < 2;  // for one row, its own buttons and "all" say enough
     if (store) keep({ ops: Object.fromEntries(rows.map(r => [key(r), now(r)[0]])) });
   }
   const next = list => { for (const r of list) draw(r, (+r.dataset.at + 1) % ops.get(r).length); counted(); };
@@ -69,16 +79,20 @@
   if ($("none")) $("none").onclick = () => { for (const r of rows) set(r, "none"); counted(); };
   $("apply").onclick = () => go(rows);
   $("some").onclick = () => go(chosen());
+  if ($("writeback")) $("writeback").onclick = () => { const gone = rows.filter(r => r.dataset.status === "gone"); for (const r of gone) set(r, "push"); counted(); go(gone); };
+  if ($("nextconflict")) $("nextconflict").onclick = () => { const open = rows.filter(r => r.dataset.status === "both" && !r.classList.contains("done")); for (const r of open) if (r.hidden) $("filter").value = ""; sift(); const at = open.findIndex(r => r.dataset.open === state().file); const to = open[(at + 1) % open.length]; if (to) select(to.dataset.open); };
 
   // ---- which rows are shown ----
-  const shows = { left: true, differ: true, equal: rows.every(r => r.dataset.show === "equal"), right: true, ...state().shows };
+  // what needs a decision is always there; the rest only when asked for, or when the PLC's rows are all there is
+  const shows = { plc: !rows.some(r => r.dataset.show === "work"), equal: false, ...state().seen };
   function sift() {
     const find = $("filter").value.trim().toLowerCase();
-    for (const r of rows) r.hidden = !shows[r.dataset.show] || !!find && !r.dataset.open.toLowerCase().includes(find) && !r.dataset.name.toLowerCase().includes(find) && r.dataset.type.toLowerCase() !== find;
+    for (const r of rows) r.hidden = find ? !r.dataset.open.toLowerCase().includes(find) && !r.dataset.name.toLowerCase().includes(find) && r.dataset.type.toLowerCase() !== find : shows[r.dataset.show] === false;
     for (const what of Object.keys(shows)) $(`show-${what}`).classList.toggle("on", shows[what]);
     $("nothing").hidden = rows.some(r => !r.hidden);
+    $("nothing").textContent = find ? "No object has this name." : "Nothing here needs you. The buttons above show the rest.";
   }
-  for (const what of Object.keys(shows)) $(`show-${what}`).onclick = () => { shows[what] = !shows[what]; keep({ shows }); sift(); };
+  for (const what of Object.keys(shows)) $(`show-${what}`).onclick = () => { shows[what] = !shows[what]; keep({ seen: { ...state().seen, [what]: shows[what] } }); sift(); };
   $("filter").value = state().filter || "";
   $("filter").oninput = () => { keep({ filter: $("filter").value }); sift(); };
   sift();
@@ -94,6 +108,7 @@
       for (const r of rows) r.classList.toggle("on", seen.indexOf(r) >= a && seen.indexOf(r) <= b);
     } else if (how.add) { row.classList.toggle("on"); from = row; }
     else { for (const r of rows) r.classList.toggle("on", r === row); from = row; }
+    $("split").classList.remove("alone");
     row.scrollIntoView({ block: "nearest" });
     keep({ file });
     counted(false);
@@ -103,7 +118,6 @@
     send({ select: file });
   }
   for (const row of rows) row.onclick = e => {
-    if (e.target.classList.contains("op")) { if (!row.classList.contains("on")) select(row.dataset.open); return next(row.classList.contains("on") ? chosen() : [row]); }
     select(row.dataset.open, { range: e.shiftKey, add: e.ctrlKey || e.metaKey });
   };
   $("list").addEventListener("scroll", () => keep({ y: $("list").scrollTop }));
@@ -128,6 +142,11 @@
     $("border").onpointermove = move;
     $("border").onpointerup = () => { $("border").onpointermove = null; };
   };
+
+  // ---- the menus: one open at a time, closed by a press elsewhere ----
+  const pop = (name, ...items) => el("details", { className: "pop" }, el("summary", { textContent: name }), el("div", {}, ...items.map(([button, text]) => el("div", { className: "item" }, button, el("span", { textContent: text })))));
+  addEventListener("click", e => { for (const d of document.querySelectorAll("details.pop[open]")) if (!d.contains(e.target) || e.target.tagName === "BUTTON") d.open = false; });
+  addEventListener("keydown", e => { if (e.key === "Escape") for (const d of document.querySelectorAll("details.pop[open]")) d.open = false; });
 
   // ---- one object ----
   const decide = (side, more) => { busy(); send({ side, file: shown.file, ...more }); };
@@ -204,13 +223,16 @@
     const rest = side => () => { for (const p of found) if (p.pick === null) p.pick = side; byHand = false; draw2(); };
     $("detail").replaceChildren(el("div", { className: "bar tools" },
       ...(one ? [] : [tool("\u2191", "Previous difference (Shift+F7)", () => step(-1)), tool("\u2193", "Next difference (F7)", () => step(1)), el("b", { className: "sep" })]),
-      ...(detail.mergeable ? [tool("\u270e", "Type in the text that goes into your file", () => { const box = $("result"); box.hidden = !box.hidden; keep({ edits: !box.hidden }); if (!box.hidden) box.focus(); }),
+      ...(detail.mergeable ? [
         tool("Save to my file", "Puts the chosen lines into your file", () => decide("text", { text: $("result").value }), { id: "save", className: "primary" }), el("span", { id: "left" }),
         tool("Keep mine for the rest", "", rest("mine"), { id: "restmine" }), tool(`Take ${names.short} for the rest`, "", rest("theirs"), { id: "resttheirs" }), el("b", { className: "sep" })] : []),
-      ...(one ? [] : [tool("Open in editor", "Both versions side by side, in a tab of their own", () => send({ diff: detail.file, status: detail.status }))]),
-      ...(detail.mergeable ? [tool("Merge editor", "The editor's own three-way merge", () => { busy(); send({ side: "merge", file: detail.file }); })] : []),
-      el("i"), el("span", { className: "muted", textContent: one ? "" : differences ? `${differences} difference${differences > 1 ? "s" : ""}` : "no difference in the text" })));
+      el("i"), el("span", { className: "muted", textContent: one ? "" : differences ? `${differences} difference${differences > 1 ? "s" : ""}` : "no difference in the text" }),
+      ...(one ? [] : [pop("More \u25be", ...(detail.mergeable ? [[tool("\u270e Edit", "", () => { const box = $("result"); box.hidden = !box.hidden; keep({ edits: !box.hidden }); if (!box.hidden) box.focus(); }), "Type in the text that goes into your file."],
+        [tool("Merge editor", "", () => { busy(); send({ side: "merge", file: detail.file }); }), "The editor's own three-way merge, on a copy."]] : []),
+      [tool("Open in editor", "", () => send({ diff: detail.file, status: detail.status })), "Both versions side by side, in a tab of their own."])]),
+      tool("\u2715", "Close the lines", () => { for (const r of rows) r.classList.remove("on"); shown = undefined; keep({ file: undefined }); $("split").classList.add("alone"); counted(false); })));
     const box = $("detail");
+    if (detail.mergeable && differences) box.append(el("p", { className: "muted", textContent: `Left: your file. Right: ${names.theirs}. At each difference press \u00ab to take ${names.short} lines or \u00bb to keep yours, then Save to my file.` }));
     if (detail.note) box.append(el("p", { className: "muted", textContent: detail.note }));
     if (detail.mine === null && detail.theirs === null) return;
     box.append(el("div", { className: "heads" }, el("b", { textContent: detail.mine === null ? "" : `${names.mine}: ${detail.file}` }), el("span"), el("b", { textContent: detail.theirs === null ? "" : `${names.theirs}: ${detail.name}` })), el("div", { id: "parts" }));
@@ -235,8 +257,7 @@
   // the page is written anew after each decision: go on with the next conflict, else stay with the object
   $("list").scrollTop = state().y || 0;
   const was = rows.find(r => r.dataset.open === state().file && !r.hidden), waits = rows.find(r => r.classList.contains("both") && !r.classList.contains("done"));
-  const first = was && !was.classList.contains("done") ? was : waits || was || rows.find(r => !r.hidden);
+  const first = was && !was.classList.contains("done") ? was : waits || was;
   if (first) select(first.dataset.open, { again: true });
-  else $("detail").replaceChildren(el("p", { className: "muted", textContent: "Choose an object above." }));
   counted(false);
 })();

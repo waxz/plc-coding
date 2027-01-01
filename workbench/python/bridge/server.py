@@ -103,6 +103,7 @@ class Bridge:
         self._tia_used = False  # whether the lease was used for TIA Portal, where it may have a project open
         self.jobs = {}
         self.free = set()  # jobs whose result is read without the lease
+        self._swept = 0.0  # when old jobs were last looked for
         self._queue = queue.Queue()
         self._done = threading.Condition()
         # Tag access waits neither behind TIA Portal nor behind another PLC: a PLC that is off holds every
@@ -315,7 +316,11 @@ class Bridge:
             self._finish(job, reply)
 
     def _forget_old(self):
-        old = time.time() - 3600
+        """Once a minute: looking through an hour's jobs after each one took longer the more there were."""
+        if time.time() - self._swept < 60:
+            return
+        self._swept = time.time()
+        old = self._swept - 3600
         for job in [j for j, v in list(self.jobs.items()) if v.get("finished", time.time()) < old]:
             self.jobs.pop(job, None)
             self.free.discard(job)
@@ -475,6 +480,14 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):  # to stderr, without query strings
         who = f"  {identity.describe(self.who)}" if self.who else ""
         sys.stderr.write(f"{self.address_string()} {self.command} {urlparse(self.path).path} {args[1] if len(args) > 1 else ''}{who}\n")
+
+    def handle(self):
+        try:
+            super().handle()
+        except ConnectionError as error:  # the client closed without waiting for its answer, as a reloaded editor does
+            self.close_connection = True
+            sys.stderr.write(f"{self.address_string()} gone before the answer to {getattr(self, 'command', None)} "
+                             f"{urlparse(getattr(self, 'path', '')).path}: {type(error).__name__}\n")
 
     def reply(self, status, body=None):
         data = json.dumps(body if body is not None else {}).encode()
@@ -740,6 +753,8 @@ class Handler(BaseHTTPRequestHandler):
             function, args, kwargs = calls[action]()
         except KeyError as error:
             return self.reply(400, {"error": f"missing {error.args[0]}"})
+        if action == "disconnect" and "id" in body:
+            service.cancel(body["id"])  # now: the disconnect itself waits behind a script that runs
         where = service.address_of(body["id"]) if "id" in body else None
         # each connection has a lane: a write that waits for a person holds up nobody else's values
         on = body["id"] if where else body["address"] if action == "connect" else None

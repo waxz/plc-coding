@@ -35,7 +35,7 @@ async function check() {
 
     const part = rows => ({ getChildren: () => rows || [], getTreeItem: x => x });
     const made = stages({ license: { needed: false }, results, tree: { ...part(), monitor: () => ({ label: "Monitor" }) }, files: part(), loose: part(), library: part(), projects: part(),
-      soft: { ...part(), parts: async () => ({ tests: [], instances: [], running: 0, profile: "" }) },
+      soft: { ...part(), parts: async () => ({ tests: [], instances: [], exceptions: [], running: 0, profile: "" }) },
       link: { ...part(), state: { connected: false, token: "missing" } }, plcStatus: part(), connection: { ...part(), parts: () => [[], 0] },
       chain: { waiting: 2 }, bridgeUrl: () => "http://bridge", projectFile: () => "C:\\p\\p.ap21", target: () => "" });
     assert.deepStrictEqual(made.map(s => s.id), ["user", "project", "verify", "tia", "plc"]);

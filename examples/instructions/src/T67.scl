@@ -1,0 +1,18 @@
+FUNCTION_BLOCK "T67"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      low : Int;
+      v : Int := 5;
+      high : Int := 10;
+      part : Real;
+      zero : Real;
+      full : Real := 100.0;
+      r : Real;
+   END_VAR
+
+
+BEGIN
+	   #part := NORM_X(MIN := #low, VALUE := #v, MAX := #high); #r := SCALE_X(MIN := #zero, VALUE := #part, MAX := #full);
+END_FUNCTION_BLOCK
+

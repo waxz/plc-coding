@@ -7,6 +7,8 @@ import contextlib
 import re
 import tempfile
 import unittest
+from unittest import mock
+import json
 from pathlib import Path
 
 import project_sync
@@ -126,6 +128,21 @@ class Push(unittest.TestCase):
         self.assertEqual((False, 1, False), (done["saved"], done["errors"], self.plc.saved))
         self.assertIn('Could not find type "Pump"', done["findings"][0]["message"])
 
+    def test_what_was_deleted_in_tia_is_sent_again(self):
+        (self.own / "blocks" / "Pump_DB.db").write_text(INSTANCE, encoding="utf-8")
+        (self.own / "blocks" / "Pump.xml").write_text(LAD.format(kind="FB", name="Pump"), encoding="utf-8")
+        self.assertTrue(self.push()["saved"])
+        self.compare()
+        self.assertEqual([], project_sync.Folder(self.root).changed())
+        self.plc.blocks.held.clear()  # emptied behind the folder's back
+        statuses = self.compare()
+        self.assertEqual(("gone", "gone", "gone"), (statuses["Main"], statuses["Pump"], statuses["Pump_DB"]))
+        self.assertEqual("gone", self.compare()["Main"])  # still said the second time
+        done = self.push()
+        self.assertTrue(done["saved"], done)
+        self.assertEqual({"Main", "Pump", "Pump_DB"}, set(self.plc.blocks.held))
+        self.assertEqual("same", self.compare()["Main"])
+
     def test_the_default_tag_table_is_emptied(self):  # where its deletion was asked for otherwise, as by an upload
         (self.own / "tags" / "Default tag table.xml").unlink()
         self.assertTrue(self.push()["saved"])
@@ -139,6 +156,152 @@ class Push(unittest.TestCase):
         self.assertTrue(self.push()["saved"])
         self.assertIn("Upload order: Pump.xml, Pump_DB.db", self.said)
         self.assertFalse([s for s in self.said if "once more" in s])
+
+
+class OwnLayout(unittest.TestCase):
+    """Sources written here and kept beside each other, not in blocks/ as a pull lays them out."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root, self.plc = Path(folder.name).resolve(), Plc()
+        self.plc.blocks.held = {"Main": ("SCL", SCL)}
+        self.own = self.root / "tia-source" / "PLC_1"
+        self.own.mkdir(parents=True)
+        (self.own / "Main.scl").write_text(SCL, encoding="utf-8")
+
+    def compare(self):
+        rows = project_sync.compare(self.plc, self.root, "PLC_1", lambda text: None)["rows"]
+        return {r["file"].removeprefix("tia-source/PLC_1/"): r["status"] for r in rows if r["kind"] == "block"}
+
+    def sources(self):
+        return sorted(p.relative_to(self.own).as_posix() for p in self.own.rglob("*.scl"))
+
+    def test_a_block_that_was_the_same_stays_in_its_file(self):
+        self.assertEqual({"Main.scl": "same"}, self.compare())
+        self.assertEqual({"Main.scl": "same"}, self.compare())
+        project_sync.pull(self.plc, self.root, "PLC_1", lambda text: None)
+        self.assertEqual(["Main.scl"], self.sources())
+
+    def test_a_record_of_a_copy_that_is_gone_is_dropped(self):
+        folder, copy = project_sync.Folder(self.root), "tia-source/PLC_1/blocks/Main.scl"
+        project_sync.write(folder.base(copy), SCL)
+        folder.manifest = {"device": "PLC_1", "objects": {copy: {"name": "Main", "kind": "block"}}}
+        folder.save()
+        self.assertEqual([], project_sync.Folder(self.root).deleted())  # not a block to delete in TIA
+        self.assertEqual({"Main.scl": "same"}, self.compare())
+        self.assertEqual(["tia-source/PLC_1/Main.scl"],
+                         [r for r in project_sync.Folder(self.root).manifest["objects"] if r.endswith(".scl")])
+
+
+class Station(unittest.TestCase):
+    def test_the_only_plc_is_not_taken_when_the_address_says_another(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root, tia = Path(folder.name), Plc()
+        tia.devices = lambda: [{"items": [{"name": "PLC_1", "addresses": ["192.168.0.1"]}]}]
+        def station(address):
+            (root / "plc-project.json").write_text(json.dumps({"version": 1, "sourceFolder": ".", "plcs": [
+                {"name": "spare", "folder": "src", "bridge": {"address": address}}]}), encoding="utf-8")
+            with mock.patch.object(project_sync, "addresses", lambda _: {"PLC_1": ["192.168.0.1"]}):
+                return project_sync.station(tia, root, "spare")
+        self.assertEqual("PLC_1", station("192.168.0.1"))
+        with self.assertRaisesRegex(ValueError, "no PLC spare in the project"):
+            station("192.168.0.9")
+
+
+class NewProjectOnly(unittest.TestCase):
+    def test_a_probe_is_never_taken_for_a_plc_of_another_project(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root, tia = Path(folder.name), Plc()
+        (root / "src").mkdir()
+        (root / "src" / "Main.scl").write_text(SCL, encoding="utf-8")
+        (root / "plc-project.json").write_text(json.dumps({"version": 1, "sourceFolder": ".",
+            "plcs": [{"name": "probe", "folder": "src", "newProjectOnly": True}]}), encoding="utf-8")
+        for device in (None, "probe", "PLC_1"):
+            with self.assertRaisesRegex(ValueError, "only for a TIA project of its own"):
+                project_sync.compare(tia, root, device, lambda text: None)
+        self.assertEqual({"Main"}, set(tia.blocks.held))
+
+
+class NoHardwareFile(unittest.TestCase):
+    def test_a_one_plc_project_without_a_hardware_file_can_be_built(self):  # entries() says "hardware": None
+        import tia_project
+        config = {"project": "p", "sources": ".", "plc": {"name": "probe", "type": "t", "address": "1"}}
+        entry = tia_project.entries(config)[0]
+        self.assertIsNone(tia_project.hardware_of(".", entry))
+        self.assertEqual({}, tia_project.commissioning_of(".", entry))
+
+
+class OnlyPlc(unittest.TestCase):
+    def test_the_tia_name_given_for_the_folders_only_plc_still_finds_its_files(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root, tia = Path(folder.name), Plc()
+        tia.devices = lambda: []
+        tia.blocks.held = {"Main": ("SCL", SCL)}
+        (root / "src").mkdir()
+        (root / "src" / "Main.scl").write_text(SCL, encoding="utf-8")
+        (root / "plc-project.json").write_text(json.dumps({"version": 1, "sourceFolder": ".",
+                                                           "plcs": [{"name": "spare", "folder": "src"}]}), encoding="utf-8")
+        rows = project_sync.compare(tia, root, "PLC_1", lambda text: None)["rows"]
+        self.assertEqual("same", next(r["status"] for r in rows if r["name"] == "Main"))
+        self.assertEqual(["src/Main.scl"], [r["file"] for r in rows if r["kind"] == "block"])
+        self.assertEqual(["spare"], project_sync.Folder(root).devices())
+
+
+class TagsTiaMakes(unittest.TestCase):
+    """%MW50 in a source: TIA puts a tag "Tag__<time stamp>" into the default table for it. That is nobody's change."""
+
+    def test_they_are_no_difference(self):
+        made = {"name": "Tag__639343998384033017", "type": "Word", "address": "%MW50"}
+        own = {"name": "Lamp", "type": "Bool", "address": "%Q0.0"}
+        table = lambda *tags: tagtable.write("Default tag table", list(tags))  # noqa: E731
+        self.assertTrue(project_sync.blank(table(made)))
+        self.assertFalse(project_sync.blank(table(made, own)))
+        self.assertFalse(project_sync.blank(table({**made, "name": "Tag_1"})))  # one that a person made in TIA's editor
+        self.assertTrue(project_sync.alike(table(), table(made)))
+        self.assertTrue(project_sync.alike(table(own), table(made, own)))
+        self.assertFalse(project_sync.alike(table(), table(own)))
+
+
+    def test_sources_keep_the_address(self):
+        """TIA gives the source out with the tag's name: no other project, and no simulation, knows it."""
+        mine = SCL.replace("   ;", "   %MW50 := 16#1; %M52.1 := %MW50 = 2;")
+        names = {"%MW50": "Tag__639343998384033017", "%M52.1": "Tag__639343998384083025"}
+
+        class Tia(Plc):
+            def import_sources(self, path):  # as TIA does
+                super().import_sources(path)
+                kind, text = self.blocks.held["Main"]
+                for address, name in names.items():
+                    text = text.replace(address, f'"{name}"')
+                self.blocks.held["Main"] = (kind, text)
+                self.tags.held["Default tag table"] = ("", tagtable.write("Default tag table", [
+                    {"name": name, "type": "Word", "address": address} for address, name in names.items()]))
+        with tempfile.TemporaryDirectory() as folder:
+            root, plc = Path(folder).resolve(), Tia()
+            plc.blocks.held["Main"] = ("SCL", SCL)
+            project_sync.pull(plc, root, None, print)
+            main = root / "tia-source" / "PLC_1" / "blocks" / "Main.scl"
+            status = lambda: {r["name"]: r["status"] for r in project_sync.compare(plc, root, None, print)["rows"]}["Main"]  # noqa: E731
+            push = lambda: project_sync.push(plc, root, [], "p.ap21", print, lambda *_: contextlib.nullcontext(type("Guard", (), {})()))  # noqa: E731
+            for text in (mine, mine.replace("= 2", "= 3")):  # and the next push finds no conflict
+                main.write_text(text, encoding="utf-8")
+                done = push()
+                self.assertEqual(([], True), (done["conflicts"], done["saved"]))
+                self.assertIn('"Tag__', plc.blocks.held["Main"][1])
+                self.assertNotIn("Tag__", main.read_text(encoding="utf-8"))
+                self.assertIn("%MW50 := 16#1", main.read_text(encoding="utf-8"))
+                self.assertEqual("same", status())
+            # a folder that an earlier version left with TIA's names: TIA's version puts the addresses back
+            held = plc.blocks.held["Main"][1]
+            main.write_text(held, encoding="utf-8")
+            project_sync.write(project_sync.Folder(root).base("tia-source/PLC_1/blocks/Main.scl"), held)
+            self.assertEqual("tia", status())
+            # a name that is no tag of the project stays as it is
+            self.assertEqual('"Tag__111111111111111"', project_sync.addresses_back(plc)('"Tag__111111111111111"', root))
 
 
 class DefaultTable(unittest.TestCase):

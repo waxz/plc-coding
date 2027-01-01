@@ -1,0 +1,13 @@
+FUNCTION "RefAdd" : Void
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT 
+      target : REF_TO Int;
+      rec : REF_TO "RefRec";
+   END_VAR
+
+
+BEGIN
+	  #target^ := #rec^.speed + #rec^.a[1];
+END_FUNCTION
+

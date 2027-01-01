@@ -109,6 +109,8 @@ def chains(tokens, at):
             chain.append([tokens[n + 1][0], tokens[n + 1][1], None])
             text += "." + tokens[n + 1][1]
             n += 2
+        elif word == "^":  # what a reference refers to has no name of its own on the server
+            text, fine, n = text + "^", False, n + 1
         else:
             break
     return chain, text, n, fine

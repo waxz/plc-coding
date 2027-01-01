@@ -33,7 +33,8 @@ async function check() {
     w.showErrorMessage = w.showWarningMessage = w.showInformationMessage = async text => { popups.push(text); };
     let answer;
     const job = viewer.job, sent = [];
-    viewer.job = async (start, output, args, report) => args[0] !== "download" ? job(start, output, args, report) : (sent.push([...args]), answer(args, report));
+    viewer.job = async (start, output, args, report) => args[0] === "compare" ? (sent.push([...args]), { rows: [], plc: { differences: 0 } })  // asked before and after every download
+      : args[0] !== "download" ? job(start, output, args, report) : (sent.push([...args]), answer(args, report));
     await settings().update("bridge", url, true);
     await settings().update("project", "C:\\Projects\\Line1\\Line1.ap21", true);
     await vscode.extensions.getExtension("local.tia-scl").activate();
@@ -57,11 +58,11 @@ async function check() {
     const flat = rows => rows.flatMap(r => [r, ...flat(r.rows || [])]), row = (stage, label) => flat(stages[stage].rows).find(r => r.label === label);
 
     // the PLC panel: what is sent and what is read are apart, each with its place for a status
-    assert.deepStrictEqual(row("plc", "Send to the PLC").rows.map(r => [r.label, r.job]), [["Deploy my files\u2026", "deploy"], ["Download the TIA project\u2026", "downloadSoftware"]]);
+    assert.deepStrictEqual(row("plc", "Send to the PLC").rows.map(r => [r.label, r.job]), [["Deploy\u2026", "deploy"]]);
     assert.deepStrictEqual(row("plc", "Read from the PLC").rows.map(r => [r.label, r.job]), [["Upload the PLC into TIA\u2026", "upload"], ["Get the code from TIA", "pullSoftware"]]);
     assert.deepStrictEqual(flat(stages.plc.rows).find(r => r.flow).flow.filter(p => p.node).map(p => p.node), ["Files", "TIA", "PLC"]);
 
-    assert.deepStrictEqual(row("plc", "Hardware").rows.map(r => [r.label, r.job]), [["Compile the hardware", "compileHardware"], ["Download the hardware\u2026", "downloadHardware"], ["Deploy hardware from files\u2026", undefined]]);
+    assert.deepStrictEqual(row("plc", "Hardware").rows.map(r => [r.label, r.job]), [["Compile the hardware", "compileHardware"], ["Deploy hardware from files\u2026", undefined]]);
 
     // the bar at the top opens the chat
     assert.strictEqual(page.ask, true);
@@ -78,7 +79,7 @@ async function check() {
     await page.say({ key: "stage:verify", toggle: true });
 
     // a row does what it offers, and nothing else
-    const download = () => row("plc", "Download the TIA project\u2026");
+    const download = () => row("plc", "Deploy\u2026");
     assert.ok(download().menu.some(e => e.command === "tiaScl.downloadSoftwareAll"));
     await page.say({ key: download().key, action: "tiaScl.plcStop" });
     assert.strictEqual(sent.length, 0);
@@ -94,25 +95,44 @@ async function check() {
       await new Promise(yes => { go = yes; });
       return done;
     };
-    const running = page.say({ key: download().key, run: true });
+    const running = page.say({ key: download().key, action: "tiaScl.downloadSoftware" });
     await until("it loads", () => go);
-    assert.deepStrictEqual(sent.map(a => a.includes("--reinitialize")), [false, true]);
-    const now = () => page.jobs.downloadSoftware;
-    assert.deepStrictEqual([now().state, now().text, now().phases], ["run", "Downloading\u2026", [["Your OK", "ok"], ["Compile", "ok"], ["To the PLC", "now"]]]);
+    assert.strictEqual(sent[0][0], "compare");  // no download without one
+    assert.deepStrictEqual(sent.filter(a => a[0] === "download").map(a => a.includes("--reinitialize")), [false, true]);
+    const now = () => page.jobs.deploy;
+    assert.deepStrictEqual([now().state, now().text, now().phases], ["run", "Downloading\u2026", [["Compare", "ok"], ["Your OK", "ok"], ["Compile", "ok"], ["To the PLC", "now"], ["Check", "todo"]]]);
     jobs.confirming("Waiting for your confirmation");  // the bridge asks: the button says so
     assert.deepStrictEqual([now().state, now().text], ["wait", "Waiting for your confirmation"]);
     jobs.confirming(undefined);
     go();
     await running;
-    assert.deepStrictEqual([now().state, now().text], ["ok", "Downloaded to the PLC at 192.168.0.1: Success"]);
+    // it ends with the comparison
+    assert.deepStrictEqual([now().state, now().text], ["ok", "Downloaded to the PLC at 192.168.0.1: Success. Compared: your files = TIA project = PLC at 192.168.0.1 (0 objects)."]);
+    assert.strictEqual(sent.at(-1)[0], "compare");
     assert.ok(now().phases.every(p => p[1] === "ok"));
     await until("the last download", () => row("plc", "Last download")?.icon === "pass");
 
-    // ---- the hardware: a button and a status of its own ----
+    // ---- the hardware: from the panel's "More downloads", and told on the same row ----
     sent.length = 0;
     answer = async (args, report) => { report("Downloading\u2026"); return done; };
-    await page.say({ key: row("plc", "Download the hardware\u2026").key, run: true });
-    assert.deepStrictEqual([sent.at(-1).includes("--hardware"), page.jobs.downloadHardware.state, page.jobs.downloadSoftware.state], [true, "ok", "ok"]);
+    await run("download", "hardware");
+    assert.deepStrictEqual([sent.filter(a => a[0] === "download").at(-1).includes("--hardware"), page.jobs.deploy.state], [true, "ok"]);
+
+    // ---- files that differ: it waits in the compare window; continued there it asks and loads ----
+    const plain = viewer.job;
+    viewer.job = async (start, output, args, report) => args[0] === "compare"
+      ? { rows: [{ file: "tia-source/PLC_1/blocks/Main.scl", name: "Main", kind: "block", status: "here" }] } : plain(start, output, args, report);
+    sent.length = 0;
+    answer = async () => done;
+    assert.deepStrictEqual(await run("download", "changes"), { waiting: true });
+    assert.deepStrictEqual([sent.length, /^Waiting: 1 object/.test(now().text)], [0, true]);
+    await run("download", "changes", undefined, "anyway");
+    assert.strictEqual(sent.filter(a => a[0] === "download").length, 1);
+    viewer.job = async (start, output, args, report) => { if (args[0] === "compare") throw new Error("TIA Portal is not there"); return plain(start, output, args, report); };
+    const missed = await run("download", "changes");
+    assert.deepStrictEqual([/^Not compared.*TIA Portal is not there/.test(missed.failed), failures.of("plc").at(-1).fixes[0].command], [true, "tiaScl.download"]);
+    failures.clear();
+    viewer.job = plain;
     sent.length = 0;
     popups.length = 0;
     await page.say({ key: row("plc", "Deploy hardware from files\u2026").key, run: true });
@@ -121,13 +141,13 @@ async function check() {
 
     // ---- it fails: the reason, at the button and only there ----
     answer = async (args, report) => { report("Compiling the software\u2026"); throw new Error("target: 192.168.0.1 (plcsim, confirmed)\nerror: The device cannot be reached."); };
-    await page.say({ key: download().key, run: true });
-    assert.deepStrictEqual([now().state, now().text, now().phases.map(p => p[1])], ["bad", "The device cannot be reached.", ["ok", "bad", "todo"]]);
+    await page.say({ key: download().key, action: "tiaScl.downloadSoftware" });
+    assert.deepStrictEqual([now().state, now().text, now().phases.map(p => p[1])], ["bad", "The device cannot be reached.", ["ok", "ok", "bad", "todo", "todo"]]);
     const last = await until("the failed download", () => row("plc", "Last download failed"));
     assert.deepStrictEqual([last.icon, /old program/.test(last.text)], ["error", true]);
     await until("no second telling", () => !flat(stages.plc.rows).some(r => /: failed$/.test(r.label)));
     assert.ok(failures.of("plc").length, "it is kept");
-    await page.say({ dismiss: "downloadSoftware" });
+    await page.say({ dismiss: "deploy" });
     assert.deepStrictEqual([now(), failures.of("plc").length], [undefined, 0]);
 
     // the reasons, in words

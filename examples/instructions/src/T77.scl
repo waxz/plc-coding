@@ -1,0 +1,14 @@
+FUNCTION_BLOCK "T77"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      w : Word := 16#0123;
+      t : String;
+      s : Word := 1;
+   END_VAR
+
+
+BEGIN
+	   #s := HTA(IN := #w, N := 2, OUT => #t);
+END_FUNCTION_BLOCK
+

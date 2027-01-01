@@ -1,0 +1,9 @@
+DATA_BLOCK "T4_DB"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+"T4"
+
+BEGIN
+
+END_DATA_BLOCK
+

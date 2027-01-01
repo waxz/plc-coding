@@ -5,6 +5,7 @@ script format as the bridge.
 """
 import io
 import json
+import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -36,6 +37,33 @@ class SoftPlcThroughTheHelper(unittest.TestCase):
         code, said = helper("softplc", "test", "--root", str(EXAMPLE), str(good))
         found = said["result"]["scripts"][0]
         self.assertEqual((True, 13), (found["passed"], len(found["results"])))
+
+    def test_the_cpp_backend_gives_what_python_gives(self):
+        vscode_bridge.softplc_package()
+        from softplc import cpp
+        from softplc.values import Unsupported
+        try:
+            cpp.compiler()
+        except Unsupported as error:
+            self.skipTest(str(error))
+        with tempfile.TemporaryDirectory() as folder:
+            wrong = Path(folder) / "wrong.txt"  # a value that is not there, and a time limit
+            wrong.write_text('set "Cmd".start = true\nexpect "Motor_DB".speed == 12345 within 0.1\nexpect "Cmd".stop == false\n',
+                             encoding="utf-8")
+            scripts = [str(EXAMPLE / "tests" / "motor.txt"), str(wrong)]
+            said = [helper("softplc", "test", "--root", str(EXAMPLE), *backend, *scripts)[1] for backend in ([], ["--backend", "cpp"])]
+        python, compiled = ([(s["passed"], [(r["line"], r["text"], r["ok"]) for r in s["results"]]) for s in one["result"]["scripts"]]
+                            for one in said)
+        self.assertEqual(python, compiled)
+        self.assertEqual([True, False], [passed for passed, _ in compiled])
+        self.assertIn("read", said[1]["result"]["scripts"][1]["results"][1])
+
+    def test_what_cpp_cannot_run_is_run_by_python_and_said(self):
+        monitor = EXAMPLE.parent / "monitor"
+        code, said = helper("softplc", "test", "--root", str(monitor), "--backend", "cpp", str(EXAMPLE / "tests" / "motor.txt"))
+        self.assertEqual(0, code, said)
+        self.assertIn("C++ can't run this program", said["result"]["fallback"])
+        self.assertEqual(1, len(said["result"]["scripts"]))
 
     def test_the_script_format_is_the_bridges(self):
         vscode_bridge.softplc_package()

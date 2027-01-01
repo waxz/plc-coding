@@ -1,0 +1,15 @@
+FUNCTION_BLOCK "T115"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      t {InstructionName := 'DTL'; LibVersion := '1.0'} : DTL;
+      s : Int;
+      a : Bool;
+      q : Bool;
+   END_VAR
+
+
+BEGIN
+	   #s := RD_SYS_T(#t); #a := #s = 0; #s := RD_LOC_T(#t); #q := #a AND #s = 0 AND #t.YEAR >= 1990;
+END_FUNCTION_BLOCK
+

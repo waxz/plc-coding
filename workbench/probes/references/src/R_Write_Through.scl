@@ -1,0 +1,8 @@
+FUNCTION "R_Write_Through" : Void
+{ S7_Optimized_Access := 'TRUE' }
+VAR_TEMP
+    p : REF_TO Int; n : Int;
+END_VAR
+BEGIN
+    #p := REF("Data".n); #p^ := 3; #p^ += 1;
+END_FUNCTION

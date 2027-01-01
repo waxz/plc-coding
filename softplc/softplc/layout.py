@@ -13,12 +13,12 @@ against a CPU's Serialize. That comparison is in the TCP example's PLCSIM run.
 """
 import struct
 
-from .values import Array, Fault, Struct, Unsupported, coerce
+from .values import NANOSECONDS, Array, Fault, Struct, Unsupported, coerce
 
 BYTE_SIZED = {"Byte": "B", "Char": "c", "SInt": "b", "USInt": "B"}
 WORDS = {"Int": "h", "UInt": "H", "Word": "H", "DInt": "i", "UDInt": "I", "DWord": "I", "Real": "f",
          "LInt": "q", "ULInt": "Q", "LWord": "Q", "LReal": "d", "Time": "i", "LTime": "q", "Date": "H",
-         "Time_Of_Day": "I", "S5Time": "H", "WChar": "H"}
+         "Time_Of_Day": "I", "LTime_Of_Day": "Q", "LDT": "q", "S5Time": "H", "WChar": "H"}
 
 
 class _Cursor:
@@ -88,7 +88,7 @@ def write(value, type_, out, start):
         if kind in WORDS:
             cursor.to_word()
             fmt = WORDS[kind]
-            number = coerce(value, kind)
+            number = ord(value[:1] or "\0") if kind == "WChar" else coerce(value, kind) * (1_000_000 if kind in NANOSECONDS else 1)
             put(cursor.byte, struct.pack(">" + fmt, number if fmt not in "fd" else float(number)))
             cursor.byte += struct.calcsize(fmt)
             return
@@ -98,6 +98,13 @@ def write(value, type_, out, start):
             text = str(value).encode("latin-1", "replace")[:length]
             put(cursor.byte, [length, len(text)] + list(text) + [0] * (length - len(text)))
             cursor.byte += 2 + length
+            return
+        if kind == "WString":
+            length = getattr(type_, "length", None) or 254
+            cursor.to_word()
+            text = str(value)[:length]
+            put(cursor.byte, struct.pack(">HH", length, len(text)) + text.encode("utf-16-be", "replace").ljust(2 * length, b"\0"))
+            cursor.byte += 4 + 2 * length
             return
         raise Unsupported(f"Serialize of a {type_}")
 
@@ -159,7 +166,7 @@ def read(data, start, value, type_):
             need(size)
             found = struct.unpack(">" + fmt, bytes(data[cursor.byte:cursor.byte + size]))[0]
             cursor.byte += size
-            return found
+            return chr(found) if kind == "WChar" else found // 1_000_000 if kind in NANOSECONDS else found
         if kind == "String":
             length = getattr(type_, "length", None) or 254
             cursor.to_word()
@@ -168,6 +175,14 @@ def read(data, start, value, type_):
             found = bytes(data[cursor.byte + 2:cursor.byte + 2 + actual]).decode("latin-1")
             cursor.byte += 2 + length
             return found
+        if kind == "WString":
+            length = getattr(type_, "length", None) or 254
+            cursor.to_word()
+            need(4 + 2 * length)
+            at = cursor.byte
+            actual = min(data[at + 2] << 8 | data[at + 3], length)
+            cursor.byte += 4 + 2 * length
+            return bytes(data[at + 4:at + 4 + 2 * actual]).decode("utf-16-be", "replace")
         raise Unsupported(f"Deserialize of a {type_}")
 
     found = take(value, type_)

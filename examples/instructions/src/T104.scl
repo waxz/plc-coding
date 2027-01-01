@@ -1,0 +1,13 @@
+FUNCTION_BLOCK "T104"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      no : Bool;
+      s : Int := 7;
+   END_VAR
+
+
+BEGIN
+	   #s := INIT_RD(#no);
+END_FUNCTION_BLOCK
+

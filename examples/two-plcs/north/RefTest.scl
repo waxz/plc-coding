@@ -1,0 +1,32 @@
+FUNCTION "RefTest" : Void
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+// Tries REF_TO, REF(), ^ and NULL: RefData holds what came out.
+   VAR_TEMP 
+      p : REF_TO Int;
+      rec : REF_TO "RefRec";
+      i : Int;
+   END_VAR
+
+
+BEGIN
+	  "RefData".n := 1;
+	  #p := REF("RefData".n);
+	  #p^ := 5;
+	  "RefData".read := #p^ + 1;
+	  "RefData".isSet := #p <> NULL;
+	  FOR #i := 0 TO 2 DO
+	     #rec := REF("RefData".recs[#i]);
+	     #rec^.speed := #i * 10;
+	     #rec^.label := 'rec';
+	     #rec^.a[1] := #i + 1;
+	  END_FOR;
+	  #p := REF("RefData".recs[2].a[2]);
+	  #p^ := 7;
+	  "RefData".element := "RefData".recs[2].a[2];
+	  "RefData".copy := #rec^;
+	  #p := REF("RefData".sum);
+	  "RefAdd"(target := #p,
+	           rec := #rec);
+END_FUNCTION
+

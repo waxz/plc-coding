@@ -1,0 +1,127 @@
+DATA_BLOCK "Values"
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+NON_RETAIN
+   STRUCT 
+      v0 : Bool;
+      v1 : Int;
+      v2 : Int;
+      v3 : Bool;
+      v4 : Bool;
+      v5 : Bool;
+      v6 : Bool;
+      v7 : Time;
+      v8 : Time;
+      v9 : Int;
+      v10 : Int;
+      v11 : Int;
+      v12 : Bool;
+      v13 : Int;
+      v14 : Real;
+      v15 : Int;
+      v16 : Int;
+      v17 : Int;
+      v18 : Int;
+      v19 : Real;
+      v20 : Real;
+      v21 : Real;
+      v22 : Real;
+      v23 : Real;
+      v24 : Real;
+      v25 : Real;
+      v26 : Real;
+      v27 : Real;
+      v28 : Real;
+      v29 : Real;
+      v30 : Int;
+      v31 : Int;
+      v32 : Int;
+      v33 : Int;
+      v34 : Int;
+      v35 : Int;
+      v36 : Int;
+      v37 : Int;
+      v38 : Word;
+      v39 : Int;
+      v40 : Byte;
+      v41 : DInt;
+      v42 : UDInt;
+      v43 : DInt;
+      v44 : Int;
+      v45 : Int;
+      v46 : Int;
+      v47 : Int;
+      v48 : Int;
+      v49 : Bool;
+      v50 : Byte;
+      v51 : Word;
+      v52 : Byte;
+      v53 : Word;
+      v54 : Byte;
+      v55 : Byte;
+      v56 : Bool;
+      v57 : Word;
+      v58 : DWord;
+      v59 : LWord;
+      v60 : Byte;
+      v61 : DInt;
+      v62 : Word;
+      v63 : DInt;
+      v64 : Real;
+      v65 : Int;
+      v66 : Int;
+      v67 : Int;
+      v68 : DWord;
+      v69 : Int;
+      v70 : Int;
+      v71 : Real;
+      v72 : String;
+      v73 : UInt;
+      v74 : Word;
+      v75 : Word;
+      v76 : String;
+      v77 : Word;
+      v78 : String;
+      v79 : String;
+      v80 : String;
+      v81 : String;
+      v82 : String;
+      v83 : String;
+      v84 : String;
+      v85 : Int;
+      v86 : String;
+      v87 : UInt;
+      v88 : WString;
+      v89 : WChar;
+      v90 : Int;
+      v91 : Word;
+      v92 : Word;
+      v93 : Word;
+      v94 : Word;
+      v95 : Int;
+      v96 : Int;
+      v97 : Int;
+      v98 : Int;
+      v99 : Int;
+      v100 : Int;
+      v101 : Int;
+      v102 : Int;
+      v103 : Int;
+      v104 : Word;
+      v105 : Int;
+      v106 : Word;
+      v107 : Int;
+      v108 : Bool;
+      v109 : Time;
+      v110 : Bool;
+      v111 : Time;
+      v112 : UInt;
+      v113 : DInt;
+      v114 : Time;
+   END_STRUCT;
+
+
+BEGIN
+
+END_DATA_BLOCK
+

@@ -1,0 +1,8 @@
+FUNCTION "R_To_Array" : Void
+{ S7_Optimized_Access := 'TRUE' }
+VAR_TEMP
+    p : REF_TO Array[0..3] of Int; n : Int;
+END_VAR
+BEGIN
+    #p := REF("Data".a); #n := #p^[1];
+END_FUNCTION

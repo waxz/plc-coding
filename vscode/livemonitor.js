@@ -38,16 +38,29 @@ function evaluate(tree, values) {
   }
 }
 
-// {line number from 1: text} of an SCL source's plan with these values
-function lineTexts(plan, values) {
-  const lines = {};
+// a value as it is shown; a CPU's server gives a character as its number, the simulation's as text
+function shown(item, values) {
+  if (!(item.name in values)) return "?";
+  const value = values[item.name];
+  return types.show(/^W?Char$/i.test(item.type) && typeof value === "number" ? String.fromCharCode(value) : value, "Auto", item.type);
+}
+
+const DIFFERS = " ≠ ";
+// the names whose value is another one in the other source, of those that both have
+const differing = (plan, values, other) => [...new Set(plan.items.filter(i => i.name in values && i.name in other && shown(i, values) !== shown(i, other)).map(i => i.name))];
+
+// {line number from 1: text} of an SCL source's plan with these values. second: {values, name} of another source:
+// what differs there is written behind it, "#n = 5 ≠ PLC 7"
+function lineTexts(plan, values, second) {
+  const lines = {}, apart = second ? new Set(differing(plan, values, second.values)) : new Set();
   for (const item of plan.items) {
-    const value = item.name in values ? types.show(values[item.name], "Auto", item.type) : "?";
-    (lines[item.line] ||= []).push(`${item.text} = ${value}`);
+    const beside = apart.has(item.name) ? `${DIFFERS}${second.name} ${shown(item, second.values)}` : "";
+    (lines[item.line] ||= []).push(`${item.text} = ${shown(item, values)}${beside}`);
   }
   for (const condition of plan.conditions) {
-    const result = evaluate(condition.tree, values);
-    if (result !== null) (lines[condition.line] ||= []).unshift(`▶ ${result ? "TRUE" : "FALSE"}`);
+    const result = evaluate(condition.tree, values), there = second ? evaluate(condition.tree, second.values) : null;
+    const word = met => met ? "TRUE" : "FALSE", beside = result !== null && there !== null && !!result !== !!there ? `${DIFFERS}${second.name} ${word(there)}` : "";
+    if (result !== null) (lines[condition.line] ||= []).unshift(`▶ ${word(result)}${beside}`);
   }
   return Object.fromEntries(Object.entries(lines).map(([line, parts]) => [line, parts.join("    ")]));
 }
@@ -98,6 +111,18 @@ class Sources {
     const address = this.address(plc), bridge = this.deps.bridgeUrl();
     return address ? { plc, kind, url: bridge ? `bridge:${address}` : `opc.tcp://${address}:4840`, label: `${name}${address} ${bridge ? "through the bridge" : "directly"}` } : undefined;
   }
+  // the simulation and the PLC beside each other: the one that is not chosen, or undefined when this PLC has no address
+  comparing(plc) { return !!(this.deps.memory.get("compareSources") || {})[plc?.name || ""]; }
+  async compare(plc, on) {
+    if (this.comparing(plc) === on) return;
+    await this.deps.memory.update("compareSources", { ...this.deps.memory.get("compareSources"), [plc?.name || ""]: on });
+    this.changed(plc?.name || "");
+  }
+  async second(plc) {
+    const first = await this.current(plc);
+    const found = await this.current(plc, first && first.kind !== "simulation" ? "simulation" : this.address(plc) ? "bridge" : this.direct(plc) ? "direct" : "simulation");
+    return found && found.url !== first?.url ? found : undefined;
+  }
   // for a list to pick from
   offers(plc) {
     const address = this.address(plc), direct = this.direct(plc);
@@ -141,7 +166,7 @@ function leave(helper) {
 }
 
 function register(context, deps) {
-  const watched = new Map();  // file -> {uri, kind: "scl"|"ladder", plan, names, update, link}
+  const watched = new Map();  // file -> {uri, kind: "scl"|"ladder", plan, names, update, link, other: the source beside it}
   const links = new Map();  // key -> {url, label, kind, child, values, why}: files of several PLCs are watched side by side
   const keyOf = source => `${source.url} ${source.plc?.name || ""}`;
   const link = source => {
@@ -149,7 +174,9 @@ function register(context, deps) {
     if (!links.has(key)) links.set(key, { ...source, values: {}, why: "" });
     return links.get(key);
   };
-  const of = one => [...watched.values()].filter(e => e.link === one);
+  const of = one => [...watched.values()].filter(e => e.link === one || e.other === one);
+  const nameOf = one => one.kind === "simulation" ? "simulation" : "PLC";
+  const both = entry => entry.kind === "scl" && entry.other && !entry.link.why && !entry.other.why;
   let last;  // the file monitoring was last turned on for
   const colour = vscode.window.createTextEditorDecorationType({});
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
@@ -164,9 +191,13 @@ function register(context, deps) {
   function showStatus() {
     const entry = current();
     if (!entry) return status.hide();
-    const { why, label } = entry.link;
-    status.text = why ? `$(debug-disconnect) ${label}: ${why.slice(0, 80)}` : `$(eye) Monitoring ${label}`;
-    status.tooltip = `${why || "values at the end of a cycle, read only"}\n${require("path").basename(entry.uri.fsPath)}\nClick: simulation or bridge, or stop`;
+    const second = entry.kind === "scl" ? entry.other : undefined, silent = entry.link.why ? entry.link : second?.why ? second : entry.link;
+    const { why, label } = silent, apart = both(entry) ? differing(entry.plan, entry.link.values, second.values) : [];
+    status.text = why ? `$(debug-disconnect) ${label}: ${why.slice(0, 80)}`
+      : second ? `$(diff) ${entry.link.label} beside ${nameOf(second)}: ${apart.length ? `${apart.length} differ` : "the same"}` : `$(eye) Monitoring ${label}`;
+    const seen = second ? `${apart.length ? `${apart.slice(0, 15).join("\n")}${apart.length > 15 ? "\n…" : ""}\n` : ""}${second.label} beside it, each read at its own moment: what runs or counts differs for that alone`
+      : "values at the end of a cycle, read only";
+    status.tooltip = `${why || seen}\n${require("path").basename(entry.uri.fsPath)}\nClick: simulation, PLC or both, or stop`;
     status.backgroundColor = why ? new vscode.ThemeColor("statusBarItem.warningBackground") : undefined;
     status.show();
   }
@@ -174,13 +205,13 @@ function register(context, deps) {
   function paintEditor(editor) {
     const entry = watched.get(editor.document.uri.fsPath);
     if (!entry || entry.kind !== "scl") return editor.setDecorations(colour, []);
-    const texts = entry.link.why ? {} : lineTexts(entry.plan, entry.link.values);
+    const texts = entry.link.why ? {} : lineTexts(entry.plan, entry.link.values, both(entry) ? { values: entry.other.values, name: nameOf(entry.other) } : undefined);
     const column = 20;  // right behind the text, so that they are seen in a narrow editor too
     editor.setDecorations(colour, Object.entries(texts).filter(([n]) => n <= editor.document.lineCount).map(([n, text]) => {
       const line = editor.document.lineAt(n - 1), off = text.startsWith("▶ FALSE");
       return { range: new vscode.Range(line.range.end, line.range.end), renderOptions: { after: {
         contentText: ` ${text} `, margin: `0 0 0 ${Math.max(2, column - line.text.length)}ch`, color: "#1f1f1f",
-        backgroundColor: text.startsWith("▶ TRUE") ? "#c8f0c8" : off ? "#cfdcf5" : "#ffd27f" } } };
+        backgroundColor: text.includes(DIFFERS) ? "#ffb3c1" : text.startsWith("▶ TRUE") ? "#c8f0c8" : off ? "#cfdcf5" : "#ffd27f" } } };
     }));
   }
 
@@ -228,6 +259,7 @@ function register(context, deps) {
     const entry = watched.get(file);
     if (!watched.delete(file)) return;
     release(entry.link);
+    if (entry.other) release(entry.other);
     entry.update?.(undefined);
     paint();
   }
@@ -236,17 +268,20 @@ function register(context, deps) {
     watched.set(last = entry.uri.fsPath, entry);
     startHelper(entry.link);
     paint();
+    if (entry.kind === "scl" && deps.sources.comparing(entry.link.plc)) follow();
   }
 
-  // what is watched moves to the source its PLC has now
+  // what is watched moves to the source its PLC has now, and to the two of them while they are compared
   async function follow() {
-    for (const old of [...links.values()]) {
-      const source = await deps.sources.current(old.plc);
-      if (!source || keyOf(source) === keyOf(old) || !of(old).length) continue;
-      const next = link(source);
-      for (const moved of of(old)) moved.link = next;
-      release(old);
-      startHelper(next);
+    for (const entry of [...watched.values()]) {
+      const { plc } = entry.link, source = await deps.sources.current(plc);
+      const second = source && entry.kind === "scl" && deps.sources.comparing(plc) ? await deps.sources.second(plc) : undefined;
+      if (watched.get(entry.uri.fsPath) !== entry) continue;  // turned off meanwhile
+      const before = [entry.link, entry.other];
+      if (source) entry.link = link(source);
+      entry.other = second && link(second);
+      for (const one of [entry.link, entry.other]) if (one && !before.includes(one)) startHelper(one);
+      for (const one of before) if (one && one !== entry.link && one !== entry.other) release(one);
     }
     paint();
   }
@@ -259,12 +294,29 @@ function register(context, deps) {
     if (!entry) return;
     const { plc } = deps.sources.about(entry.uri.fsPath, entry.link.plc);
     const picked = await vscode.window.showQuickPick([
-      ...deps.sources.offers(entry.link.plc).map(o => ({ ...o, label: `${entry.link.kind === o.kind ? "$(check) " : ""}${o.label}` })),
+      ...deps.sources.offers(entry.link.plc).map(o => ({ ...o, label: `${entry.link.kind === o.kind && !deps.sources.comparing(entry.link.plc) ? "$(check) " : ""}${o.label}` })),
+      ...(entry.kind === "scl" ? [{ label: `${deps.sources.comparing(entry.link.plc) ? "$(check) " : ""}$(diff) Simulation and PLC`, description: "both beside the code, what differs is marked", compare: true }] : []),
       { label: "$(debug-stop) Stop monitoring" }], { title: `Monitor ${plc || "the PLC"} from` });
     if (!picked) return;
+    if (picked.compare) return compare(entry, !deps.sources.comparing(entry.link.plc));
+    if (picked.kind) await deps.sources.compare(entry.link.plc, false);
     return picked.kind ? setSource(entry.uri, picked.kind) : stop();
   }
   const stop = () => [...watched.keys()].forEach(remove);
+  async function compare(entry, on) {
+    const { plc } = entry.link;
+    if (on && !await deps.sources.second(plc)) {  // no address of the PLC yet
+      if (!plc || !await deps.sources.deps.askAddress(plc.name))
+        return vscode.window.showWarningMessage("Monitor: there is no PLC to show beside the simulation. Type its address on the Monitor page, or set up the project file (Project stage).");
+    }
+    await deps.sources.compare(plc, on);
+  }
+  // the command: the file in front with both, monitored already or not
+  async function beside(uri) {
+    if (!watched.has(uri.fsPath)) await toggle(uri);
+    const entry = watched.get(uri.fsPath);
+    if (entry?.kind === "scl") await compare(entry, true);
+  }
 
   // asks the server what to watch in the file; for a block with several instances, which one
   async function planFor(uri, ask) {
@@ -317,6 +369,7 @@ function register(context, deps) {
         entry.plan = plan;
         entry.names = names(plan);
         send(entry.link);
+        if (entry.other) send(entry.other);
         paint();
       }
     }),
@@ -325,9 +378,13 @@ function register(context, deps) {
       if (target) await toggle(target);
     }),
     failures.command("tiaScl.monitorSource", chooseSource),
+    failures.command("tiaScl.compareOnline", async uri => {
+      const target = uri instanceof vscode.Uri ? uri : vscode.window.activeTextEditor?.document.uri;
+      if (target) await beside(target);
+    }),
     failures.command("tiaScl.stopOnline", stop));
 
   return { toggle, ladder, remove, setSource, about: file => deps.sources.about(file, watched.get(file)?.link.plc), onChange: fn => deps.sources.onChange(fn), has: file => watched.has(file), stop };
 }
 
-module.exports = { register, evaluate, lineTexts, Sources, leave };
+module.exports = { register, evaluate, lineTexts, differing, Sources, leave };

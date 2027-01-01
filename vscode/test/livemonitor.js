@@ -6,7 +6,7 @@ const load = Module._load;
 const asked = [], answers = [];  // the pick lists shown, and what is chosen in each
 const fake = { EventEmitter: class { fire() { } }, TreeItemCollapsibleState: {}, window: { showWarningMessage: () => { }, showQuickPick: async (items, { title }) => { asked.push(title); return items.find(answers.shift() || (() => false)); } } };
 Module._load = function (name, ...rest) { return name === "vscode" ? fake : load.call(this, name, ...rest); };
-const { evaluate, lineTexts, Sources } = require("../livemonitor");
+const { evaluate, lineTexts, differing, Sources } = require("../livemonitor");
 const { power } = require("../ladder");
 
 assert.strictEqual(evaluate(["AND", ["NOT", ["VAR", "a"]], [">", ["VAR", "n"], ["LIT", 10]]], { a: false, n: 11 }), true);
@@ -14,6 +14,15 @@ assert.strictEqual(evaluate(["AND", ["VAR", "a"], ["VAR", "gone"]], { a: false }
 assert.strictEqual(evaluate(["OR", ["VAR", "a"], ["VAR", "gone"]], { a: false }), null);
 assert.deepStrictEqual(lineTexts({ items: [{ line: 3, text: "#a", name: "a", type: "Bool" }],
   conditions: [{ line: 3, tree: ["VAR", "a"] }] }, { a: true }), { 3: "▶ TRUE    #a = TRUE" });
+
+// two sources beside each other: only what differs is marked
+const two = { items: [{ line: 1, text: "#n", name: "n", type: "Int" }, { line: 1, text: "#m", name: "m", type: "Int" }, { line: 2, text: "#c", name: "c", type: "WChar" },
+  { line: 3, text: "#gone", name: "gone", type: "Int" }, { line: 4, text: "#n", name: "n", type: "Int" }], conditions: [{ line: 4, tree: [">", ["VAR", "n"], ["LIT", 6]] }] };
+const here = { n: 5, m: 1, c: "d", gone: 3 }, there = { n: 7, m: 1, c: 100 };
+assert.deepStrictEqual(lineTexts(two, here, { values: there, name: "PLC" }),
+  { 1: "#n = 5 ≠ PLC 7    #m = 1", 2: "#c = d", 3: "#gone = 3", 4: "▶ FALSE ≠ PLC TRUE    #n = 5 ≠ PLC 7" });
+assert.deepStrictEqual(differing(two, here, there), ["n"]);
+assert.deepStrictEqual(lineTexts(two, here)[1], "#n = 5    #m = 1");
 
 const contact = (operand, kind = "NO") => ({ t: "contact", kind, operand });
 const coil = { t: "coil", kind: "=", operand: "q" };
@@ -51,6 +60,16 @@ assert.strictEqual(coil.pin, false);
   await sources.choose(north, "bridge");
   assert.deepStrictEqual(heard, ["north"]);
   assert.strictEqual((await sources.current(north)).url, "bridge:192.168.0.1");
+  // beside each other: the source that is not chosen
+  assert.ok((await sources.second(north)).url.startsWith("sim:/p/north"));
+  await sources.choose(north, "simulation");
+  assert.strictEqual((await sources.second(north)).url, "bridge:192.168.0.1");
+  await sources.compare(north, true);
+  await sources.compare(north, true);
+  assert.deepStrictEqual([sources.comparing(north), sources.comparing(south), heard.splice(0)], [true, false, ["north", "north", "north"]]);
+  await sources.compare(north, false);
+  await sources.choose(north, "bridge");
+  assert.strictEqual(await sources.second({ name: "none", folder: "/p/none", address: "" }), undefined);
   plcs = [{ ...north, address: "192.168.0.7" }, south];  // the project file was edited
   assert.strictEqual((await sources.current(north)).url, "bridge:192.168.0.7");
   plcs = [north, south];

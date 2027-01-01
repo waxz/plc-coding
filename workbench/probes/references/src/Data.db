@@ -1,0 +1,7 @@
+DATA_BLOCK "Data"
+{ S7_Optimized_Access := 'TRUE' }
+VAR
+    n : Int; w : Word; q : Bool; t : String; a : Array[0..3] of Int;
+END_VAR
+BEGIN
+END_DATA_BLOCK

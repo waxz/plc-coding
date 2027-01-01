@@ -1,0 +1,12 @@
+FUNCTION_BLOCK "T85"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      n : Int;
+   END_VAR
+
+
+BEGIN
+	   #n := LEN('abc') * 10 + FIND(IN1 := 'abc', IN2 := 'c');
+END_FUNCTION_BLOCK
+

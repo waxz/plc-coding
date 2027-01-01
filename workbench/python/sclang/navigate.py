@@ -68,7 +68,10 @@ class Index:
         """The index of the first name of the "a.b[i].c" that ends at index."""
         while index >= 2 and self.stream[index - 1][1] == ".":
             index -= 2
-            if self.stream[index][1] == "]":
+            while self.stream[index][1] in ("]", "^"):
+                if self.stream[index][1] == "^":
+                    index -= 1
+                    continue
                 depth = 0
                 while index > 0:
                     depth += {"]": 1, "[": -1}.get(self.stream[index][1], 0)
@@ -164,6 +167,11 @@ class Index:
                     declared, members = declared[1], None
                     break
                 continue
+            if value == "^":  # what the reference refers to
+                if not isinstance(declared, tuple) or declared[0] != "ref_to":
+                    return None
+                declared, members = declared[1], None
+                continue
             if value != ".":
                 return None
             at += 1
@@ -221,6 +229,8 @@ def shown(declared):
         return "?"
     if declared[0] == "array":
         return f"Array of {shown(declared[1])}"
+    if declared[0] == "ref_to":
+        return f"REF_TO {shown(declared[1])}"
     return "Struct" if declared[0] == "struct" else f'"{declared[1]}"'
 
 

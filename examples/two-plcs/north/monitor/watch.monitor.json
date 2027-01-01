@@ -7,7 +7,9 @@
       "rows": [
         {
           "name": "\"Cmd\".\"start\"",
-          "format": "Auto"
+          "format": "Auto",
+          "modify": "1",
+          "apply": true
         },
         {
           "name": "\"Cmd\".\"stop\"",
@@ -16,11 +18,17 @@
         {
           "name": "\"Motor_speed\".\"enable\"",
           "format": "Bool",
-          "modify": "0",
+          "modify": "1",
           "apply": true
         },
         {
           "name": "\"Motor_speed\".\"speed\"",
+          "format": "Auto",
+          "modify": "2",
+          "apply": true
+        },
+        {
+          "name": "\"Cmd\".\"stop\"",
           "format": "Auto"
         }
       ]

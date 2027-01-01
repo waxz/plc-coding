@@ -50,12 +50,36 @@ class Sanitizer(Case):
         self.assertIn('index 10 ("D".i) is outside "D".a [0..9] (line 5)', plain.reason)
         self.one("index", 3, 'is outside "D".m', '"D".i := 3; "D".n := "D".m["D".i, 0];')
 
+    def test_an_index_the_block_handles_itself_is_no_finding(self):
+        self.assertEqual([], self.found('"D".i := 10;\n"D".n := "D".a["D".i];\n"D".w := GET_ERR_ID();'))
+        self.assertEqual(("RUN", 0x2522), (self.last.state, self.last.dbs["D"].get("w")))
+
     def test_a_loop_one_too_far_says_the_callers(self):
         blocks = ('FUNCTION "Sum" : Int\nVAR_INPUT last : Int; END_VAR\nVAR_IN_OUT v : Array[0..9] of Int; END_VAR\n'
                   'VAR_TEMP i : Int; END_VAR\nBEGIN\n#Sum := 0;\nFOR #i := 0 TO #last DO\n#Sum := #Sum + #v[#i];\nEND_FOR;\n'
                   "END_FUNCTION\n")
         self.one("index", 8, 'index 10 (#i) is outside #v [0..9]', '"D".n := "Sum"(last := 10, v := "D".a);', blocks)
         self.assertEqual(['"Main" line 3'], self.last.sanitizer.findings()[0]["calls"])
+
+    def test_any_fault_has_its_place_and_callers(self):
+        # what no check of the sanitizer sees: a name that is nothing, two calls deep and inside an IF
+        blocks = ('FUNCTION "In" : Void\nBEGIN\n"D".z := 1;\nIF "D".z = 1 THEN\n  "D".z := "Nowhere";\nEND_IF;\nEND_FUNCTION\n'
+                  'FUNCTION "Out" : Void\nBEGIN\n;\n"In"();\nEND_FUNCTION\n')
+        self.one("fault", 5, '"Nowhere" is not a DB', '\n"Out"();', blocks)
+        found = self.last.sanitizer.findings()[0]
+        self.assertEqual(("In", ['"Out" line 11', '"Main" line 4'], "error"), (found["block"], found["calls"], found["severity"]))
+        self.assertTrue(found["file"].endswith("Blocks.scl"))
+        plain = self.cpu('\n"Out"();', blocks)  # the same without the sanitizer
+        self.assertEqual((5, "In", found["calls"]), (plain.fault["line"], plain.fault["block"], plain.fault["calls"]))
+        plain.resume()
+        self.assertEqual((None, "RUN"), (plain.fault, plain.state))
+        self.one("fault", 3, "only that TIA project has it", '"D".w := "Tag__639343998384033017";')
+
+    def test_what_stopped_it_is_listed_once(self):
+        self.one("index", 3, "is outside", '"D".i := 10; "D".a["D".i] := 1;')  # the check's report, not the fault's too
+        self.assertIs(self.last.fault, next(iter(self.last.sanitizer.found.values())))
+        self.one("division", 3, '"D".z is 0', '"D".i := "D".n / "D".z;')  # the two say it in other words
+        self.assertTrue(self.last.sanitizer.findings()[0]["stop"])
 
     def test_overflow_where_it_is_computed_and_where_it_is_stored(self):
         self.one("overflow", 4, "Int * Int gives 90000", '"D".i := 300;\n"D".d := "D".i * "D".i;')

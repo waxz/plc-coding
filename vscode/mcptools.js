@@ -1,7 +1,8 @@
 "use strict";
 // The tools an AI may use on the open project (mcp.js serves them, to the chat and to other programs). They check,
-// run and read; none saves a file for the person. None saves the TIA project, loads a PLC or changes a PLC's values: for those the AI opens the page
-// where the person looks and presses the button. Values are written to PLC Proof's simulation only.
+// run and read; none saves a file for the person. One, deploy, changes the TIA project and loads a PLC: it starts the
+// extension's own Deploy, which asks the person in the editor first, and the bridge asks at its PC. None changes a PLC's
+// values: those are written to PLC Proof's simulation only.
 const vscode = require("vscode");
 const fs = require("fs");
 const path = require("path");
@@ -17,9 +18,10 @@ How to work:
 3. Work on the code with the language server, not by guessing from text: code_outline to find your way; find_symbol for where something is declared and used, always before you rename, remove or change a declaration; read_ladder for LAD/FBD blocks instead of their XML.
 4. Change the files with your own file tools, and call check_file after each change: it gives the findings there and in the files that use it. Deal with errors before you go on.
 5. verify, until it passes. It checks every file, runs one cycle of each PLC's program in PLC Proof (a simulator on this machine; no TIA Portal) and runs the test scripts.
-6. Report what each check said and what was not checked. Passing is a first check, not proof for a real PLC; TIA Portal's compile has the last word.
+6. When the person wants it on the PLC: deploy. It does all the rest in one go (check, tests, compare, push, compile, download, compare again) and asks the person once in the editor. While it answers "running" or "waiting", call deploy_status.
+7. Report what each check said and what was not checked. Passing is a first check, not proof for a real PLC; TIA Portal's compile has the last word.
 
-Limits: a person decides what reaches TIA Portal and a PLC. No tool here pushes, loads or writes to a PLC. Don't do it another way either (shell, scripts, the bridge's client), also not when nothing would ask; PLCSIM counts as a PLC. Never answer a confirmation. For a push, open the comparison with show_in_editor. Only the simulation of these tools is yours to control; the person may be using it too.`;
+Limits: a person decides what reaches TIA Portal and a PLC. deploy is the only way there, and only when the person asked for it. Don't do it another way (shell, scripts, the bridge's client), also not when nothing would ask; PLCSIM counts as a PLC. Never answer a confirmation, and don't ask again after a no. No tool writes values to a PLC. What differs on both sides is merged by the person: open the comparison with show_in_editor. Only the simulation of these tools is yours to control; the person may be using it too.`;
 
 const GUIDES = { tests: "how to write a test script, and where it goes", blocks: "files, templates for each kind of block, what to look at before a change",
   fixes: "what the findings mean and how to fix them, LAD/FBD XML, TIA's behaviour" };
@@ -30,7 +32,8 @@ const text = description => ({ type: "string", description });
 const PLC = text("The PLC's name, from project_status. Needed when the project has several.");
 const schema = (properties = {}, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 
-// deps: {server(root) -> the language server for that folder, root(), soft, results, verify, chain, link, bridge, bridgeUrl(), start, output, project(), target(), compile()}
+// deps: {server(root) -> the language server for that folder, root(), soft, results, verify, chain, link, bridge, bridgeUrl(), start, output, project(), target(), compile(),
+// compare(plc), deploy(plc), deploying() -> jobs.js's view of the running deploy}
 function tools(deps) {
   const { soft, results, verify, chain } = deps;
   const root = () => { const at = deps.root(); if (!at) throw new Error("no project folder is open in the editor"); return at; };
@@ -89,6 +92,38 @@ function tools(deps) {
     const plc = await plcOf(name), run = soft.runs.get(plc.name);
     if (!run || run.state === "starting") throw new Error(`the simulation of ${plc.name} is not running: call simulation with action start`);
     return soft.url(run);
+  };
+
+  // what both need: a project, its PLC by name, and no text that only the editor has (comparing would save it)
+  const ready = async plc => {
+    if (!deps.project()) throw new Error("no TIA project is chosen: the person chooses it under TIA Portal in the side bar");
+    if (!deps.bridgeUrl() && process.platform !== "win32") throw new Error("TIA Portal can't be reached: no bridge is set");
+    const { unsaved_in_editor: open } = unsaved();
+    if (open) throw new Error(`the person has unsaved changes in ${open.join(", ")}: ask the person to save them first`);
+    const { plcs } = projectFiles.read(root());
+    if (plc && !plcs.some(p => p.name === plc) || !plc && plcs.length > 1) await plcOf(plc);  // says which there are
+    return plcs.length > 1 ? plc : undefined;
+  };
+  const MEANS = { same: "same", here: "changed in the file", "only-here": "only in the files", deleted: "deleted from the files", tia: "changed in TIA", "only-tia": "only in TIA",
+    both: "changed on both sides", gone: "deleted in TIA", skipped: "not comparable" };
+  let job;  // the deploy that runs, or the last one: {plc, began, done, result}
+  const told = async seconds => {
+    if (!job) return { state: "none", note: "no deploy was started by these tools" };
+    await Promise.race([job.promise, new Promise(done => setTimeout(done, seconds * 1000))]);
+    if (job.done) return { state: "ended", ...job.result };
+    const now = deps.deploying();
+    return { state: now?.state === "wait" ? "waiting" : "running", step: now?.text || job.step, phases: now?.phases?.length ? Object.fromEntries(now.phases) : undefined, seconds: Math.round((Date.now() - job.began) / 1000),
+      next: now?.state === "wait" ? "A person has to answer, in the editor or at the TIA PC. Tell the person, then call deploy_status." : "call deploy_status" };
+  };
+  const work = async plc => {
+    job.step = "checking the files and running the tests";
+    const found = await verify.verify(undefined, { save: false });
+    if (!found.ok) return { deployed: false, why: "the check or a test failed: nothing was changed", check: checked(found.check), ...(found.tests ? { tests: tested(found.tests) } : {}) };
+    job.step = "comparing with TIA Portal";
+    const sent = await deps.deploy(plc);
+    if (!sent || sent.failed) return { deployed: false, why: sent?.failed || "TIA Portal is busy with another job, or it was cancelled" };
+    return { deployed: !!sent.deployed, ...(sent.deployed ? { compared: "the files, the TIA project and the PLC agree", downloaded: sent.downloaded !== false } : { why: sent.why || "it was cancelled" }),
+      tests: found.tests ? `${found.tests.passed}/${found.tests.total} scripts passed` : "there are no test scripts" };
   };
 
   const code = codetools.make({ root: () => deps.root(), server: deps.server, unsaved });
@@ -184,6 +219,29 @@ function tools(deps) {
         const errors = found.findings.filter(f => f.severity === "error").length;
         return { passed: !errors, errors, findings: cut(found.findings.map(f => ({ ...f, file: f.file ? short(f.file) : undefined }))) };
       } },
+    { name: "compare_with_tia", description: "Compare the saved files with the TIA project, and the TIA project with the PLC. Changes nothing. Names the objects that differ, and where they changed. Takes minutes with a large project.",
+      inputSchema: schema({ plc: PLC }), readOnly: true,
+      run: async ({ plc }) => {
+        const found = await deps.compare(await ready(plc));
+        if (!found?.rows) throw new Error(found?.failed || "TIA Portal is busy with another job, or it was cancelled");
+        const differ = found.rows.filter(r => !["same", "skipped"].includes(r.status));
+        return { files_and_tia_agree: !differ.length, objects: found.rows.length, differing: cut(differ.map(r => ({ name: r.name, state: MEANS[r.status] || r.status }))),
+          plc: !found.plc ? "not compared" : found.plc.error ? { error: found.plc.error } : { differs_from_tia_in: found.plc.differences } };
+      } },
+    { name: "deploy", description: "Bring the saved files to the PLC, in one go: check and tests, compare with TIA Portal, then the person is asked once in the editor, push, compile, save, download the software changes, and compare files, TIA project and PLC again. " +
+      "Call it only when the person asked for a deploy. It stops by itself, with the reason, when a check or test fails, when the TIA project was changed too, or when the person says no. TIA Portal or the bridge may ask the person more (a certificate, data blocks whose values are reset). " +
+      "Takes minutes: answers after at most 45 s, then follow it with deploy_status.", inputSchema: schema({ plc: PLC }), destructive: true,
+      run: async ({ plc }) => {
+        if (job && !job.done) throw new Error("a deploy is running already: call deploy_status");
+        const name = await ready(plc);
+        if (job && !job.done) throw new Error("a deploy is running already: call deploy_status");  // another call came first
+        if (!projectFiles.read(root()).plcs.find(p => p.name === name)?.address && !deps.target()) throw new Error("no target PLC is chosen: the person sets its address in the side bar");
+        const mine = job = { plc: name, began: Date.now(), done: false };
+        mine.promise = work(name).catch(error => ({ deployed: false, why: error.message })).then(result => { Object.assign(mine, { done: true, result }); });
+        return told(45);
+      } },
+    { name: "deploy_status", description: "How the deploy that was started with deploy stands: running, waiting (for a person), or ended with its result. Waits up to 45 s for its end, so call it again without a pause of your own.",
+      inputSchema: schema(), readOnly: true, run: () => told(45) },
     { name: "show_in_editor", description: "Open something for the person: file (a source file at a line), ladder (the drawing of a LAD/FBD .xml), problems, monitor (values of a PLC), or compare_with_tia (the page where the person " +
       "compares the files with the TIA project and decides what to push; comparing may take minutes).",
       inputSchema: schema({ what: { type: "string", enum: ["file", "ladder", "problems", "monitor", "compare_with_tia"] }, file: text("For file and ladder: path in the project folder, such as north/Main.scl"),
@@ -214,7 +272,7 @@ function tools(deps) {
       inputSchema: schema({ topic: { type: "string", enum: Object.keys(GUIDES) } }, ["topic"]), readOnly: true,
       run: async ({ topic }) => fs.readFileSync(path.join(__dirname, "guide", `${topic}.md`), "utf8") }, ...code.tools];
   return { code, name: "plc-proof", version: require("./package.json").version, instructions: INSTRUCTIONS,
-    tools: list.map(({ readOnly, ...tool }) => ({ ...tool, annotations: { readOnlyHint: !!readOnly, destructiveHint: false, openWorldHint: false } })) };
+    tools: list.map(({ readOnly, destructive, ...tool }) => ({ ...tool, annotations: { readOnlyHint: !!readOnly, destructiveHint: !!destructive, openWorldHint: false } })) };
 }
 
 module.exports = { tools };

@@ -13,15 +13,19 @@ SIEMENS_URI = "http://www.siemens.com/simatic-s7-opcua"  # where an S7-1500 keep
 TYPES = {"Bool": "Boolean", "SInt": "SByte", "Int": "Int16", "DInt": "Int32", "LInt": "Int64",
          "USInt": "Byte", "UInt": "UInt16", "UDInt": "UInt32", "ULInt": "UInt64", "Byte": "Byte",
          "Word": "UInt16", "DWord": "UInt32", "LWord": "UInt64", "Real": "Float", "LReal": "Double",
-         "Time": "Int32", "LTime": "Int64", "String": "String", "Char": "String"}
+         "Time": "Int32", "LTime": "Int64", "String": "String", "Char": "String", "WString": "String", "WChar": "String"}
 
 
 class Server:
-    def __init__(self, cpu, host="127.0.0.1", port=4840, say=print):
+    def __init__(self, cpu, host="127.0.0.1", port=4840, say=print, links=()):
+        self.links = list(links)  # other ways in (s7.S7Server), started already: served around the same cycles
+        self.slow = False
         self.cpu, self.host, self.port, self.say = cpu, host, port, say
         self.thread, self.server, self.error = None, None, None
         self.stopping = False
         self.asked = None  # "stop" or "start", done between two cycles
+        self.times = [0.0, 0.0, 0.0, 0]  # the program's cycle on this PC, ms: last, longest, sum; and how many
+        self.fixed = None
 
     def start(self):
         try:
@@ -69,6 +73,9 @@ class Server:
         begin = time.monotonic()
         try:
             while not self.stopping:
+                started = time.monotonic()
+                for link in self.links:
+                    link.before_cycle()
                 for entry in self.nodes:  # what a client wrote since the last publish
                     node, get, put, variant, published = entry
                     seen = node.read_value()
@@ -82,17 +89,49 @@ class Server:
                     self.cpu.outputs[:] = bytes(len(self.cpu.outputs))  # as a CPU in STOP: outputs off
                 elif asked == "start" and self.cpu.state != "RUN":
                     self.cpu.resume()
+                ran, before = time.perf_counter(), self.cpu.cycles
                 self.cpu.cycle()
+                if self.cpu.cycles != before:  # not in STOP
+                    took = (time.perf_counter() - ran) * 1000
+                    last, longest, total, count = self.times
+                    self.times = [took, max(longest, took), total + took, count + 1]
                 for entry in self.nodes:
                     node, get, put, variant, published = entry
                     value = get()
                     if value != published:
                         node.write_value(value, variant)
                         entry[4] = value
-                time.sleep(self.cpu.cycle_ms / 1000)
+                for link in self.links:
+                    link.after_cycle()
+                self._pace(time.monotonic() - started)
         except Exception as error:  # noqa: BLE001 - kept for whoever checks the server
             self.error = error
             self.cpu.stop(f"OPC UA server: {error}")
+
+    def status(self):
+        """For the editor's status rows (status.py)."""
+        from . import status
+        if self.fixed is None:
+            self.fixed = status.sizes(self.cpu)
+        last, longest, total, count = self.times
+        found = {**self.fixed, "cycle_ms": self.cpu.cycle_ms, "last_ms": last, "longest_ms": longest,
+                 "average_ms": total / count if count else 0.0, "cycles": self.cpu.cycles,
+                 "modeled_ms": self.cpu.longest_cycle_ms if self.cpu.meter else None,
+                 "max_cycle_ms": self.cpu.meter.max_cycle_ms if self.cpu.meter else None,
+                 "process_bytes": status.process_bytes()}
+        for link in self.links:
+            if hasattr(link, "status"):
+                found["io"] = link.status()
+        return found
+
+    def _pace(self, spent):
+        """Waits for the rest of the cycle: the minimum cycle time, or what the CPU type would take."""
+        period = max(self.cpu.cycle_ms, getattr(self.cpu, "last_cycle_ms", 0)) / 1000
+        if getattr(self.cpu, "meter", None) and spent > period and not self.slow:
+            self.slow = True
+            self.say(f"softplc: this PC needs {spent * 1000:.0f} ms for a cycle that a CPU {self.cpu.meter.type.name} "
+                     f"would do in {period * 1000:.0f} ms: time runs slower here than on the CPU")
+        time.sleep(max(0.001, period - spent))  # never none: requests are answered between cycles
 
     def stop(self):
         self.stopping = True
@@ -100,3 +139,5 @@ class Server:
             self.thread.join(10)
         if self.server:
             self.server.stop()
+        for link in self.links:
+            link.stop()

@@ -16,7 +16,7 @@ MAIN = 'ORGANIZATION_BLOCK "Main" { S7_Optimized_Access := \'TRUE\' }\nVAR_TEMP\
 
 
 class Cpu:
-    cycle_ms, state, outputs = 10, "RUN", bytearray(1)
+    cycle_ms, state, outputs, cycles = 10, "RUN", bytearray(1), 0
 
     def leaves(self):
         return [("Good", lambda: 5, lambda v: None, "Int"), ("Odd", lambda: None, lambda v: None, "Hw_Submodule")]

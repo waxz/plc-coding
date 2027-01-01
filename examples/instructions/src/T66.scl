@@ -1,0 +1,12 @@
+FUNCTION_BLOCK "T66"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      n : DInt;
+   END_VAR
+
+
+BEGIN
+	   #n := ROUND(10.5) * 1000 + TRUNC(2.9) * 100 + CEIL(2.1) * 10 + FLOOR(2.9);
+END_FUNCTION_BLOCK
+

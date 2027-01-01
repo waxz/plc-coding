@@ -4,12 +4,13 @@
 const { AsyncLocalStorage } = require("async_hooks");
 
 // the row that shows a command, for commands that do the same as another one's row
-const ROW = { download: "downloadSoftware", downloadSoftwareAll: "downloadSoftware", plcDownloadChanges: "downloadSoftware", plcDownloadAll: "downloadSoftware",
-  plcDownloadHardware: "downloadHardware", plcDownloadFirst: "first", plcDeploy: "deploy", plcCompile: "compileProject", plcCompare: "compare",
+const ROW = { download: "deploy", downloadSoftware: "deploy", downloadSoftwareAll: "deploy", plcDownloadChanges: "deploy", plcDownloadAll: "deploy",
+  plcDownloadHardware: "deploy", downloadHardware: "deploy", plcDownloadFirst: "first", plcDeploy: "deploy", plcCompile: "compileProject", plcCompare: "compare",
   comparePlc: "compareMerge", plcCompareOnline: "compareMerge", plcStart: "cpu", plcStop: "cpu", plcRestart: "cpu", pull: "pullSoftware" };
-const SHOWN = new Set(["downloadSoftware", "first", "deploy", "upload", "pullSoftware", "compareMerge", "compare", "compileProject", "compileHardware", "downloadHardware", "cpu", "buildProject", "importProject"]);
+const SHOWN = new Set(["first", "deploy", "upload", "pullSoftware", "compareMerge", "compare", "compileProject", "compileHardware", "cpu", "buildProject", "importProject"]);
 const LOAD = [["ask", "Your OK"], ["compile", "Compile"], ["load", "To the PLC"]];
-const PHASES = { downloadSoftware: LOAD, downloadHardware: LOAD, first: LOAD, deploy: [["compare", "Compare"], ["push", "To TIA"], ...LOAD, ["check", "Check"]],
+const DOWNLOAD = [["compare", "Compare"], ...LOAD, ["check", "Check"]];
+const PHASES = { download: DOWNLOAD, first: DOWNLOAD, deploy: [["compare", "Compare"], ["push", "To TIA"], ...LOAD, ["check", "Check"]],
   upload: [["read", "Read the PLC"], ["compare", "Compare"], ["write", "To TIA"]] };
 
 const held = new Map();  // row -> {row, running, steps, phase, waiting, ok, text, began, ended}
@@ -18,7 +19,7 @@ const heard = new Set();
 const tell = () => { for (const run of heard) run(); };
 
 const rowOf = (command, args = []) => {
-  const row = command === "download" && ["first", "hardware"].includes(args[0]) ? { first: "first", hardware: "downloadHardware" }[args[0]] : ROW[command] || command;
+  const row = command === "download" && args[0] === "first" ? "first" : ROW[command] || command;
   return SHOWN.has(row) ? row : undefined;
 };
 
@@ -26,7 +27,9 @@ const rowOf = (command, args = []) => {
 async function run(command, args, work, short = text => text) {
   const row = rowOf(command, args);
   if (!row || inside.getStore() || held.get(row)?.running) return work();
-  const before = held.get(row), job = { row, running: true, steps: [], began: Date.now(), last: before && !before.running ? before.steps : [] };
+  // a download has fewer steps than a deploy, on the same row
+  const kind = row === "deploy" && /download/i.test(command) ? "download" : row;
+  const before = held.get(row), job = { row, kind, running: true, steps: [], began: Date.now(), last: before && !before.running ? before.steps : [] };
   held.set(row, job);
   tell();
   const end = (ok, text) => { Object.assign(job, { running: false, waiting: undefined, ok, text, ended: Date.now() }); tell(); };
@@ -47,7 +50,7 @@ const change = edit => { const job = inside.getStore(); if (job?.running) { edit
 const step = text => change(job => { job.steps.push(text); });
 const verdict = (ok, text) => change(job => { job.verdict = { ok, text }; });
 const phase = name => change(job => {  // forward only: a push compiles too, before the download does
-  const names = (PHASES[job.row] || []).map(p => p[0]);
+  const names = (PHASES[job.kind] || []).map(p => p[0]);
   if (names.indexOf(name) > names.indexOf(job.phase)) job.phase = name;
 });
 // while the person is asked something
@@ -65,7 +68,7 @@ function confirming(text) {
 function view(row) {
   const job = held.get(row);
   if (!job) return;
-  const phases = PHASES[row] || [], at = phases.findIndex(p => p[0] === job.phase);
+  const phases = PHASES[job.kind] || [], at = phases.findIndex(p => p[0] === job.phase);
   const state = job.running ? job.waiting ? "wait" : "run" : job.ok === undefined ? "off" : job.ok ? "ok" : "bad";
   return { row, state, text: job.running ? job.waiting || job.steps.at(-1) || "Starting\u2026" : job.text, began: job.began, ended: job.ended, steps: job.steps.length,
     phases: at < 0 ? [] : phases.map(([, label], n) => [label, state === "ok" || n < at ? "ok" : n > at ? "todo" : state === "bad" ? "bad" : state === "off" ? "todo" : "now"]) };

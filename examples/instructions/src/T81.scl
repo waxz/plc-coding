@@ -1,0 +1,12 @@
+FUNCTION_BLOCK "T81"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      s : String;
+   END_VAR
+
+
+BEGIN
+	   #s := CONCAT(IN1 := 'ab', IN2 := 'cd');
+END_FUNCTION_BLOCK
+

@@ -77,6 +77,8 @@ class Temps:
 
     def write(self, node, written):
         if node[0] == "ref":
+            if any(step[0] == "deref" for step in node[2]):  # "p^ := 1" writes what p refers to: p itself is read
+                return self.read(node, written)
             self.steps(node, written)
             key = self.key(node)
             if key:

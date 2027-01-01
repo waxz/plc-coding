@@ -1,0 +1,12 @@
+FUNCTION_BLOCK "T82"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      s : String;
+   END_VAR
+
+
+BEGIN
+	   #s := INSERT(IN1 := 'ad', IN2 := 'bc', P := 1);
+END_FUNCTION_BLOCK
+

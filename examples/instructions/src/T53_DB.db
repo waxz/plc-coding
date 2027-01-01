@@ -1,0 +1,9 @@
+DATA_BLOCK "T53_DB"
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+"T53"
+
+BEGIN
+
+END_DATA_BLOCK
+

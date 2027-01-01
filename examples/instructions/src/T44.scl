@@ -1,0 +1,13 @@
+FUNCTION_BLOCK "T44"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      a : Array[2..5] of Int;
+      n : DInt;
+   END_VAR
+
+
+BEGIN
+	   #n := "Bounds"(data := #a);
+END_FUNCTION_BLOCK
+

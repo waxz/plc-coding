@@ -1,0 +1,10 @@
+TYPE "RefRec"
+VERSION : 0.1
+   STRUCT
+      speed : Int;
+      label : String[8];
+      a : Array[0..2] of Int;
+   END_STRUCT;
+
+END_TYPE
+

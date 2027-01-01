@@ -1,10 +1,17 @@
 ORGANIZATION_BLOCK "Main"
+TITLE = "Main Program Sweep (Cycle)"
 { S7_Optimized_Access := 'TRUE' }
 VERSION : 0.1
+   VAR CONSTANT 
+      PROGRAM_VERSION : String := '1.0.2';   // raise it with each change that is downloaded
+   END_VAR
+
 
 BEGIN
+	  "Status".programVersion := #PROGRAM_VERSION;
 	  "Level".value := "ScaleRaw"(raw := "Level".raw, low := 0.0, high := 100.0);
 	  "Limits"();
+	  "RefTest"();
 	  "Pump_DB"(start := "Cmd".start OR "StartButton" OR ("Cmd".auto AND "Status".low),
 	            stop := "Cmd".stop OR "StopButton");
 	  "Tank_DB"(pump := "Pump_DB".run, drain := "Cmd".auto, level := "Level".value, raw := "Level".raw);

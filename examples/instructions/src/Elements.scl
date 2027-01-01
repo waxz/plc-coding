@@ -1,0 +1,12 @@
+FUNCTION "Elements" : UDInt
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT 
+      data : Variant;
+   END_VAR
+
+
+BEGIN
+	   #Elements := CountOfElements(#data);
+END_FUNCTION
+

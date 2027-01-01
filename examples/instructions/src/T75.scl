@@ -1,0 +1,13 @@
+FUNCTION_BLOCK "T75"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      s : String;
+      p : UInt;
+   END_VAR
+
+
+BEGIN
+	   #p := 1; VAL_STRG(IN := 725, SIZE := 6, PREC := 1, FORMAT := W#16#0004, P := #p, OUT => #s);
+END_FUNCTION_BLOCK
+

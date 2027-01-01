@@ -21,6 +21,12 @@ NUMBERS = {name for name in INTEGERS if name not in ("Byte", "Word", "DWord", "L
 FATAL = {"index", "division"}
 
 
+def called(callers):
+    """The blocks that led to a place, the nearest first: as text, and with their files for who wants to open them."""
+    return {"calls": [f'"{b.name}" line {n}' for b, n in callers],
+            "stack": [{"block": b.name, "file": str(getattr(b, "file", "")), "line": n} for b, n in callers]}
+
+
 def limits(type_):
     bits, signed = INTEGERS[type_]
     return (-(1 << bits - 1), (1 << bits - 1) - 1) if signed else (0, (1 << bits) - 1)
@@ -58,10 +64,22 @@ class Sanitizer:
         if key in self.found:
             self.found[key]["count"] += 1
             return
-        calls = [f'"{b.name}" line {n}' for b, n, _ in reversed(self.stack) if b is not None]
+        callers = [(b, n) for b, n, _ in reversed(self.stack) if b is not None]
         self.found[key] = {"file": getattr(block, "file", ""), "line": line, "column": self.column or 1,
                            "severity": "error" if kind in FATAL else "warning", "kind": kind, "message": message,
-                           "block": getattr(block, "name", ""), "calls": calls, "cycle": self.cpu.cycles, "count": 1}
+                           "block": getattr(block, "name", ""), **called(callers), "cycle": self.cpu.cycles, "count": 1}
+
+    def fault(self, report):
+        """What stopped the CPU. Returns the report that is listed: the check's own, if one saw it coming."""
+        for held in self.found.values():
+            if held["severity"] == "error" and (held["block"], held["line"]) == (report["block"], report["line"]) \
+                    and (held["message"] in report["message"] or held["kind"] == "division" and "by zero" in report["message"]):
+                held["stop"] = True
+                return held
+        key = (report["kind"], report["block"], report["line"], report["message"])
+        if key in self.found:
+            self.found[key]["count"] += 1
+        return self.found.setdefault(key, report)
 
     def findings(self):
         """The reports as the compile step's findings, so that they are shown the same way."""

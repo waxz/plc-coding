@@ -19,6 +19,9 @@ exports.run = async function () {
     assert.ok(!result?.failed, result?.failed);
     return result;
   };
+  const { SoftPlc } = require("../softplc"), refresh = SoftPlc.prototype.refresh;
+  let soft;  // the extension's own
+  SoftPlc.prototype.refresh = function () { soft = this; return refresh.call(this); };
   try {
     fs.rmSync(path.join(root, ".softplc"), { recursive: true, force: true });  // what an earlier run loaded
     fs.mkdirSync(path.join(root, "tests"), { recursive: true });
@@ -49,6 +52,29 @@ exports.run = async function () {
     await run("tiaScl.softplcStart");
     await wait(() => found().length === 1 && !/ times/.test(found()[0].message), () => `the running PLC's report; now: ${JSON.stringify(vscode.languages.getDiagnostics().flatMap(([file, all]) => all.map(d => `${path.basename(file.fsPath)}: ${d.source}: ${d.message}`)))}`);
     note(`live: ${found()[0].message}`);
+    // a fault: the row, the page and the line of the simulation and of a test
+    fs.writeFileSync(main, 'ORGANIZATION_BLOCK "Main" { S7_Optimized_Access := \'TRUE\' }\nBEGIN\n  "D".i := 11;\n  IF "D".go THEN\n    "D".i := "Nowhere";\n  END_IF;\nEND_ORGANIZATION_BLOCK\n');
+    const all = () => [...soft.exceptions.values()].filter(e => /Nowhere/.test(e.message));
+    await run("tiaScl.softplcTest", vscode.Uri.file(script));
+    assert.deepStrictEqual(all().map(e => [e.block, e.line, e.stop, e.scripts.length, path.basename(e.file)]), [["Main", 5, true, 1, "Main.scl"]], JSON.stringify(all()));
+    await run("tiaScl.softplcRestart");  // what is loaded is still the old program
+    await wait(() => [...soft.runs.values()][0]?.state === "run", "the old program runs");
+    assert.strictEqual(all().length, 1);
+    await run("tiaScl.softplcUpdate");
+    await wait(() => all().length === 2, () => `the simulation's fault; now: ${JSON.stringify([...soft.exceptions.values()])}`);
+    const live = all().find(e => !e.scripts);
+    assert.deepStrictEqual([live.line, live.stop, live.file.toLowerCase(), live.source.lines[live.line - live.source.first].trim()], [5, true, main.toLowerCase(), '"D".i := "Nowhere";']);
+    await wait(() => [...soft.runs.values()][0]?.state === "stop", "STOP");
+    const { exceptions, instances } = await soft.parts();
+    assert.ok(/^STOP in Main line 5: "Nowhere" is not in the program$|Python.*STOP in Main line 5/.test(instances[0].description), instances[0].description);
+    assert.strictEqual(exceptions[0].label, "Main line 5");
+    await run("tiaScl.softplcExceptions", exceptions[0].command.arguments[0]);
+    await wait(() => vscode.window.tabGroups.all.some(g => g.tabs.some(t => t.label === "Exceptions")), "the page");
+    await run("tiaScl.softplcShowException", exceptions[0]);
+    assert.strictEqual(vscode.window.activeTextEditor.selection.active.line, 4);
+    await run("tiaScl.softplcClearExceptions");
+    assert.strictEqual(soft.exceptions.size, 0);
+    note("exceptions: listed, shown, opened");
     await vscode.workspace.getConfiguration("tiaScl").update("softplcPort", undefined, vscode.ConfigurationTarget.Global);
     note("PASSED");
   } catch (error) {

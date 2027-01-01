@@ -60,7 +60,10 @@ async function check() {
     w.showInputBox = async options => { said.push(`asks: ${options?.title}`); return options?.value; };
     w.showOpenDialog = async options => { said.push(`asks: ${options?.title}`); };
     const job = viewer.job;
+    let loading = false;  // a download button is being pressed
     viewer.job = async (start, output, args, report) => {
+      // the compare before a download finds nothing to resolve: the waiting download is side.js's to try
+      if (args[0] === "compare" && loading) return { ...await job(start, output, args, report), rows: [] };
       if (args[0] !== "download") return job(start, output, args, report);
       downloads.push(args);
       return { state: "Success", errors: 0, warnings: 0, messages: [], notes: [], compiled: [], said: [] };
@@ -259,9 +262,11 @@ async function check() {
     const pressed = new Set(), wrong = [];
     // what a button rightly refuses in this project
     const EXPECTED = [/Push to TIA: .*shared library|Send to TIA Source: .*shared library/,
-      /"AddOne" is not (a block of the project|imported)/];  // its library was taken away by a button: TIA would refuse it too
+      /"AddOne" is not (a block of the project|imported)/,  // its library was taken away by a button: TIA would refuse it too
+      /denied: this needs a person to confirm at the PC/];  // freeing OPC UA writes: the stand-in has nobody to ask
     const sources = () => fs.readdirSync(path.join(root, "tia-source"), { recursive: true }).map(f => path.join(root, "tia-source", f)).filter(f => fs.statSync(f).isFile());
     const press = async (name, args, where) => {
+      loading = /download|deploy/i.test(name);
       const from = said.length, at = Date.now(), before = new Set(sources());
       let result, why;
       try { result = await Promise.race([run(name, ...args), wait(25000).then(() => { throw new Error("no answer in 25 s"); })]); }

@@ -63,6 +63,8 @@ powershell -ExecutionPolicy Bypass -File scripts\install-extension.ps1
 
 Both ways give an extension for our [login server](login-server/README.md): log in with the user name and password from your administrator. For one without a login, build it with `python3 scripts/release.py extension --no-login-server`.
 
+On Windows and Ubuntu alike, from this folder: `python3 scripts/build.py` builds the extension, with softplc inside, into `dist/`; `python3 scripts/install.py` builds it and installs it into the editors on this machine.
+
 ### The bridge
 
 Only for TIA Portal and PLCs, on the Windows PC with TIA Portal V21.

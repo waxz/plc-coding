@@ -1,0 +1,15 @@
+FUNCTION_BLOCK "T103"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      a : Array[0..3] of Int;
+      i : DInt := 9;
+      v : Int := 5;
+      n : Word;
+   END_VAR
+
+
+BEGIN
+	   #v := #a[#i]; #n := GET_ERR_ID();
+END_FUNCTION_BLOCK
+

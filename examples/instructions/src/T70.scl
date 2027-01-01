@@ -1,0 +1,14 @@
+FUNCTION_BLOCK "T70"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      a : Int;
+      b : Int;
+      c : Int;
+   END_VAR
+
+
+BEGIN
+	   DEMUX(K := 1, IN := 7, OUT0 => #a, OUT1 => #b, OUTELSE => #c);
+END_FUNCTION_BLOCK
+

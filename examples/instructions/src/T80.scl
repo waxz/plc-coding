@@ -1,0 +1,12 @@
+FUNCTION_BLOCK "T80"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      s : String;
+   END_VAR
+
+
+BEGIN
+	   #s := MID(IN := 'hello', L := 2, P := 2);
+END_FUNCTION_BLOCK
+

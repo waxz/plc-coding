@@ -1,0 +1,12 @@
+FUNCTION_BLOCK "T61"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      v : LWord;
+   END_VAR
+
+
+BEGIN
+	   POKE(area := 16#83, dbNumber := 0, byteOffset := 0, value := W#16#1234); #v := PEEK_LWORD(area := 16#83, dbNumber := 0, byteOffset := 0);
+END_FUNCTION_BLOCK
+

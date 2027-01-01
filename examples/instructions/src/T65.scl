@@ -1,0 +1,13 @@
+FUNCTION_BLOCK "T65"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      d : DInt;
+      w : Word;
+   END_VAR
+
+
+BEGIN
+	   #d := INT_TO_DINT(5); #w := INT_TO_WORD(-1);
+END_FUNCTION_BLOCK
+

@@ -1,0 +1,13 @@
+FUNCTION_BLOCK "T8"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      t {InstructionName := 'TON_TIME'; LibVersion := '1.0'} : TON_TIME;
+      e : Time;
+   END_VAR
+
+
+BEGIN
+	   PRESET_TIMER(PT := T#2s, TIMER := #t); #e := #t.PT;
+END_FUNCTION_BLOCK
+

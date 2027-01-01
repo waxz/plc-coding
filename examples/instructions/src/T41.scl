@@ -1,0 +1,12 @@
+FUNCTION_BLOCK "T41"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      w : Word;
+   END_VAR
+
+
+BEGIN
+	   #w := SWAP(W#16#1234);
+END_FUNCTION_BLOCK
+

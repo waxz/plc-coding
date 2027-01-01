@@ -1,0 +1,16 @@
+FUNCTION_BLOCK "T43"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      rec : "Rec";
+      bytes : Array[0..31] of Byte;
+      p : DInt;
+      s : Int;
+      n : Byte;
+   END_VAR
+
+
+BEGIN
+	   #bytes[0] := 9; #p := 0; #s := Deserialize(SRC_ARRAY := #bytes, DEST_VARIABLE => #rec, POS := #p); #n := #rec.a;
+END_FUNCTION_BLOCK
+

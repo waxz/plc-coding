@@ -148,7 +148,7 @@ class Bridge {
       ...(inside && s.connected && ["engineer", "commissioner"].includes(s.role) ? [row("OPC UA writes", ...(s.opcua_auto ? ["unlock", "problemsWarningIcon.foreground"] : ["lock", undefined]),
         s.opcua_auto ? "free: no confirmation" : "a person confirms each", "tiaScl.opcuaAuto", s.opcua_auto
           ? "Every OPC UA write with the bridge's token is done at once, whoever has it, scripts and AI agents too. Click to have each one confirmed again."
-          : "Click to free OPC UA writes: nobody confirms them any more, for everybody who uses the bridge's token, until you click again or the bridge ends. Reading never asks.")] : [])];
+          : "Click to free OPC UA writes: after one confirmation nobody confirms them any more, for everybody who uses the bridge's token, for 8 hours, or until you click again or the bridge ends. Reading never asks.")] : [])];
     const [blocked, turn] = turnOf(s?.holder, this.mine);
     const [linkIcon, linkSays] = !s ? [unknown, "checking…"] : s.connected ? [good, "connected"] : [bad, `not connected${s.detail ? `: ${failures.short(s.detail)}` : ""}`];
     return [

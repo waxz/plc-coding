@@ -215,7 +215,8 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(1, len(found))
         self.assertIn('"Data" has optimized block access', found[0]["message"])
         standard = self.run_audit(Data_db=db.replace("'TRUE'", "'FALSE'"), Main_scl=main)
-        self.assertEqual([], standard)
+        self.assertEqual(['"Data".DBX0.0: TIA takes no address after a block\'s name; write the block\'s number, as '
+                          '%DB1.DBX0.0, or use its symbols'], [f["message"] for f in standard])  # measured, V21
 
     def test_absolute_access_by_number(self):
         db = ('<Document><SW.Blocks.GlobalDB ID="0"><AttributeList><Interface><Sections><Section Name="Static">'

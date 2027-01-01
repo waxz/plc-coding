@@ -1,0 +1,23 @@
+FUNCTION "Size" : Int
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT 
+      data : Variant;
+   END_VAR
+
+   VAR_IN_OUT 
+      out : Array[0..31] of Byte;
+   END_VAR
+
+   VAR_TEMP 
+      pos : DInt;
+      status : Int;
+   END_VAR
+
+
+BEGIN
+	   #pos := 0;
+	   #status := Serialize(SRC_VARIABLE := #data, DEST_ARRAY => #out, POS := #pos);
+	   #Size := DINT_TO_INT(#pos);
+END_FUNCTION
+

@@ -20,7 +20,6 @@ import argparse
 import hashlib
 import json
 import os
-import re
 import subprocess
 import sys
 import zipfile
@@ -29,10 +28,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "vscode"))
 import package  # noqa: E402
+from package import LEFT_OUT  # noqa: E402
 
 PLATFORMS = ("linux-x64", "win32-x64")
-# tests, stand-ins and demos: they need the repository
-LEFT_OUT = re.compile(r"(^|/)(test_[^/]*|fake_[^/]*|testdata/.*|tests/.*|workflow_[^/]*|agent_probe\.py|example\.py)$")
 SETUP = "workbench/setup/Setup.csproj"  # install.exe, the bridge's setup window: it needs the .NET SDK, and nothing of TIA
 BUILT = ("tia.exe", "tia.core.dll")
 # Windows refuses unsigned .ps1 files from the internet; these start them all the same, for this one run only
@@ -61,6 +59,14 @@ def tracked(*folders):
     if not found:
         raise SystemExit(f"git knows no files in {', '.join(folders)}")
     return found
+
+
+def check_cpp():
+    """The extension's C++ test backend compiles the user's program on their machine, so nothing of it is built into
+    the package: it is checked here instead. Without a compiler on this machine that is said, not an error."""
+    done = subprocess.run([sys.executable, str(ROOT / "softplc" / "build.py"), "--check-cpp"])
+    if done.returncode not in (0, 2):
+        raise SystemExit("the extension is not built: its C++ test backend does not work")
 
 
 def extension(platform, folder, needs):
@@ -119,6 +125,7 @@ def main():
     given.output.mkdir(parents=True, exist_ok=True)
     made = []
     if given.what != "bridge":
+        check_cpp()
         # the server that is in the repository, whatever this machine used last
         needs = None if given.no_login_server else package.activation(json.loads(package.SHIPPED.read_text(encoding="utf-8"))["server"])
         made += [extension(platform, given.output, needs) for platform in given.platform or PLATFORMS]

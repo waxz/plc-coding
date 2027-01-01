@@ -1,0 +1,7 @@
+FUNCTION_BLOCK "P_E"
+VAR
+    E : Int;
+END_VAR
+BEGIN
+    #E := 1;
+END_FUNCTION_BLOCK

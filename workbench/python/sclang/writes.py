@@ -36,19 +36,27 @@ def optimized(block, symbols):
 
 
 def absolute_access(text, symbols):
-    """Findings for %DBn.DBX.. and "DB".DBX.. into a data block with optimized access."""
+    """Findings for %DBn.DBX.. and "DB".DBX.. into a data block with optimized access,
+    and for "DB".DBX.. without the % into one with standard access: V21 finds no such tag."""
     found = []
     clean = COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m.group()), text.replace("\r\n", "\n").lstrip("﻿"))
     numbers = {getattr(b, "number", None): b for b in symbols.blocks.values() if b.kind == "DB" and getattr(b, "number", None)}
     for match in ABSOLUTE.finditer(clean):
         number, name = match.group(1), match.group(2) or match.group(3)
         block = numbers.get(int(number)) if number else symbols.blocks.get(name.upper())
-        if block is None or block.kind != "DB" or optimized(block, symbols) is not True:
+        if block is None or block.kind != "DB":
+            continue
+        symbolic = match.group(2) and optimized(block, symbols) is False
+        if symbolic and block.type is None and match.group().split(".")[1].upper() in block.vars:
+            continue  # a member of that name
+        if not symbolic and optimized(block, symbols) is not True:
             continue
         line = clean.count("\n", 0, match.start()) + 1
         column = match.start() - (clean.rfind("\n", 0, match.start()) + 1) + 1
         found.append({"line": line, "column": column, "severity": "error",
-                      "message": f'{match.group()}: "{block.name}" has optimized block access, so it has no '
+                      "message": f'{match.group()}: TIA takes no address after a block\'s name; write the block\'s number, as '
+                                 f'%DB1.{match.group().split(".", 1)[1]}, or use its symbols' if symbolic else
+                                 f'{match.group()}: "{block.name}" has optimized block access, so it has no '
                                  "absolute addresses; use its symbols, or turn optimized access off"})
     return found
 
@@ -58,8 +66,8 @@ def _path(ref):
     if ref[0] != "ref":
         return None
     kind, name = ref[1]
-    if kind not in ("quoted", "local"):
-        return None
+    if kind not in ("quoted", "local") or any(step[0] == "deref" for step in ref[2]):
+        return None  # (what a reference refers to is not known here)
     text = f'"{name}"' if kind == "quoted" else f"#{name}"
     for step in ref[2]:
         if step[0] != "member":

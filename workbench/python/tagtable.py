@@ -350,6 +350,8 @@ def udts(folder, unsaved=None):
             return start, width
         if not isinstance(type_, tuple):
             return None
+        if type_[0] == "ref_to":
+            return None
         start = word(offset)
         if type_[0] == "named":
             inner = blocks.get(type_[1].upper())

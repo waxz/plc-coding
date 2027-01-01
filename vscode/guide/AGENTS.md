@@ -4,9 +4,10 @@ The sources of PLC programs are in this folder: SCL (`.scl`), data types (`.udt`
 
 ## Limits
 
-- Never load, start, stop or write to a PLC, by any way: no shell command, script or bridge client either, and also not when nothing would ask. PLCSIM counts as a PLC. Only PLC Proof's own simulation is yours to control.
+- Nothing reaches TIA Portal or a PLC except through the tool `deploy`, and only when the person asked for it. It asks the person before it changes anything.
+- Never load, start, stop or write to a PLC in another way: no shell command, script or bridge client, and also not when nothing would ask. PLCSIM counts as a PLC. Only PLC Proof's own simulation is yours to control.
 - Never answer a confirmation or an approval. They are there for a person.
-- Never push into the TIA project. Open the comparison (`show_in_editor`, `compare_with_tia`) for the person.
+- What changed in TIA Portal too is merged by the person: open the comparison for them (`show_in_editor` with `compare_with_tia`).
 - Never change a check or a test only so that it passes.
 
 ## How to work

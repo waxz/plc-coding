@@ -1,0 +1,5 @@
+TYPE "R_Type_Itself"
+STRUCT
+    v : Int; following : REF_TO "R_Type_Itself";
+END_STRUCT;
+END_TYPE

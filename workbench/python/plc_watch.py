@@ -129,6 +129,11 @@ class Direct:
             self.loop.stop()
 
 
+def spelled(name):
+    """"Results"."ok"[1] as "Results".ok[1]: a bridge before 0.68 loses the index behind a quoted name."""
+    return re.sub(r'"(\w+)"(?=\[\d+\])', r"\1", name)
+
+
 class Bridged:
     """A PLC read through the bridge."""
     period = 1.0
@@ -155,7 +160,8 @@ class Bridged:
         return status(self.session.url).get("role", "")  # "" from an older bridge: it says so itself when asked to write
 
     def read(self, names):
-        return self.plc.read(*names)
+        asked = {spelled(n): n for n in names}
+        return {asked.get(n, n): value for n, value in self.plc.read(*asked).items()}
 
     def read_all(self, names):
         if self.writer and time.monotonic() - self.wrote > self.KEEP and self.writing.acquire(blocking=False):
@@ -165,7 +171,8 @@ class Bridged:
                 self.writing.release()
         if not self.old:
             try:
-                return self.plc.read_each(*names)
+                asked = {spelled(n): n for n in names}
+                return tuple({asked.get(n, n): found for n, found in part.items()} for part in self.plc.read_each(*asked))
             except Exception:  # an older bridge, or a lost connection: read_each() below finds out which
                 self.old = True
         raise NotImplementedError
@@ -202,7 +209,7 @@ class Bridged:
                 session = tia.bridge_session(lease=False)
                 self.writer = (session.connect_plc("opcua", self.address), session)
             try:
-                return self.writer[0].write(values)
+                return self.writer[0].write({spelled(n): v for n, v in values.items()})
             except Exception as error:
                 if not again or "no such connection" not in str(error):
                     raise

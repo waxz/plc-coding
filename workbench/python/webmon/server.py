@@ -269,6 +269,7 @@ class App:
         if path == "/api/project":
             return dict(self.project, variables=[v.as_dict() for v in self.monitor.variables.values()])
         if path == "/api/state":
+            self.monitor.seen()
             return dict(self.monitor.state(int(query.get("since", ["0"])[0])), project=self.project["state"],
                         revision=self.revision, version=self.version_state(),
                         test=self.runner.state())

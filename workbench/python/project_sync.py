@@ -89,9 +89,16 @@ def is_default(relative):
     return Path(relative).suffix.lower() == ".xml" and Path(relative).stem in DEFAULT_TABLES and "/tags/" in f"/{relative}"
 
 
+# a tag TIA makes by itself, in the default table, for an address that a source names without one (%MW50): "Tag__" and a
+# time stamp. Nobody wrote it, and every import makes others
+MADE = re.compile(r"Tag__\d{15,}")
+QUOTED_MADE = re.compile(r'"(Tag__\d{15,})"')
+
+
 def blank(text):
-    """A tag table without a tag or constant."""
-    return "<SW.Tags.PlcTag " not in text and "<SW.Tags.PlcUserConstant " not in text
+    """A tag table without a tag or constant that somebody made."""
+    names = re.findall(r"<SW\.Tags\.PlcTag .*?<Name>(.*?)</Name>", text, re.S)
+    return all(MADE.fullmatch(name) for name in names) and "<SW.Tags.PlcUserConstant " not in text
 
 
 def stable(xml):
@@ -132,6 +139,9 @@ class Folder:
         self.prefix = "" if self.source == "." else self.source + "/"
         model = plcs.read(self.root) or {"plcs": []}
         self.folders = {p["name"]: "/".join(Path(p["folder"].replace("\\", "/")).parts) for p in model["plcs"]}
+        # a record under the TIA project's name for the folder's only PLC: it is this one
+        if len(self.folders) == 1 and self.manifest["device"] and self.manifest["device"] not in self.folders:
+            self.manifest["device"] = next(iter(self.folders))
         self.linked = {}  # relative path -> the library's file
         for name, folder in self.folders.items():
             for library in plcs.libraries_of(self.root / self.source / folder) or []:
@@ -295,8 +305,22 @@ class Folder:
 
     def deleted(self):
         """Files that were pulled and are gone: a push deletes what they held."""
-        return sorted(r for r in self.manifest["objects"] if r.startswith(self.prefix) and pushable(r)
-                      and not self.inside(r).exists() and self.base(r).is_file())
+        gone = [r for r in self.manifest["objects"] if r.startswith(self.prefix) and pushable(r)
+                and not self.inside(r).exists() and self.base(r).is_file()]
+        def moved(relative):
+            """Whether another file holds the block, just as TIA last had it: then it was not deleted."""
+            was, held = self.base(relative), self.manifest["objects"][relative]
+            device = self.plc_of(relative)
+            own = self.root / self.of(device)
+            for path in own.rglob("*") if own.is_dir() else ():
+                other = path.relative_to(self.root).as_posix()
+                if (path.is_file() and pushable(other) and not any(p.startswith(".") or p in APART for p in path.relative_to(own).parts)
+                        and (held["kind"], held["name"].lower()) in declares(other, read(path))
+                        and alike(read(path), read(was))):
+                    return True
+            return False
+
+        return sorted(r for r in gone if not moved(r))
 
 
 def move_source(root, wanted):
@@ -372,15 +396,21 @@ def station(tia, root, device, say=lambda text: None):
     if own is None:
         return device
     names = [p["name"] for p in tia.project_info()["plcs"]]
+    if own.get("newProjectOnly"):  # a probe: it must never be taken for a PLC of a project that holds a program
+        if device in names:
+            return device
+        raise ValueError(f"{device} is only for a TIA project of its own (Make a TIA Project from the Sources): "
+                         "nothing of another project is compared with it or changed")
     taken = {p.get("tia") for p in model["plcs"] if p is not own}
     if own.get("tia") in names:
         return own["tia"]
     if device in names and device not in taken:  # the same name, unless that one is another PLC of the folder
         return device
-    if len(names) == 1 and len(model["plcs"]) == 1:
-        return names[0]
     address = (own.get("bridge") or {}).get("address")
     held = addresses(tia) if address else {}
+    # the only one on both sides, unless its address says that it is another PLC: that one's program would be replaced
+    if len(names) == 1 and len(model["plcs"]) == 1 and (not held.get(names[0]) or address in held[names[0]]):
+        return names[0]
     there = [n for n in names if address and address in held.get(n, [])]
     if len(there) == 1 and not any(there[0] in (p.get("tia"), p["name"]) for p in model["plcs"]):
         plcs.set_station(root, device, there[0])
@@ -413,6 +443,25 @@ def export_text(plc, name, suffix, work):
     return read(target)
 
 
+def addresses_back(plc):
+    """f(text, work): a source with %MW50 where TIA wrote "Tag__<time stamp>", a tag it made itself for that address
+    (MADE). The name exists in that one project only: no other project, and no simulation, could compile the source."""
+    known = {}
+
+    def table_of(work):
+        import tagtable
+        with tempfile.TemporaryDirectory(dir=work) as into:
+            for file in plc.tags.export(Path(into)):
+                known.update({t["name"]: t["address"] for t in tagtable.read(file)[1] if MADE.fullmatch(t["name"]) and t["address"]})
+
+    def spelled(text, work):
+        names = set(QUOTED_MADE.findall(text or ""))
+        if names - known.keys():  # read when it is needed: an import since may have made others
+            table_of(work)
+        return QUOTED_MADE.sub(lambda m: known.get(m[1], m[0]), text) if names else text
+    return spelled
+
+
 def reason(error):
     """Why TIA did not export something, in one line: its first line only says which call failed."""
     lines = [line.strip() for line in str(error).splitlines() if line.strip()]
@@ -426,9 +475,12 @@ def exporter(plc, say, first=lambda: None):
     """export_text() of this PLC that compiles once when TIA refuses a block that is not compiled. first: done
     before that; a compile changes the open project, and TIA makes no backup of a changed one."""
     from tia import TiaError
-    compiled = []
+    compiled, spelled = [], addresses_back(plc)
 
     def text_of(object_name, suffix, work):
+        return spelled(exported_text(object_name, suffix, work), work)
+
+    def exported_text(object_name, suffix, work):
         try:
             return export_text(plc, object_name, suffix, work)
         except TiaError as error:
@@ -442,6 +494,7 @@ def exporter(plc, say, first=lambda: None):
             except TiaError:  # a user who may only look
                 raise error from None
             return export_text(plc, object_name, suffix, work)
+    text_of.spelled = spelled
     return text_of
 
 
@@ -543,17 +596,31 @@ def exported(tia, folder, device, say, work=None, source=None):
     where = work
     if not source and not device and len(folder.folders) == 1:
         device = next(iter(folder.folders))  # the folder's only PLC, whatever TIA calls it
+    # a name that is none of the folder's PLCs would find none of its files, and make all of TIA's look deleted here
+    if not source and folder.folders and device and device not in folder.folders:
+        if len(folder.folders) > 1:
+            raise ValueError(f"{device} is not a PLC of this folder; it has: {', '.join(folder.folders)}")
+        device = next(iter(folder.folders))
     if not source and device in folder.folders:
         source = station(tia, folder.root, device, say)
     name = device if source else device_name(tia, device)
     plc = tia.plc(source or name)
+    folder.station = source or name  # its name in the TIA project
     known = {(o["kind"], o["name"].lower()): relative for relative, o in folder.manifest["objects"].items()
              if relative.startswith(folder.of(name))}
-    for relative in folder.changed():  # a file of the person's own that was never synced: wherever it lies, it is that block
-        if relative.startswith(folder.of(name)) and relative not in folder.manifest["objects"] and relative not in folder.linked:
-            declared = list(declares(relative, read(folder.inside(relative)) or ""))
-            if len(declared) == 1:
-                known.setdefault(declared[0], relative)
+    # a file of the person's own that no sync recorded: wherever it lies, it is that block, also when what was
+    # recorded is not there any more (the file was moved)
+    top = folder.root / folder.of(name)
+    for path in sorted(top.rglob("*")) if top.is_dir() else ():
+        relative = path.relative_to(folder.root).as_posix()
+        if (not path.is_file() or not pushable(relative) or relative in folder.manifest["objects"] or relative in folder.linked
+                or any(p.startswith(".") or p in APART for p in path.relative_to(top).parts)):
+            continue
+        declared = list(declares(relative, read(path) or ""))
+        if len(declared) == 1:
+            held = known.get(declared[0])
+            if not held or not folder.inside(held).is_file():
+                known[declared[0]] = relative
     for relative in folder.linked:  # a library's block, unless the PLC has a file of its own for it
         if relative.startswith(folder.of(name)):
             for kind, declared in declares(relative, read(folder.linked[relative])):
@@ -583,7 +650,7 @@ def exported(tia, folder, device, say, work=None, source=None):
                     continue
                 relative = place(kind, object_name, group, suffix)
                 try:
-                    text = together.get(object_name)
+                    text = text_of.spelled(together.get(object_name), work)
                     if text is None:
                         say(f"{number}/{len(listed)} {object_name}")
                         text = text_of(object_name, suffix, work)
@@ -705,8 +772,12 @@ def pull_all(tia, root, say):
 
 def canonical(xml):
     """A SimaticML text without ids and order, or None when it is not XML. A comment that is empty in a language
-    is as good as none: TIA adds one for every language of the project."""
+    is as good as none: TIA adds one for every language of the project. So is a tag that TIA made by itself."""
     def empty(element):
+        if element.tag == "SW.Tags.PlcTag":
+            return bool(MADE.fullmatch(element.findtext("AttributeList/Name") or ""))
+        if element.tag == "ObjectList":
+            return all(empty(child) for child in element)
         return element.tag == "MultilingualTextItem" and not (element.findtext("AttributeList/Text") or "").strip()
 
     def flat(element):
@@ -903,7 +974,7 @@ def compare(tia, root, device, say, other=False):
     own = folder.of(name)
     into = folder.state / (OTHER if other else "compare")
     shutil.rmtree(into, ignore_errors=True)
-    found, seen, known, suffixes = [], set(), {}, {}
+    found, seen, known, suffixes, synced = [], set(), {}, {}, {}
     for row in rows:
         relative = row.get("file")
         seen.add(relative)
@@ -934,19 +1005,39 @@ def compare(tia, root, device, say, other=False):
         noted = folder.state / "theirs" / relative
         if status == "same":
             write(folder.base(relative), local)  # as the file has it, or it would count as changed
+        if status in ("same", "here") and local is not None:
+            synced[relative] = known[relative]
         if status == "both":
             write(noted, row["text"])
         else:
             noted.unlink(missing_ok=True)
+    if synced:  # which file holds what, as after a pull: else the next compare or pull would not know it
+        _record(folder, name, synced)
     for relative in sorted(set(folder.changed()) | {r for r in folder.manifest["objects"] if r.startswith(folder.prefix)}):
         if relative.startswith(own) and relative not in seen and folder.inside(relative).is_file():
             status = "gone" if relative in folder.manifest["objects"] else "only-here"
+            if status == "gone" and not other:  # TIA has nothing of it: it is a file to send again
+                folder.base(relative).unlink(missing_ok=True)
             found.append({"file": relative, "name": Path(relative).stem, "kind": "block", "status": status,
                           **({"library": True} if relative in folder.linked else {})})
     write(folder.state / f"{OTHER if other else 'compare'}.json", json.dumps({
         "device": name, "objects": known, "suffixes": suffixes,
         "absent": [r["file"] for r in found if r["status"] in ("gone", "only-here")]}, indent=1))
-    return {"rows": found}
+    return {"rows": found, "station": folder.station}
+
+
+def _record(folder, device, objects):
+    """Notes {file: {"name", "kind"}} in the manifest. An entry of the same object whose file is gone is dropped."""
+    held = folder.manifest["objects"]
+    matched = {(o["kind"], o["name"].lower()): r for r, o in objects.items()}
+    for old, o in list(held.items()):
+        new = matched.get((o["kind"], o["name"].lower()))
+        if new and new != old and folder.plc_of(old) == device and not folder.inside(old).exists():
+            del held[old]
+            folder.base(old).unlink(missing_ok=True)
+    held.update(objects)
+    folder.manifest["device"] = folder.manifest["device"] or device
+    folder.save()
 
 
 def _chosen(folder, files, device):
@@ -1179,7 +1270,7 @@ def current(plc, known, suffix, work, export=None):
     if known["kind"] not in ("tag", "watch"):
         if export:
             return export(known["name"], suffix, work)
-        return export_text(plc, known["name"], suffix, work)
+        return addresses_back(plc)(export_text(plc, known["name"], suffix, work), work)
     with tempfile.TemporaryDirectory(dir=work) as into:
         files = (plc.watch if known["kind"] == "watch" else plc.tags).export(Path(into), name=known["name"])
         return stable(read(Path(files[0]))) if files else None

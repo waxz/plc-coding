@@ -1,0 +1,9 @@
+DATA_BLOCK "T22_DB"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+"T22"
+
+BEGIN
+
+END_DATA_BLOCK
+

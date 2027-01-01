@@ -94,7 +94,7 @@ class RelayTests(unittest.TestCase):
         lines = [{"jsonrpc": "2.0", "method": "notifications/initialized"}, {"jsonrpc": "2.0", "id": 7, "method": "tools/call"}]
         done = subprocess.run([sys.executable, editor_mcp.__file__, "--folder", str(self.base / "one")], capture_output=True, timeout=30,
                               input="".join(json.dumps(line) + "\n" for line in lines).encode(),
-                              env={k: v for k, v in os.environ.items() if k != "PLC_CODING_CREDENTIALS"} | {"XDG_CONFIG_HOME": str(self.base)})
+                              env=dict(os.environ) | {"PLC_CODING_CREDENTIALS": str(self.base / "elsewhere" / "credentials.json"), "XDG_CONFIG_HOME": str(self.base)})
         self.assertEqual([json.loads(line)["id"] for line in done.stdout.splitlines()], [7])
 
 

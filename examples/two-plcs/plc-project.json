@@ -7,7 +7,11 @@
   "plcs": [
     {
       "name": "north",
-      "folder": "north"
+      "folder": "north",
+      "bridge": {
+        "address": "192.168.10.20"
+      },
+      "tia": "PLC1"
     },
     {
       "name": "south",

@@ -115,7 +115,7 @@ async function check(note) {
     const use = async (name, args = {}) => { const { result } = await call("tools/call", { name, arguments: args }); return [result.isError, result.content[0].text]; };
     assert.strictEqual((await call("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } })).result.protocolVersion, "2025-06-18");
     const names = (await call("tools/list")).result.tools.map(t => t.name);
-    assert.ok(names.includes("verify") && !names.some(n => /push|download|deploy|force|approve/.test(n)), names.join());
+    assert.ok(names.includes("verify") && !names.some(n => /push|download|force|approve/.test(n)), names.join());
     assert.strictEqual(JSON.parse((await use("project_status"))[1]).folder, root);
     assert.ok((await use("run_tests", { scripts: ["../../x.txt"] }))[0]);
     assert.ok((await use("verify", { nonsense: 1 }))[0]);

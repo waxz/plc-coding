@@ -1,0 +1,13 @@
+FUNCTION_BLOCK "T3"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      t {InstructionName := 'TON_TIME'; LibVersion := '1.0'} : TON_TIME;
+      q : Bool;
+   END_VAR
+
+
+BEGIN
+	   #t(IN := TRUE, PT := T#10ms); #q := #t.Q;
+END_FUNCTION_BLOCK
+

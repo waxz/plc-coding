@@ -129,9 +129,18 @@ function stages(deps) {
         found.scripts || found.several ? undefined : "tiaScl.newTest", { id: "verify:tests", contextValue: found.scripts ? "softplcTests" : found.several ? "softplcTestsAll" : found.folder ? "softplcTestsNone" : "softplcTestsNone-folder",
           collapsibleState: found.scripts || found.several ? found.scripts < 13 ? OPEN : CLOSED : NONE, children: async () => of(soft, found.tests),
           tooltip: "Test scripts run in simulated time, with the sanitizer: index errors, overflows, values nothing wrote." }),
+      row("Backend", "server-process", "", undefined, { id: "verify:backend",
+        select: { command: "tiaScl.softplcBackend", value: found.backend, options: [{ value: "python", label: "Python (sanitizer)" }, { value: "c++", label: "C++ (fast)" }] },
+        tooltip: "What runs the program in the simulations and tests: Python (all of it, with the sanitizer) or C++ (compiled, much faster; only the checks that stop the CPU). The check, the profile and Verify use Python." }),
+      row("Exceptions", found.errors ? "bad" : found.warnings ? "warn" : "debug-alt",
+        found.errors || found.warnings ? [found.errors && `${found.errors} error${found.errors > 1 ? "s" : ""}`, found.warnings && `${found.warnings} warning${found.warnings > 1 ? "s" : ""}`].filter(Boolean).join(", ") : "none", found.exceptions.length ? "tiaScl.softplcExceptions" : undefined,
+        { id: "verify:exceptions", contextValue: found.exceptions.length ? "softplcExceptions" : undefined, collapsibleState: found.exceptions.length ? OPEN : NONE,
+          children: async () => of(soft, found.exceptions), tooltip: "What went wrong while the program ran, in a simulation or a test: array indices, divisions, overflows, STOP, missing I/O partners. A click shows what each one means, its source and what to do." }),
       row("Simulation", found.running ? "run" : "vm", found.running ? `${found.running} running` : "on this machine, no TIA or PLC", undefined,
         { id: "verify:simulation", collapsibleState: OPEN, children: async () => of(soft, found.instances),
           tooltip: "One simulated PLC per PLC of the project, in real time. Watch it with Monitor on the PLC's node." }),
+      ...(found.several ? [row("I/O exchange", "arrow-swap", found.transfers ? `${found.transfers} transfer area${found.transfers > 1 ? "s" : ""}` : "none: click to add", "tiaScl.softplcTransfers",
+        { id: "verify:io", tooltip: "Outputs of one simulated PLC as inputs of another, as PROFINET IO exchanges them (softplc-io.json). A simulation takes it over when it starts." })] : []),
       row("Performance", "flame", found.profile, "tiaScl.softplcProfile", { tooltip: "Runs the program and colours each line by its share of the cycle." })];
   }, () => {
     const marks = ["check", "tests"].map(name => results.mark(name)).filter(Boolean);
@@ -191,14 +200,11 @@ function stages(deps) {
     if (deps.target() || deps.projectFile()) {
       rows.push(flow(deps));
       rows.push(group("send", "Send to the PLC", "arrow-down", "the PLC's program is replaced", [
-        ...(deps.target() ? [job("deploy", row("Deploy my files\u2026", "rocket", "files \u2192 TIA project \u2192 PLC", "tiaScl.deploy", { tooltip: "The usual way. Everything in one go: your changed files go into the TIA project, it compiles, and the changes are loaded into the PLC. You see what changes, and nothing is loaded before you say so." }))] : []),
-        job("downloadSoftware", row("Download the TIA project\u2026", "arrow-down", "TIA project \u2192 PLC", "tiaScl.downloadSoftware", { contextValue: "plcSoftware",
-          tooltip: `Only the second half of Deploy: the TIA project as it is goes to the PLC, the changed blocks only. ${deps.chain.waiting ? `${deps.chain.waiting} changed file(s) of yours are not in it.` : "Files you have not pushed are not in it."} It asks first. Right-click for all blocks.` }))]));
+        job("deploy", row("Deploy\u2026", "rocket", "compare, deploy, download", "tiaScl.deployPanel", { contextValue: "plcSoftware",
+          tooltip: `Opens the one panel for everything that goes to the PLC: what differs between your files, the TIA project and the PLC, and the buttons to deploy or download. Nothing is written before you say so.${deps.chain.waiting ? ` ${deps.chain.waiting} changed file(s) of yours are not in the TIA project yet.` : ""}` }))]));
       rows.push(group("hardware", "Hardware", "circuit-board", "the device configuration, made in TIA Portal", [
         job("compileHardware", row("Compile the hardware", results.mark("compileHardware") || "tools", results.text("compileHardware", "in TIA Portal"), "tiaScl.compileHardware",
           { tooltip: "TIA Portal compiles the PLC's device configuration. It does so only when something in it changed: \"not compiled, up to date\" means that it is ready to be downloaded." })),
-        ...(deps.target() ? [job("downloadHardware", row("Download the hardware\u2026", "arrow-down", "TIA project \u2192 PLC", "tiaScl.plcDownloadHardware",
-          { tooltip: "Loads the device configuration of the TIA project into the PLC, and the program with it, so that both fit. Needed after a change of a module, an address or a CPU setting such as OPC UA. The CPU stops and is started again. It asks first." }))] : []),
         row("Deploy hardware from files\u2026", "circle-slash", "not available yet", "tiaScl.deployHardware",
           { tooltip: "Files \u2192 TIA project \u2192 PLC, for the device configuration. Planned: for now it only says what to do instead." })]));
       rows.push(group("read", "Read from the PLC", "arrow-up", "the PLC is not changed", [

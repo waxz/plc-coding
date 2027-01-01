@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import organization
 from .flow import LEAVES, check_flow, literal
-from .parser import ELEMENTARY, Block, parse
+from .parser import DATES, ELEMENTARY, Block, parse
 
 ABSOLUTE_MEMBER = re.compile(r"DB[XBWDL]\d+$")
 RULES = json.loads(Path(__file__).with_name("tia_rules.json").read_text(encoding="utf-8"))
@@ -24,8 +24,13 @@ UNSIGNED = ["USInt", "UInt", "UDInt", "ULInt"]
 
 # What TIA V21 does with names, measured by compiling each of them:
 # refused as the name of a variable that is declared without quotes
-REFUSED_DECLARATION = set("""COUNTER TIMER INT BOOL BYTE WORD REAL TIME DATE CHAR STRING S5TIME VOID ANY POINTER
-    ARRAY STRUCT BEGIN TITLE VERSION NAME TYPE CONSTANT AT OF TRUE FALSE NULL""".split())
+REFUSED_DECLARATION = set("""ANY ARRAY AT BEGIN BLOCK_DB BLOCK_FB BLOCK_FC BLOCK_SDB BLOCK_SFB BLOCK_SFC BOOL BYTE CHAR CONSTANT COUNTER
+    DATA_BLOCK DATE DATE_AND_TIME DINT DT DWORD END_CONST END_DATA_BLOCK END_FUNCTION END_FUNCTION_BLOCK
+    END_ORGANIZATION_BLOCK END_STRUCT END_TYPE END_VAR FALSE FB1 FUNCTION FUNCTION_BLOCK INT LINT LREAL LWORD NAME
+    NULL OF ORGANIZATION_BLOCK POINTER REAL REF_TO S5TIME SINT STRING STRUCT TIME TIME_OF_DAY TIMER TITLE TOD TRUE
+    TYPE UDINT UINT ULINT USINT VAR VAR_IN_OUT VAR_INPUT VAR_OUTPUT VAR_TEMP VERSION VOID WCHAR WORD WSTRING""".split())
+# Each of these, and the other words of workbench/probes/reserved-words, was tried: results.json there. TIA takes
+# many that Siemens' SCL manual reserves (IF, AND, OK, ...), written with # where they are used.
 # read as a data type where a variable is meant
 TYPE_NAMES = set("COUNTER TIMER INT BOOL BYTE WORD REAL TIME DATE CHAR STRING S5TIME VOID ANY POINTER VARIANT".split())
 # written alone, neither a tag nor a local variable of this name compiles (quoted or with # it does)
@@ -61,12 +66,18 @@ OUC = {
 }
 for _name in ("TSEND_C", "TRCV_C"):  # a static a program may read (TIA V21 compiles it): the connection it opened
     OUC[_name][2]["S_CONID"] = "Word"
+for _name, _start, _done in (("TUSEND", "REQ", "DONE"), ("TURCV", "EN_R", "NDR")):  # from here on by the TIA help, V20 and V21
+    OUC[_name] = ((_start, "ID", "LEN", "DATA", "ADDR"), (), {_done: "Bool", "BUSY": "Bool", "ERROR": "Bool", "STATUS": "Word"})
+OUC["TURCV"][2]["RCVD_LEN"] = "UDInt"
 INSTANCES.update(OUC)
+INSTANCES["SET_TIMEZONE"] = (("REQ", "TIMEZONE"), (), {"DONE": "Bool", "BUSY": "Bool", "ERROR": "Bool", "STATUS": "Word"})
+for _name in ("READFROMARRAYDBL", "WRITETOARRAYDBL"):
+    INSTANCES[_name] = (("REQ", "DB", "INDEX", "VALUE"), (), {"BUSY": "Bool", "DONE": "Bool", "ERROR": "Int"})
 # the data types of the timers' and counters' instance DBs: the call names the instruction, "Timer_DB".TON(...)
 INSTANCES["IEC_TIMER"] = (("IN", "PT"), (), {"Q": "Bool", "ET": "Time"})
 INSTANCES["IEC_COUNTER"] = (("CU", "CD", "R", "LD", "PV"), (), {"QU": "Bool", "QD": "Bool", "Q": "Bool", "CV": "Int"})
 # function blocks of TIA that need an instance, besides the ones above whose parameters are known
-INSTANCE_ONLY = set(INSTANCES) | set("""PUT GET MB_CLIENT MB_SERVER MB_MASTER MB_SLAVE TUSEND TURCV RDREC WRREC RALRM
+INSTANCE_ONLY = set(INSTANCES) | set("""PUT GET MB_CLIENT MB_SERVER MB_MASTER MB_SLAVE RDREC WRREC RALRM
     TMAIL_C PID_COMPACT PID_3STEP PID_TEMP TCONSETTINGS IP_CONF""".split())
 
 # system data types that are structs: members as TIA V21 compiled them in library/tcpframe
@@ -74,27 +85,53 @@ SYSTEM_STRUCTS = {
     "IP_V4": {"ADDR": ("array", "Byte", [(1, 4)])},
     "TCON_IP_V4": {"INTERFACEID": "Word", "ID": "Word", "CONNECTIONTYPE": "Byte", "ACTIVEESTABLISHED": "Bool",
                    "REMOTEADDRESS": ("named", "IP_V4", False), "REMOTEPORT": "UInt", "LOCALPORT": "UInt"},
+    # by the TIA help, V20 and V21
+    "TADDR_PARAM": {"REM_IP_ADDR": ("array", "USInt", [(1, 4)]), "REM_PORT_NR": "UInt", "RESERVED": "Word"},
+    "TIMETRANSFORMATIONRULE": {"BIAS": "Int", "DAYLIGHTBIAS": "Int",
+                               **{f"{change}START{part}": "USInt" for change in ("DAYLIGHT", "STANDARD")
+                                  for part in ("MONTH", "WEEK", "WEEKDAY", "HOUR", "MINUTE")}, "TIMEZONENAME": "String"},
+    "CREF": {"BLOCK_TYPE": "Byte", "CB_NUMBER": "UInt", "OFFSET": "UDInt"},
+    "NREF": {"AREA": "Byte", "DB_NUMBER": "UInt", "OFFSET": "UDInt"},
+    "ERRORSTRUCT": {"ERROR_ID": "Word", "FLAGS": "Byte", "REACTION": "Byte", "CODE_ADDRESS": ("named", "CREF", False), "MODE": "Byte",
+                    "OPERAND_NUMBER": "UInt", "POINTER_NUMBER_LOCATION": "UInt", "SLOT_NUMBER_SCOPE": "UInt",
+                    "DATA_ADDRESS": ("named", "NREF", False)},
 }
 SYSTEM_STRUCT_NAMES = {"INTERFACEID": "InterfaceId", "ID": "ID", "CONNECTIONTYPE": "ConnectionType",
                        "ACTIVEESTABLISHED": "ActiveEstablished", "REMOTEADDRESS": "RemoteAddress",
-                       "REMOTEPORT": "RemotePort", "LOCALPORT": "LocalPort", "ADDR": "ADDR"}
+                       "REMOTEPORT": "RemotePort", "LOCALPORT": "LocalPort", "ADDR": "ADDR", "BIAS": "Bias", "DAYLIGHTBIAS": "DaylightBias",
+                       "TIMEZONENAME": "TimeZoneName",
+                       **{f"{change}START{part}".upper(): f"{change}Start{part}" for change in ("Daylight", "Standard")
+                          for part in ("Month", "Week", "Weekday", "Hour", "Minute")}}
 
 # functions with named parameters: name -> (parameters, required, result type); compiled in library/tcpframe
 NAMED = {
     "SERIALIZE": (("SRC_VARIABLE", "DEST_ARRAY", "POS"), ("SRC_VARIABLE", "DEST_ARRAY", "POS"), "Int"),
     "DESERIALIZE": (("SRC_ARRAY", "DEST_VARIABLE", "POS"), ("SRC_ARRAY", "DEST_VARIABLE", "POS"), "Int"),
+    # by the TIA help, V20
+    "ATH": (("IN", "N", "OUT"), ("IN", "N", "OUT"), "Word"),
+    "HTA": (("IN", "N", "OUT"), ("IN", "N", "OUT"), "Word"),
+    "READFROMARRAYDB": (("DB", "INDEX", "VALUE"), ("DB", "INDEX", "VALUE"), "Int"),
+    "WRITETOARRAYDB": (("DB", "INDEX", "VALUE"), ("DB", "INDEX", "VALUE"), "Int"),
 }
 
 # other TIA instructions a call may name; a name in none of these tables is reported as a warning only
 KNOWN = set("""MOVE MOVE_BLK MOVE_BLK_VARIANT UMOVE_BLK FILL_BLK UFILL_BLK SWAP SCALE_X NORM_X ROUND TRUNC CEIL FLOOR
-    CONCAT LEFT RIGHT MID DELETE INSERT REPLACE FIND S_CONV STRG_VAL VAL_STRG CHARS_TO_STRG STRG_TO_CHARS ATH HTA
-    DECO ENCO MUX DEMUX EXPT NEG RD_SYS_T WR_SYS_T RD_LOC_T WR_LOC_T SET_TIMEZONE T_ADD T_SUB T_DIFF T_COMBINE T_CONV
+    CONCAT LEFT RIGHT MID DELETE INSERT REPLACE FIND STRG_VAL VAL_STRG CHARS_TO_STRG STRG_TO_CHARS
+    DECO ENCO MUX DEMUX EXPT NEG RD_SYS_T WR_SYS_T RD_LOC_T WR_LOC_T T_ADD T_SUB T_DIFF CONCAT_DATE_TOD CONCAT_DATE_LTOD
     GET_ERROR GET_ERR_ID RUNTIME PEEK POKE PEEK_BOOL POKE_BOOL POKE_BLK READ_DBL WRIT_DBL CREATE_DB DELETE_DB ATTR_DB
     TYPEOF TYPEOFELEMENTS IS_ARRAY COUNTOFELEMENTS LOWER_BOUND UPPER_BOUND VARIANTGET VARIANTPUT REF GEN_DIAG GET_DIAG
     DEVICESTATES MODULESTATES LED GET_IM_DATA DPRD_DAT DPWR_DAT D_ACT_DP LOG2GEO GEO2LOG IO2MOD RD_ADDR GETIO SETIO
     GETIO_PART SETIO_PART SRT_DINT ATTACH DETACH DIS_AIRT EN_AIRT QRY_CINT SET_CINT SRT_DINT CAN_DINT QRY_DINT
     GETSMCINFO RE_TRIGR STP SET_CLKS INIT_RD RD_DPAR RD_DPARA RD_DPARM WR_DPARM GET_NAME GETSTATIONINFO
-    TRUNC_DINT TRUNC_SINT TRUNC_INT""".split())
+    TRUNC_DINT TRUNC_SINT TRUNC_INT RESET_TIMER PRESET_TIMER
+    PEEK_WORD PEEK_DWORD PEEK_LWORD WAIT UPDAT_PI UPDAT_PO
+    DATALOGCREATE DATALOGOPEN DATALOGWRITE DATALOGCLOSE DATALOGCLEAR DATALOGDELETE DATALOGNEWFILE""".split())
+
+# instructions TIA's instruction list names otherwise than SCL does; refused by V21 as "Invalid function"
+OTHER_NAMES = {"T_COMBINE": "CONCAT_DATE_TOD(IN1 := a Date, IN2 := a Time_Of_Day)",
+               "S_CONV": "the conversion by its data types, such as STRING_TO_INT(#text)",
+               # Siemens' S7-1200 manual, V20, has these in T_CONV's SCL column; not tried in TIA
+               "T_CONV": "the conversion by its data types, such as TIME_TO_DINT(#time)"}
 
 ONE_NUMBER = ("SIN", "COS", "TAN", "ASIN", "ACOS", "ATAN", "SQRT", "SQR", "LN", "EXP", "FRAC")
 FIXED = {**{n: (1, 1) for n in ONE_NUMBER}, "ABS": (1, 1), "LIMIT": (3, 3), "SEL": (3, 3), "SHL": (2, 2),
@@ -151,6 +188,20 @@ def given(node):
     return set().union(*(given(part) for part in node))
 
 
+def referred(node):
+    """Names of the variables a REF(...) somewhere in this refers to: writing "p^" changes them under another name."""
+    if not isinstance(node, (tuple, list)):
+        return set()
+    if isinstance(node, tuple) and len(node) == 4 and node[0] == "ref" and node[1][1].upper() == "REF" \
+            and node[1][0] == "word" and node[2] and node[2][0][0] == "call":
+        return {a[2][1][1].upper() for a in node[2][0][1] if a[2][0] == "ref"}
+    return set().union(*(referred(part) for part in node))
+
+
+def dereferenced(node):
+    return node[0] == "ref" and any(step[0] == "deref" for step in node[2])
+
+
 def limited(condition):
     """What an AND of comparisons says of plain variables: ({NAME: [(operator, expression)]}, names it says more of)."""
     if condition[0] == "bin" and condition[1] in ("AND", "&"):
@@ -165,6 +216,9 @@ def limited(condition):
     return {}, names_in(condition)
 
 
+EXAMPLES = {"Date": "D#2027-01-31", "Time_Of_Day": "TOD#23:59:59.999", "LTime_Of_Day": "LTOD#23:59:59.999_999_999",
+            "DTL": "DTL#2027-01-31-23:59:59", "Date_And_Time": "DT#2027-01-31-23:59:59", "LDT": "LDT#2027-01-31-23:59:59",
+            "Time": "T#1h30m5s20ms", "LTime": "LT#1s20ms5us", "S5Time": "S5T#1m30s (up to 2h46m30s)"}
 TURNED = {"<": ">", "<=": ">=", ">": "<", ">=": "<=", "=": "="}
 
 
@@ -176,6 +230,7 @@ class Checker:
         self.loops = 0
         self.ranges = {}  # variables whose values are known here: name -> (low, high, why); None: not known
         self.doubt = set()  # names an earlier IF looked at before it left: a later condition does not say it all
+        self.referred = set()  # variables a reference may change: nothing is known of their values
         self.folder = False  # whether blocks of other files are known (a project folder, not one file alone)
 
     def report(self, pos, message, severity="error"):
@@ -183,7 +238,8 @@ class Checker:
 
     # ---- types ----
     def resolve(self, declared, seen=()):
-        """("elem", name) | ("array", e) | ("struct", {NAME: Var}) | ("fb", Block) | ("instance", NAME) | None"""
+        """("elem", name) | ("array", e) | ("struct", {NAME: Var}) | ("fb", Block) | ("instance", NAME) |
+        ("ref_to", declared, what it refers to where only that is known) | None"""
         if declared is None:
             return None
         if isinstance(declared, str):
@@ -192,6 +248,8 @@ class Checker:
             return ("array", declared[1], declared[2])
         if declared[0] == "struct":
             return declared
+        if declared[0] == "ref_to":
+            return ("ref_to", declared[1], None)
         _, name, quoted = declared
         key = name.upper()
         udt = self.symbols.types.get(key)
@@ -207,6 +265,10 @@ class Checker:
             return ("struct", {k: Var(SYSTEM_STRUCT_NAMES.get(k, k), t, "MEMBER", (0, 0))
                                for k, t in SYSTEM_STRUCTS[key].items()})
         return None
+
+    def target(self, reference):
+        """What a ("ref_to", ...) refers to."""
+        return reference[2] or self.resolve(reference[1])
 
     def declared_types(self, block):
         for (_, name, quoted), pos in block.types:
@@ -225,6 +287,7 @@ class Checker:
         self.current, self.loops, self.ranges, self.doubt = block, 0, {}, set()
         for name, pos in block.duplicates:
             self.report(pos, f"{name} is declared twice", "warning")
+        self.referred = referred(block.body)
         self.declared_types(block)
         for pos, message in getattr(block, "mistakes", []):
             self.report(pos, message)
@@ -234,6 +297,11 @@ class Checker:
                     self.report(pos, f"{name} is a reserved word: TIA refuses a variable of this name")
                 elif name.upper() in ("EN", "ENO"):
                     self.report(pos, f"{name} is the enable of every block: TIA does not find a variable of this name")
+        for name, pos in block.members:  # measured for NAME in a data type; the others were tried as variables only
+            if name.upper() == "NAME":
+                self.report(pos, f'{name} is a reserved word: TIA refuses a member of this name. Write "{name}"')
+            elif name.upper() in REFUSED_DECLARATION:
+                self.report(pos, f'{name} is a reserved word: TIA refuses a variable of this name, so probably a member too. Write "{name}"', "warning")
         self.statements(block.body)
 
     def statements(self, nodes):
@@ -334,6 +402,8 @@ class Checker:
             return (value, value)
         if node[0] == "ref" and not node[2] and node[1][0] != "quoted":
             name = node[1][1].upper()
+            if name in self.referred:
+                return None
             if name in self.ranges:
                 return self.ranges[name][:2]
             constant = self.current.vars.get(name) if self.current else None
@@ -411,7 +481,29 @@ class Checker:
                     (f": write one of its members (.{', .'.join(fields[:4])}{' …' if len(fields) > 4 else ''})" if fields else "")
         return None
 
+    def reference_mixed(self, a, b):
+        """What to say when a reference meets a value, or a reference to another data type; else None."""
+        for one, other in ((a, b), (b, a)):
+            if one and other and one[0] in ("ref_to", "null") and other[0] not in ("ref_to", "null"):
+                return "NULL is for references (REF_TO) only" if one[0] == "null" else \
+                    "a reference and a value do not go together: write ^ after the reference for the value it refers to, " \
+                    "REF(...) for a reference to a variable"
+        if a and b and a[0] == b[0] == "ref_to":
+            x, y = self.target(a), self.target(b)
+            if x and y and (x[0] == "elem" or y[0] == "elem") and x[:2] != y[:2]:
+                return f"a reference to {self.named(x)} and one to {self.named(y)} do not go together"
+        return None
+
+    @staticmethod
+    def named(found):
+        return str(found[1]) if found[0] == "elem" else {"array": "an array", "ref_to": "a reference"}.get(found[0], "a structure")
+
     def assignable(self, target, source, pos):
+        wrong = self.reference_mixed(target, source)
+        if not wrong and target and source and target[0] == "ref_to" and source[0] == "null":
+            wrong = "TIA does not let NULL be assigned: compare with it only (p = NULL)"  # measured, V21
+        if wrong:
+            return self.report(pos, wrong)
         wrong = self.whole(target, source)
         if wrong:
             return self.report(pos, wrong)
@@ -445,6 +537,12 @@ class Checker:
             kind = node[1]
             if kind is None:
                 return None
+            if kind == "Null":
+                return ("null",)
+            if node[2] is None and kind in DATES:
+                self.report(node[3], f"this is not a {kind} that exists: {EXAMPLES[kind]} is how one is written")
+            if kind == "string" and getattr(node[2], "type", None):
+                return ("elem", node[2].type)
             return ("lit", kind, node[2]) if kind in ("Integer", "Decimal", "Based", "Bool", "string") else ("elem", kind)
         if node[0] == "ref":
             return self.reference(node, writing)
@@ -466,9 +564,15 @@ class Checker:
         result = ("elem", "Bool") if compares else None
         if not a or not b:
             return result
-        wrong = self.whole(a, b)
+        wrong = self.reference_mixed(a, b) or self.whole(a, b)
+        if not wrong and a[0] in ("ref_to", "null") and table != "=":
+            wrong = f"references are compared with = and <> only, not {operator}"
+        if not wrong and a[0] == b[0] == "ref_to":  # measured, V21
+            wrong = "TIA does not compare two references, only a reference with NULL"
         if wrong:
             self.report(pos, wrong)
+            return result
+        if a[0] in ("ref_to", "null"):
             return result
         # a constant takes the type of the other side
         for first, second in ((a, b), (b, a)):
@@ -514,6 +618,7 @@ class Checker:
         _, (kind, name), steps, pos = node
         block, key = self.current, name.upper()
         found, rest, shown = None, steps, name
+        writing = writing and not dereferenced(node)  # "p^ := 1" writes what p refers to, not p
         if kind == "word" and key in block.vars:
             broken = key in NOT_ALONE and not steps
             self.report(pos, f"write the local variable as #{block.vars[key].name}"
@@ -534,7 +639,18 @@ class Checker:
         elif kind == "quoted":
             shown = f'"{name}"'
             other = self.symbols.blocks.get(key)
-            if key in self.symbols.tags:
+            if key.startswith("%DB"):  # %DB1.DBW0: a block by its number; writes.absolute_access judges the access
+                found, width = None, ABSOLUTE_MEMBER.match(steps[0][1].upper()) if steps and steps[0][0] == "member" else None
+                if not width:
+                    self.report(pos, f"{name}: an address in the block is expected, such as {name}.DBW0")
+                    return None
+                wide, used = width[0][2], 2 if width[0][2] == "X" else 1
+                shown = name + "".join(f".{step[1]}" for step in steps[:used])
+                found, rest = self.resolve({"X": "Bool", "B": "Byte", "W": "Word", "D": "DWord", "L": "LWord"}[wide]), steps[used:]
+            elif key.startswith("%"):  # %MW10: as wide as it says
+                shown = name
+                found = self.resolve("Bool" if "." in name else {"B": "Byte", "W": "Word", "D": "DWord", "L": "LWord"}[name[2]])
+            elif key in self.symbols.tags:
                 found = self.resolve(self.symbols.tags[key])
             elif other is not None and other.kind == "DB":
                 if other.type is None:
@@ -586,6 +702,13 @@ class Checker:
     def step(self, found, step, shown):
         """The type one member, index, bit or call further on."""
         kind = step[0]
+        if kind == "deref":
+            if found and found[0] != "ref_to":
+                self.report(step[1], f"{shown} is not a reference (REF_TO): it has no ^")
+            return (self.target(found) if found and found[0] == "ref_to" else None), shown + "^"
+        if found and found[0] == "ref_to":
+            self.report(step[2], f"{shown} is a reference: write {shown}^ for what it refers to")
+            found = None
         if kind == "index":
             for index in step[1]:
                 self.expression(index)
@@ -712,6 +835,23 @@ class Checker:
                 self.report(pos, f"the call of {key} needs {', '.join(missing)}")
             return ("elem", result)
         actual = self.arguments(step)
+        if key == "REF":
+            if len(step[1]) != 1 or step[1][0][2][0] != "ref":
+                self.report(pos, "REF takes one variable")
+                return None
+            if dereferenced(step[1][0][2]):  # measured, V21
+                self.report(pos, "TIA does not take REF of what another reference leads to: name the variable itself")
+            return ("ref_to", None, actual[0])
+        if key in OTHER_NAMES:
+            self.report(pos, f"SCL has no {key}: write {OTHER_NAMES[key]}")
+            return None
+        # measured in V21, each with the message TIA gives
+        if key in ("LOWER_BOUND", "UPPER_BOUND") and actual and actual[0] and actual[0][0] == "array" and all(actual[0][2] or (None,)):
+            self.report(pos, f"{key} takes only an Array[*] parameter; the limits of this array are fixed, so write them (or a constant)")
+        if key == "COUNTOFELEMENTS" and actual and actual[0] and actual[0][0] == "array":
+            self.report(pos, "CountOfElements takes a Variant parameter, not an array itself")
+        if key == "NORM_X" and len(step[1]) == 3 and all(a[2][0] == "lit" and a[2][1] in ("Integer", "Based", "Decimal") for a in step[1]):
+            self.report(pos, "NORM_X with nothing but untyped constants: TIA cannot tell the data type, use a variable or a typed constant")
         kinds = [a[1] if a and a[0] == "elem" else None for a in actual]
         if key in FIXED:
             low, high = FIXED[key]

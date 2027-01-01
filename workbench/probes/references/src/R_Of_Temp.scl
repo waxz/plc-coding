@@ -1,0 +1,8 @@
+FUNCTION "R_Of_Temp" : Void
+{ S7_Optimized_Access := 'TRUE' }
+VAR_TEMP
+    p : REF_TO Int; n : Int;
+END_VAR
+BEGIN
+    #n := 1; #p := REF(#n); #p^ := 2;
+END_FUNCTION

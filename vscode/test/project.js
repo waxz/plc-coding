@@ -11,9 +11,13 @@ try {
   assert.strictEqual(project.read(root).sourceFolder, "src");
   const one = path.join(root, "src", "PLC_1", "a.scl");
   assert.strictEqual(project.plcOf(root, path.join(root, "a.scl")).address, "192.168.0.1");  // one PLC: every file is its
+  assert.strictEqual(project.current(root, "PLC1"), "PLC1");  // the TIA project's name for it
+  write("plc-project.json", { plcs: [{ name: "instructions", folder: "src", tia: "PLC1" }] });
+  assert.strictEqual(project.current(root, "north"), "instructions");  // the setting is left over from another folder
   write("plc-project.json", { sourceFolder: "src", plcs: [
     { name: "PLC_1", bridge: { address: "192.168.0.1" } }, { name: "PLC_2", folder: "two" }] });
   assert.strictEqual(project.plcOf(root, one).address, "192.168.0.1");
+  assert.deepStrictEqual([project.current(root, "PLC_2"), project.current(root, "north"), project.current(root)], ["PLC_2", "", ""]);
   assert.deepStrictEqual([project.plcOf(root, path.join(root, "src", "two", "a.scl"))].map(p => [p.name, p.address]), [["PLC_2", ""]]);  // none of its own
   assert.strictEqual(project.plcOf(root, path.join(root, "library", "a.scl")), undefined);
   // a library of which a PLC has some blocks: what they need comes along, as in plcs.py (test_libraries.py has the same)

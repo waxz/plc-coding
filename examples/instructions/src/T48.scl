@@ -1,0 +1,13 @@
+FUNCTION_BLOCK "T48"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      n : Int := 3;
+      s : Int;
+   END_VAR
+
+
+BEGIN
+	   #s := ReadFromArrayDB(db := "Nums", index := 1, value => #n); #s := ReadFromArrayDB(db := "Nums", index := 9, value => #n);
+END_FUNCTION_BLOCK
+

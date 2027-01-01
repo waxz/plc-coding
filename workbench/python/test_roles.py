@@ -323,11 +323,28 @@ class OverTheBridge(unittest.TestCase):
         person(False)
         self.assertEqual(3, self.ended(job))
 
+    def switching(self, client):
+        """opcua-auto on in a thread of its own, as it waits for the person."""
+        def work():
+            try:
+                client.opcua_auto(True)
+            except Exception:  # denied: the test looks at what holds afterwards
+                pass
+        thread = threading.Thread(target=work, daemon=True)
+        thread.start()
+        return thread
+
     def test_opcua_writes_without_asking(self):
         carl, person = self.window("carl", "aaaaaa"), self.at_the_pc()
         self.assertFalse(carl._call("GET", "/v1/health")["opcua_auto"])
-        self.assertEqual({"opcua_auto": True, "for_all": False}, carl.opcua_auto(True))  # nobody is asked for this either
-        self.assertEqual({}, self.board.pending)
+        for allowed in (False, True):  # switching it on waits for a person
+            said = self.switching(carl)
+            request = self.waits()["request"]
+            self.assertEqual(("opcua-auto", "real PLCs and PLCSIM"), (request["action"], request["target"]))
+            self.assertFalse(carl._call("GET", "/v1/health")["opcua_auto"])
+            person(allowed)
+            said.join(10)
+            self.assertEqual(allowed, carl._call("GET", "/v1/health")["opcua_auto"])
         self.assertTrue(carl._call("GET", "/v1/health")["opcua_auto"])
         self.assertEqual(0, self.ended(self.writing(carl)))  # a real PLC, and nobody is asked
         self.assertEqual([{"x": 5}], self.link.writes)
@@ -359,7 +376,10 @@ class OverTheBridge(unittest.TestCase):
     def test_an_engineers_switch_covers_simulators_only(self):
         anna, person = self.window("anna", "bbbbbb"), self.at_the_pc()
         self.service.confirm = "all"
-        anna.opcua_auto(True)
+        said = self.switching(anna)
+        self.assertEqual("PLCSIM simulators", self.waits()["request"]["target"])
+        person(True)
+        said.join(10)
         self.assertEqual((0, [{"x": 8}]), (self.ended(self.writing(anna, "192.168.0.1", 8)), self.link.writes))
         self.users.set_role("anna", "commissioner")  # it was switched as an engineer
         job = self.writing(anna, "10.0.0.9", 9)

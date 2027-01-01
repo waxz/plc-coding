@@ -1,0 +1,118 @@
+# Made by softplc/verify.py --export: don't edit. Every instruction gave the expected value.
+wait 1
+expect "Results".cycle == 4
+expect "Results".ok[0] == TRUE   # AND, &, OR, XOR, NOT: q
+expect "Results".ok[1] == TRUE   # R_TRIG, F_TRIG: up
+expect "Results".ok[2] == TRUE   # R_TRIG, F_TRIG: down
+expect "Results".ok[3] == TRUE   # TON: q
+expect "Results".ok[4] == TRUE   # TOF: q
+expect "Results".ok[5] == TRUE   # TP: q
+expect "Results".ok[6] == TRUE   # TONR: q
+expect "Results".ok[7] == TRUE   # RESET_TIMER: e
+expect "Results".ok[8] == TRUE   # PRESET_TIMER: e
+expect "Results".ok[9] == TRUE   # CTU: n
+expect "Results".ok[10] == TRUE   # CTD: n
+expect "Results".ok[11] == TRUE   # CTUD: n
+expect "Results".ok[12] == TRUE   # =, <>, <, <=, >, >=: q
+expect "Results".ok[13] == TRUE   # +, -, *, /, MOD, **: n
+expect "Results".ok[14] == TRUE   # +, -, *, /, MOD, **: r
+expect "Results".ok[15] == TRUE   # ABS: v
+expect "Results".ok[16] == TRUE   # MIN: v
+expect "Results".ok[17] == TRUE   # MAX: v
+expect "Results".ok[18] == TRUE   # LIMIT: v
+expect "Results".ok[19] == TRUE   # SQR: v
+expect "Results".ok[20] == TRUE   # SQRT: v
+expect "Results".ok[21] == TRUE   # EXP: v
+expect "Results".ok[22] == TRUE   # LN: v
+expect "Results".ok[23] == TRUE   # SIN: v
+expect "Results".ok[24] == TRUE   # COS: v
+expect "Results".ok[25] == TRUE   # TAN: v
+expect "Results".ok[26] == TRUE   # ASIN: v
+expect "Results".ok[27] == TRUE   # ACOS: v
+expect "Results".ok[28] == TRUE   # ATAN: v
+expect "Results".ok[29] == TRUE   # FRAC: v
+expect "Results".ok[30] == TRUE   # NEG: n
+expect "Results".ok[31] == TRUE   # :=, +=, -=, *=, /=: n
+expect "Results".ok[32] == TRUE   # MOVE_BLK: n
+expect "Results".ok[33] == TRUE   # UMOVE_BLK: n
+expect "Results".ok[34] == TRUE   # FILL_BLK: n
+expect "Results".ok[35] == TRUE   # UFILL_BLK: n
+expect "Results".ok[36] == TRUE   # MOVE_BLK_VARIANT: n
+expect "Results".ok[37] == TRUE   # Start values of arrays: n
+expect "Results".ok[38] == TRUE   # SWAP: w
+expect "Results".ok[39] == TRUE   # Serialize: n
+expect "Results".ok[40] == TRUE   # Deserialize: n
+expect "Results".ok[41] == TRUE   # LOWER_BOUND, UPPER_BOUND: n
+expect "Results".ok[42] == TRUE   # CountOfElements: n
+expect "Results".ok[43] == TRUE   # Array[*] parameter of an FC: n
+expect "Results".ok[44] == TRUE   # Variant parameter of an FC: n
+expect "Results".ok[45] == TRUE   # ReadFromArrayDB: n
+expect "Results".ok[46] == TRUE   # ReadFromArrayDB: s
+expect "Results".ok[47] == TRUE   # WriteToArrayDB: n
+expect "Results".ok[48] == TRUE   # WriteToArrayDB: s
+expect "Results".ok[49] == TRUE   # Slices .%X .%B .%W .%D: x
+expect "Results".ok[50] == TRUE   # Slices .%X .%B .%W .%D: b
+expect "Results".ok[51] == TRUE   # Slices .%X .%B .%W .%D: w
+expect "Results".ok[52] == TRUE   # AT overlay: n
+expect "Results".ok[53] == TRUE   # %I, %Q, %M written in SCL: w
+expect "Results".ok[54] == TRUE   # %I, %Q, %M written in SCL: b
+expect "Results".ok[55] == TRUE   # PEEK: v
+expect "Results".ok[56] == TRUE   # PEEK_BOOL: v
+expect "Results".ok[57] == TRUE   # PEEK_WORD: v
+expect "Results".ok[58] == TRUE   # PEEK_DWORD: v
+expect "Results".ok[59] == TRUE   # PEEK_LWORD: v
+expect "Results".ok[60] == TRUE   # POKE_BOOL: v
+expect "Results".ok[61] == TRUE   # X_TO_Y: d
+expect "Results".ok[62] == TRUE   # X_TO_Y: w
+expect "Results".ok[63] == TRUE   # ROUND (a half to even), TRUNC, CEIL, FLOOR: n
+expect "Results".ok[64] == TRUE   # NORM_X, SCALE_X: r
+expect "Results".ok[65] == TRUE   # SEL: n
+expect "Results".ok[66] == TRUE   # MUX: n
+expect "Results".ok[67] == TRUE   # DEMUX: b
+expect "Results".ok[68] == TRUE   # DECO: d
+expect "Results".ok[69] == TRUE   # ENCO: n
+expect "Results".ok[70] == TRUE   # STRING_TO_INT (S_CONV): n
+expect "Results".ok[71] == TRUE   # STRG_VAL: r
+expect "Results".ok[72] == TRUE   # VAL_STRG: s
+expect "Results".ok[73] == TRUE   # VAL_STRG: p
+expect "Results".ok[74] == TRUE   # ATH: w
+expect "Results".ok[75] == TRUE   # ATH: s
+expect "Results".ok[76] == TRUE   # HTA: t
+expect "Results".ok[77] == TRUE   # HTA: s
+expect "Results".ok[78] == TRUE   # LEFT: s
+expect "Results".ok[79] == TRUE   # RIGHT: s
+expect "Results".ok[80] == TRUE   # MID: s
+expect "Results".ok[81] == TRUE   # CONCAT: s
+expect "Results".ok[82] == TRUE   # INSERT: s
+expect "Results".ok[83] == TRUE   # DELETE: s
+expect "Results".ok[84] == TRUE   # REPLACE: s
+expect "Results".ok[85] == TRUE   # LEN, FIND: n
+expect "Results".ok[86] == TRUE   # Chars_TO_Strg, Strg_TO_Chars: s
+expect "Results".ok[87] == TRUE   # Chars_TO_Strg, Strg_TO_Chars: n
+expect "Results".ok[88] == TRUE   # WString, WChar: s
+expect "Results".ok[89] == TRUE   # WString, WChar: c
+expect "Results".ok[90] == TRUE   # WString, WChar: n
+expect "Results".ok[91] == TRUE   # SHL: w
+expect "Results".ok[92] == TRUE   # SHR: w
+expect "Results".ok[93] == TRUE   # ROL: w
+expect "Results".ok[94] == TRUE   # ROR: w
+expect "Results".ok[95] == TRUE   # IF, ELSIF, ELSE: n
+expect "Results".ok[96] == TRUE   # CASE: n
+expect "Results".ok[97] == TRUE   # FOR, EXIT, CONTINUE: n
+expect "Results".ok[98] == TRUE   # WHILE, REPEAT: n
+expect "Results".ok[99] == TRUE   # GOTO, labels: n
+expect "Results".ok[100] == TRUE   # RETURN, REGION, comments: n
+expect "Results".ok[101] == TRUE   # Calls of FCs and FBs: n
+expect "Results".ok[102] == TRUE   # RE_TRIGR: n
+expect "Results".ok[103] == TRUE   # WAIT: n
+expect "Results".ok[104] == TRUE   # GET_ERROR: n
+expect "Results".ok[105] == TRUE   # GET_ERR_ID: v
+expect "Results".ok[106] == TRUE   # GET_ERR_ID: n
+expect "Results".ok[107] == TRUE   # INIT_RD: s
+expect "Results".ok[108] == TRUE   # RD_SYS_T, RD_LOC_T, DTL: q
+expect "Results".ok[109] == TRUE   # T_ADD, T_SUB, T_DIFF: t
+expect "Results".ok[110] == TRUE   # RUNTIME: q
+expect "Results".ok[111] == TRUE   # CONCAT_DATE_TOD (T_COMBINE), T_DIFF of two DTL: ms
+expect "Results".ok[112] == TRUE   # CONCAT_DATE_TOD (T_COMBINE), T_DIFF of two DTL: y
+expect "Results".ok[113] == TRUE   # T_CONV (TIME_TO_DINT, DINT_TO_TIME): d
+expect "Results".ok[114] == TRUE   # T_CONV (TIME_TO_DINT, DINT_TO_TIME): t

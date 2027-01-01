@@ -1,0 +1,12 @@
+FUNCTION_BLOCK "T32"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      v : Real;
+   END_VAR
+
+
+BEGIN
+	   #v := FRAC(2.5);
+END_FUNCTION_BLOCK
+

@@ -1,0 +1,8 @@
+ORGANIZATION_BLOCK "R_OB_Temp"
+{ S7_Optimized_Access := 'TRUE' }
+VAR_TEMP
+    p : REF_TO Int; n : Int;
+END_VAR
+BEGIN
+    #p := REF("Data".n); #n := #p^;
+END_ORGANIZATION_BLOCK

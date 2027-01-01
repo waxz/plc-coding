@@ -81,7 +81,10 @@ function command(id, run) {
     if (locked() && !FREE.test(key)) { ask(); return { locked: true }; }
     try {
       const result = await jobs.run(key, args, () => run(...args), short);
-      if (result?.failed) note(key, result.failed); else clear(key);
+      if (result?.failed) {
+        const fixes = result.fixes && [...result.fixes, ...explain(result.failed).fixes.filter(f => !result.fixes.some(mine => mine.command === f.command))];
+        note(key, result.failed, { fixes });
+      } else clear(key);
       return result;
     } catch (error) {
       note(key, error.message);

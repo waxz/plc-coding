@@ -31,8 +31,9 @@ A passed verification is evidence, not a release. PLC Proof is not the real CPU:
 | Change or create a project file | after a question that shows the change | person, **gate 1** |
 | Change settings in dot folders (`.vscode`, `.git`) | Claude Code: asks every time. API, Kilo Code: no | person |
 | Compile in TIA Portal | after a question; nothing is saved | person |
-| Push to the TIA project | no tool; it can open the comparison page | person, **gate 2** |
-| Load, start or stop a real PLC, write or force its values | no tool | person, **gate 3** |
+| Push to the TIA project | `deploy`, which asks the person first (since 2027-01) | person, **gate 2** |
+| Load a PLC (software changes) | `deploy`: gates 2 and 3 are one question in the editor; the bridge asks at its PC too | person, **gate 3** |
+| First load, hardware, start or stop a real PLC, write or force its values | no tool | person, **gate 3** |
 | Shell commands, web pages | no | - |
 | Safety (F) programs | out of scope | safety engineer |
 
@@ -40,7 +41,7 @@ A passed verification is evidence, not a release. PLC Proof is not the real CPU:
 
 | Limit | Held by | What gets past it |
 | --- | --- | --- |
-| No push, no load among the tools | the extension: the tools do not exist | nothing in the chat |
+| Push and load only through `deploy` | the extension: it asks in a dialog that only the editor can answer | a program that controls the computer's screen; the bridge's window at the TIA PC is still there |
 | Gate 1, API and Claude Code | our side bar answers the question | the person's own "Allow all changes in this chat", for plain project files only |
 | Gate 1 and no shell, Kilo Code | rules in the project's `.kilo/kilo.jsonc`, on the agent `plc` | the person choosing another agent, editing the file, or turning on auto-approve, which answers the questions by itself. A denied tool stays denied in the VS Code extension; a Kilo **terminal** session set to allow everything can lift a denial |
 | Gate 3 | the bridge on the TIA PC, outside the editor and the AI | with `-RemoteApproval open`, anyone holding the bridge's token. Use `totp` or the PC's window |

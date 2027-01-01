@@ -6,7 +6,7 @@ import re
 import struct
 
 from . import Block, Function, Registry
-from ..values import INTEGERS, Fault, Unsupported, coerce
+from ..values import INTEGERS, MILLISECONDS, NANOSECONDS, Fault, Unsupported, coerce, copied
 
 
 def _values(args, *names):
@@ -58,8 +58,8 @@ def _one(args, name):
     return _need(values, 1, name)[0]
 
 
-def _round(value):  # TIA ROUND: to the nearest, halves away from zero
-    return int(math.floor(abs(value) + 0.5)) * (1 if value >= 0 else -1)
+def _round(value):  # TIA ROUND: to the nearest, a half to the even number (10.5 -> 10, 11.5 -> 12)
+    return int(round(value))
 
 
 def _norm(args):
@@ -70,6 +70,15 @@ def _norm(args):
 def _scale(args):
     low, value, high = args.get("MIN"), args.get("VALUE"), args.get("MAX")
     return value * (high - low) + low
+
+
+def _encoded(value):  # ENCO: the number of the lowest bit that is set, 0 when none is
+    value = int(value) & 0xFFFFFFFFFFFFFFFF
+    return (value & -value).bit_length() - 1 if value else 0
+
+
+def _stp(args):
+    raise Fault("STP: the program put the CPU in STOP")
 
 
 FUNCTIONS = [
@@ -89,6 +98,13 @@ FUNCTIONS = [
     _Simple("ROUND", lambda a: _round(_one(a, "ROUND"))),
     _Simple("CEIL", lambda a: math.ceil(_one(a, "CEIL"))),
     _Simple("FLOOR", lambda a: math.floor(_one(a, "FLOOR"))),
+    _Simple("ASIN", lambda a: math.asin(_one(a, "ASIN"))),
+    _Simple("ACOS", lambda a: math.acos(_one(a, "ACOS"))),
+    _Simple("ATAN", lambda a: math.atan(_one(a, "ATAN"))),
+    _Simple("FRAC", lambda a: _one(a, "FRAC") - math.trunc(_one(a, "FRAC"))),
+    _Simple("DECO", lambda a: 1 << (int(_one(a, "DECO")) % 32)),
+    _Simple("ENCO", lambda a: _encoded(_one(a, "ENCO"))),
+    _Simple("STP", _stp),
     _Simple("NORM_X", _norm),
     _Simple("SCALE_X", _scale),
     _Simple("MOVE", lambda a: _one(a, "MOVE")),
@@ -98,6 +114,14 @@ FUNCTIONS = [
 # a bit string and a floating-point number of the same size: the bits are copied, the number is not converted
 BIT_COPIES = {("DWord", "Real"): (">I", ">f"), ("Real", "DWord"): (">f", ">I"),
               ("LWord", "LReal"): (">Q", ">d"), ("LReal", "LWord"): (">d", ">Q")}
+
+
+NANO = 1_000_000  # nanoseconds in a millisecond
+
+
+def _whole_ms(nanoseconds):
+    """Toward zero, as the C++ program does."""
+    return nanoseconds // NANO if nanoseconds >= 0 else -(-nanoseconds // NANO)
 
 
 class Convert(Function):
@@ -113,6 +137,11 @@ class Convert(Function):
             value = ord(value[:1] or "\0")
         elif self.target in ("Char", "WChar") and not isinstance(value, str):
             return chr(int(value) & (0xFF if self.target == "Char" else 0xFFFF))
+        # an LTime, LTOD or LDT counts nanoseconds on a CPU, and milliseconds in here: its number says the nanoseconds
+        if self.source in NANOSECONDS and self.target not in MILLISECONDS:
+            value = int(value) * NANO
+        elif self.target in NANOSECONDS and self.source not in MILLISECONDS:
+            value = _whole_ms(int(value))
         copy = BIT_COPIES.get((self.source, self.target))
         if copy:
             return struct.unpack(copy[1], struct.pack(copy[0], coerce(value, self.source)))[0]
@@ -151,6 +180,147 @@ class Shift(Function):
             n %= bits
             result = ((value >> n) | (value << (bits - n))) & mask
         return coerce(result, kind) if kind else result
+
+
+class Demux(Function):
+    """DEMUX(K, IN, OUT0 =>, OUT1 =>, ..., OUTELSE =>): IN into output number K; the others keep their values."""
+    name, by_reference = "DEMUX", True
+
+    def call(self, cpu, args):
+        if "K" not in args or "IN" not in args:
+            raise Unsupported("DEMUX needs K, IN and its outputs")
+        target = args.get(f"OUT{int(args['K'].get())}") or args.get("OUTELSE")
+        if target:
+            target.set(args["IN"].get())
+
+
+class Timer(Function):
+    """RESET_TIMER(timer) and PRESET_TIMER(PT, timer): on the instance of an IEC timer."""
+    by_reference = True
+
+    def __init__(self, name):
+        self.name = name
+
+    def call(self, cpu, args):
+        given = list(args.get(None, []))
+        timer = args.get("TIMER") or (given[-1] if given else None)
+        state = timer.get() if timer else None
+        if state is None or not hasattr(state, "has") or not state.has("PT"):
+            raise Unsupported(f"{self.name} needs the instance of an IEC timer")
+        if self.name == "PRESET_TIMER":
+            preset = args.get("PT") or (given[0] if len(given) > 1 else None)
+            if preset is None:
+                raise Unsupported("PRESET_TIMER needs PT and the timer")
+            state.set("PT", preset.get())
+            return
+        for member, start in (("_START", -1), ("_SUM", 0), ("ET", 0), ("Q", False)):
+            if state.has(member):
+                state.set(member, start)
+
+
+class CountOfElements(Function):
+    name, names, by_reference = "COUNTOFELEMENTS", (), True
+
+    def call(self, cpu, args):
+        given = list(args.get(None, [])) or list(args.values())[1:]
+        found = given[0].get() if given else None
+        if not hasattr(found, "items"):
+            raise Unsupported("CountOfElements of something other than an array")
+        count = 1
+        while hasattr(found, "items"):
+            count *= len(found.items)
+            found = found.items[0] if found.items else None
+        return count
+
+
+class Memory(Function):
+    """PEEK, PEEK_WORD, ..., POKE, POKE_BOOL, POKE_BLK on I, Q, M and data blocks with standard access."""
+    by_reference = True
+    PARAMETERS = {"PEEK": ("AREA", "DBNUMBER", "BYTEOFFSET"), "PEEK_WORD": ("AREA", "DBNUMBER", "BYTEOFFSET"),
+                  "PEEK_DWORD": ("AREA", "DBNUMBER", "BYTEOFFSET"), "PEEK_LWORD": ("AREA", "DBNUMBER", "BYTEOFFSET"),
+                  "PEEK_BOOL": ("AREA", "DBNUMBER", "BYTEOFFSET", "BITOFFSET"),
+                  "POKE": ("AREA", "DBNUMBER", "BYTEOFFSET", "VALUE"),
+                  "POKE_BOOL": ("AREA", "DBNUMBER", "BYTEOFFSET", "BITOFFSET", "VALUE"),
+                  "POKE_BLK": ("AREA_SRC", "DBNUMBER_SRC", "BYTEOFFSET_SRC", "AREA_DEST", "DBNUMBER_DEST",
+                               "BYTEOFFSET_DEST", "COUNT")}
+    WIDTH = {"PEEK": 1, "PEEK_WORD": 2, "PEEK_DWORD": 4, "PEEK_LWORD": 8}
+
+    def __init__(self, name):
+        self.name = name
+
+    def call(self, cpu, args):
+        from ..memory import read_bytes, write_bytes
+        wanted = self.PARAMETERS[self.name]
+        given = list(args.get(None, [])) or [args.get(n) for n in wanted]
+        if len(given) != len(wanted) or None in given:
+            raise Unsupported(f"{self.name} needs {', '.join(wanted)}")
+        if self.name == "POKE_BLK":
+            area, number, start, to_area, to_number, to, count = (int(p.get()) for p in given)
+            write_bytes(cpu, to_area, to_number, to, read_bytes(cpu, area, number, start, count))
+            return None
+        area, number, start = (int(p.get()) for p in given[:3])
+        if self.name in self.WIDTH:
+            return int.from_bytes(read_bytes(cpu, area, number, start, self.WIDTH[self.name]), "big")
+        if self.name == "POKE":
+            bits = INTEGERS.get(given[3].type if isinstance(given[3].type, str) else "", (0,))[0]
+            if not bits:
+                raise Unsupported("POKE: give VALUE a data type (a variable, or B#16#.., W#16#.., DW#16#..)")
+            value = int(given[3].get()) & ((1 << bits) - 1)
+            write_bytes(cpu, area, number, start, value.to_bytes(bits // 8, "big"))
+            return None
+        bit = int(given[3].get())
+        if not 0 <= bit < 8:
+            raise Fault(f"{self.name}: bit {bit} is not 0..7")
+        held = read_bytes(cpu, area, number, start, 1)[0]
+        if self.name == "PEEK_BOOL":
+            return bool(held >> bit & 1)
+        held = held | 1 << bit if given[4].get() else held & ~(1 << bit) & 0xFF
+        write_bytes(cpu, area, number, start, bytes([held]))
+
+
+class Mux(Function):
+    """MUX(K, IN0, IN1, ..., INELSE): input number K, or INELSE."""
+    name = "MUX"
+
+    def call(self, cpu, args):
+        if "K" not in args or "INELSE" not in args:
+            raise Unsupported("MUX needs K, IN0, ... and INELSE")
+        return args.get(f"IN{args['K']}", args["INELSE"])
+
+
+class Swap(Function):
+    """SWAP: the bytes of a Word, DWord or LWord the other way round."""
+    name, by_reference = "SWAP", True
+
+    def call(self, cpu, args):
+        source = args.get("IN") or (args[None][0] if args.get(None) else None)
+        bits = INTEGERS.get(source.type if source is not None else None, (0,))[0]
+        if bits < 16:
+            raise Unsupported("SWAP of something else than a Word, DWord or LWord")
+        value = int(source.get()) & ((1 << bits) - 1)
+        return coerce(int.from_bytes(value.to_bytes(bits // 8, "little"), "big"), source.type)
+
+
+class BlockMove(Function):
+    """MOVE_BLK/UMOVE_BLK(IN := a[i], COUNT := n, OUT => b[j]); FILL_BLK/UFILL_BLK(IN := value, ...)."""
+    by_reference = True
+
+    def __init__(self, name):
+        self.name = name
+
+    def call(self, cpu, args):
+        source, count, target = args.get("IN"), args.get("COUNT"), args.get("OUT")
+        if not (source and count and target):
+            raise Unsupported(f"{self.name} needs IN, COUNT and OUT")
+        n = int(count.get())
+        if not hasattr(target, "array") or ("FILL" not in self.name and not hasattr(source, "array")):
+            raise Unsupported(f"{self.name}: an element of an array is expected")
+        if "FILL" in self.name:
+            values = [source.get()] * max(0, n)
+        else:
+            values = [source.array.get(source.index + k) for k in range(n)]  # all first: the two may overlap
+        for k, value in enumerate(values):
+            target.array.set(target.index + k, copied(value))
 
 
 class Serialize(Function):
@@ -206,12 +376,15 @@ class Deserialize(Function):
 
 TYPES = "Bool Byte Word DWord LWord SInt Int DInt LInt USInt UInt UDInt ULInt Real LReal Time LTime".split()
 BY_UPPER = {t.upper(): t for t in TYPES}
-BY_UPPER.update(CHAR="Char", WCHAR="WChar")
+BY_UPPER.update(CHAR="Char", WCHAR="WChar", DATE="Date", TOD="Time_Of_Day", TIME_OF_DAY="Time_Of_Day",
+                LTOD="LTime_Of_Day", LTIME_OF_DAY="LTime_Of_Day", LDT="LDT")
 
 
 def _conversion(name):
-    found = re.fullmatch(r"([A-Z]+)_TO_([A-Z]+)", name.upper())
+    found = re.fullmatch(r"([A-Z_]+?)_TO_([A-Z_]+)", name.upper())
     if found and found[1] in BY_UPPER and found[2] in BY_UPPER:
+        if "LDT" in found.groups() and not {BY_UPPER[found[1]], BY_UPPER[found[2]]} <= {"LDT", "LInt", "ULInt", "LWord"}:
+            return None  # LDT_TO_DATE and the like take a part of it: not modelled
         return Convert(BY_UPPER[found[1]], BY_UPPER[found[2]])
     return None
 
@@ -226,7 +399,7 @@ class _Timer(Block):
 
 
 class TON(_Timer):
-    name, types = "TON", ("TON_TIME", "TON_LTIME", "IEC_TIMER", "IEC_LTIMER")
+    name, types = "TON", ("TON", "TON_TIME", "TON_LTIME", "IEC_TIMER", "IEC_LTIMER")
 
     def run(self, cpu, state):
         now, go = cpu.now_ms, state.get("IN")
@@ -244,7 +417,7 @@ class TON(_Timer):
 
 
 class TOF(_Timer):
-    name, types = "TOF", ("TOF_TIME", "TOF_LTIME")
+    name, types = "TOF", ("TOF", "TOF_TIME", "TOF_LTIME")
 
     def run(self, cpu, state):
         now, go = cpu.now_ms, state.get("IN")
@@ -263,7 +436,7 @@ class TOF(_Timer):
 
 
 class TP(_Timer):
-    name, types = "TP", ("TP_TIME", "TP_LTIME")
+    name, types = "TP", ("TP", "TP_TIME", "TP_LTIME")
 
     def run(self, cpu, state):
         now, go = cpu.now_ms, state.get("IN")
@@ -280,8 +453,57 @@ class TP(_Timer):
         state.set("_IN", go)
 
 
+class TONR(Block):
+    """Adds up the time IN was TRUE; Q and the sum stay until R."""
+    name, types = "TONR", ("TONR", "TONR_TIME", "TONR_LTIME")
+    members = {"IN": ("Bool", False), "R": ("Bool", False), "PT": ("Time", 0), "Q": ("Bool", False),
+               "ET": ("Time", 0), "_START": ("LTime", -1), "_SUM": ("LTime", 0)}
+
+    def run(self, cpu, state):
+        now = cpu.now_ms
+        if state.get("R"):
+            for member, value in (("_START", -1), ("_SUM", 0), ("ET", 0), ("Q", False)):
+                state.set(member, value)
+            return
+        total = state.get("_SUM")
+        if state.get("IN"):
+            if state.get("_START") < 0:
+                state.set("_START", now)
+            total += now - state.get("_START")
+            state.set("Q", total >= state.get("PT"))
+        elif state.get("_START") >= 0:
+            total += now - state.get("_START")
+            state.set("_SUM", total)
+            state.set("_START", -1)
+        state.set("ET", min(total, state.get("PT")))
+
+
+class CTUD(Block):
+    name, types = "CTUD", ("CTUD", "CTUD_INT", "CTUD_DINT")
+    members = {"CU": ("Bool", False), "CD": ("Bool", False), "R": ("Bool", False), "LD": ("Bool", False),
+               "PV": ("Int", 0), "QU": ("Bool", False), "QD": ("Bool", False), "CV": ("Int", 0),
+               "_CU": ("Bool", False), "_CD": ("Bool", False)}
+
+    def run(self, cpu, state):
+        up = state.get("CU") and not state.get("_CU")
+        down = state.get("CD") and not state.get("_CD")
+        value = state.get("CV")
+        if state.get("R"):
+            state.set("CV", 0)
+        elif state.get("LD"):
+            state.set("CV", state.get("PV"))
+        elif up and not down and value < 32767:
+            state.set("CV", value + 1)
+        elif down and not up and value > -32768:
+            state.set("CV", value - 1)
+        state.set("_CU", state.get("CU"))
+        state.set("_CD", state.get("CD"))
+        state.set("QU", state.get("CV") >= state.get("PV"))
+        state.set("QD", state.get("CV") <= 0)
+
+
 class CTU(Block):
-    name, types = "CTU", ("CTU_INT", "CTU_DINT", "CTU_UDINT", "CTU_SINT", "CTU_USINT", "CTU_UINT", "IEC_COUNTER")
+    name, types = "CTU", ("CTU", "CTU_INT", "CTU_DINT", "CTU_UDINT", "CTU_SINT", "CTU_USINT", "CTU_UINT", "IEC_COUNTER")
     members = {"CU": ("Bool", False), "R": ("Bool", False), "PV": ("Int", 0), "Q": ("Bool", False),
                "CV": ("Int", 0), "_CU": ("Bool", False)}
 
@@ -295,7 +517,7 @@ class CTU(Block):
 
 
 class CTD(Block):
-    name, types = "CTD", ("CTD_INT", "CTD_DINT")
+    name, types = "CTD", ("CTD", "CTD_INT", "CTD_DINT")
     members = {"CD": ("Bool", False), "LD": ("Bool", False), "PV": ("Int", 0), "Q": ("Bool", False),
                "CV": ("Int", 0), "_CD": ("Bool", False)}
 
@@ -348,7 +570,22 @@ def _strings():
     def last(args):
         text, length = right(args)
         return text[-length:] if length > 0 else ""
-    return [_Simple("LEN", lambda a: len(size(a)[0])), _Simple("LEFT", lambda a: left(a)[0][:max(left(a)[1], 0)]),
+    delete, insert, replace = (_text("DELETE", "IN", "L", "P"), _text("INSERT", "IN1", "IN2", "P"),
+                               _text("REPLACE", "IN1", "IN2", "L", "P"))
+
+    def deleted(args):
+        text, length, first = delete(args)
+        return text if first < 1 or length <= 0 else text[:first - 1] + text[first - 1 + length:]
+
+    def inserted(args):
+        text, what, after = insert(args)
+        return text[:max(after, 0)] + what + text[max(after, 0):]
+
+    def replaced(args):
+        text, what, length, first = replace(args)
+        return text if first < 1 else text[:first - 1] + what + text[first - 1 + max(length, 0):]
+    return [_Simple("DELETE", deleted), _Simple("INSERT", inserted), _Simple("REPLACE", replaced),
+            _Simple("LEN", lambda a: len(size(a)[0])), _Simple("LEFT", lambda a: left(a)[0][:max(left(a)[1], 0)]),
             _Simple("RIGHT", last), _Simple("MID", middle), _Simple("FIND", lambda a: find(a)[0].find(find(a)[1]) + 1),
             _Simple("CONCAT", lambda a: "".join(_numbered(a)))]
 
@@ -393,7 +630,17 @@ def install(registry: Registry):
         registry.add(function)
     registry.add(CharsToString)
     registry.add(StringToChars)
-    for block in (TON, TOF, TP, CTU, CTD, R_TRIG, F_TRIG):
+    registry.add(Mux)
+    for name in Memory.PARAMETERS:
+        registry.add(Memory(name))
+    registry.add(Demux)
+    registry.add(CountOfElements)
+    registry.add(Timer("RESET_TIMER"))
+    registry.add(Timer("PRESET_TIMER"))
+    registry.add(Swap)
+    for name in ("MOVE_BLK", "UMOVE_BLK", "FILL_BLK", "UFILL_BLK"):
+        registry.add(BlockMove(name))
+    for block in (TON, TOF, TP, TONR, CTU, CTD, CTUD, R_TRIG, F_TRIG):
         registry.add(block)
     if _conversion not in Registry.patterns:
         Registry.patterns.append(_conversion)

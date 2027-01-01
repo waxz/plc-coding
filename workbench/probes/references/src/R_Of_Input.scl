@@ -1,0 +1,11 @@
+FUNCTION "R_Of_Input" : Void
+{ S7_Optimized_Access := 'TRUE' }
+VAR_INPUT
+    i : Int;
+END_VAR
+VAR_TEMP
+    p : REF_TO Int; n : Int;
+END_VAR
+BEGIN
+    #p := REF(#i); #n := #p^;
+END_FUNCTION

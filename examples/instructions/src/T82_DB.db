@@ -1,0 +1,9 @@
+DATA_BLOCK "T82_DB"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+"T82"
+
+BEGIN
+
+END_DATA_BLOCK
+

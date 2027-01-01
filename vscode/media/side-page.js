@@ -120,12 +120,24 @@
   }
   const clockOf = at => { const d = new Date(at), today = d.toDateString() === new Date().toDateString(); return d.toLocaleString([], { ...(today ? {} : { month: "short", day: "numeric" }), hour: "2-digit", minute: "2-digit" }); };
 
+  // a row's list. Its stage is not drawn anew while it has the focus: an open list would close
+  function list(row) {
+    const made = el("select", { onchange: () => { host.postMessage({ key: row.key, select: made.value }); made.blur(); } },
+      ...row.select.options.map(o => el("option", { value: o.value, textContent: o.label })));
+    made.value = row.select.value;
+    made.setAttribute("aria-label", row.label);
+    for (const type of ["click", "keydown"]) made.addEventListener(type, event => event.stopPropagation());
+    made.addEventListener("blur", () => { const id = made.closest("section")?.id.slice(6); if (waiting.delete(id)) setTimeout(() => drawStage(id)); });
+    return made;
+  }
+  const waiting = new Set();
+
   function draw(row, depth) {
     if (row.form) return [drawForm(row.form)];
     if (row.flow) return [el("div", { className: "flow", title: row.tip }, ...row.flow.map(part => part.node ? el("b", {}, part.node)
       : el("span", { className: part.mark || "" }, "\u2192", el("i", { textContent: part.text }))))];
     const line = el("div", { className: `row${row.group ? " group" : ""}` }, fold(row), row.icon ? icon(row.icon, row.color) : null, el("span", { className: `label${row.strong ? " strong" : ""}`, textContent: row.label }),
-      el("span", { className: "text", textContent: [row.at && clockOf(row.at), row.text].filter(Boolean).join(" \u00b7 ") }), row.problems ? el("span", { className: `problems${row.problems.bad ? " bad" : ""}`, textContent: row.problems.count, title: row.problems.bad ? "errors" : "warnings" }) : null, acts(row));
+      row.select ? list(row) : el("span", { className: "text", textContent: [row.at && clockOf(row.at), row.text].filter(Boolean).join(" \u00b7 ") }), row.problems ? el("span", { className: `problems${row.problems.bad ? " bad" : ""}`, textContent: row.problems.count, title: row.problems.bad ? "errors" : "warnings" }) : null, acts(row));
     line.style.paddingLeft = `${4 + depth * 10}px`;
     wire(line, row, depth + 1, `${row.label} ${row.text}`);
     return [line, ...(row.job ? [jobBox(row.job)] : []), ...(row.rows || []).flatMap(r => draw(r, depth + 1))];
@@ -134,6 +146,7 @@
   function drawStage(id) {
     const stage = held.get(id), old = document.getElementById(`stage-${id}`);
     if (!stage) return old;
+    if (old && document.activeElement?.tagName === "SELECT" && old.contains(document.activeElement)) { waiting.add(id); return old; }
     const row = { ...stage, folds: id !== "none", tip: stage.text };
     const head = el("div", { className: "head" }, fold(row), icon(stage.icon, stage.color), el("span", { className: "label", textContent: stage.label }), el("span", { className: "text", textContent: stage.text || "" }), acts(row));
     wire(head, row, 0, `${stage.label} ${stage.text || ""}`);

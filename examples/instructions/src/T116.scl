@@ -1,0 +1,12 @@
+FUNCTION_BLOCK "T116"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      t : Time;
+   END_VAR
+
+
+BEGIN
+	   #t := T_ADD(IN1 := T#1s, IN2 := T#2s);
+END_FUNCTION_BLOCK
+

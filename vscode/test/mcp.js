@@ -52,7 +52,7 @@ async function check(note) {
     assert.strictEqual(hello.serverInfo.name, "plc-proof");
     for (const must of ["project_status", "guide", "verify", "PLCSIM counts as a PLC", "Never answer a confirmation", "not when nothing would ask"]) assert.ok(hello.instructions.includes(must), must);
     assert.ok(tools.every(t => t.description && t.inputSchema.additionalProperties === false));
-    assert.deepStrictEqual(tools.filter(t => !t.annotations.readOnlyHint).map(t => t.name).sort(), ["compile_in_tia", "simulation", "write_simulation_value"]);
+    assert.deepStrictEqual(tools.filter(t => !t.annotations.readOnlyHint).map(t => t.name).sort(), ["compile_in_tia", "deploy", "simulation", "write_simulation_value"]);
     for (const must of ["within", "+-", "tests/<PLC>/", "=="]) assert.ok(tool("run_tests").description.includes(must), must);
     for (const named of hello.instructions.match(/\b[a-z]+_[a-z_]+\b/g)) assert.ok(tool(named), `the instructions name ${named}`);
     for (const [topic] of [["tests"], ["blocks"], ["fixes"]]) assert.strictEqual(await good("guide", { topic }), fs.readFileSync(path.join(GUIDE, `${topic}.md`), "utf8"));
@@ -136,18 +136,19 @@ async function check(note) {
     fs.writeFileSync(file, was);
     assert.ok((await good("profile_program", { plc: "north" })).blocks.every(b => !b.file || !path.isAbsolute(b.file)));
     await good("simulation", { action: "off", plc: "north" });
-    await refused("compile_in_tia", {}, /no TIA project is chosen/);
+    for (const [name, args] of [["compile_in_tia", {}], ["compare_with_tia", { plc: "north" }], ["deploy", { plc: "north" }]]) await refused(name, args, /no TIA project is chosen/);
+    assert.strictEqual((await good("deploy_status")).state, "none");
 
     // ---- the guides are right: their blocks compile, their script's steps are steps ----
     fs.mkdirSync(path.join(made, "tests"), { recursive: true });
-    for (const [, name, code] of fs.readFileSync(path.join(GUIDE, "blocks.md"), "utf8").matchAll(/```scl (\S+)\n([\s\S]*?)```/g)) fs.writeFileSync(path.join(made, name), code);
+    for (const [, name, code] of fs.readFileSync(path.join(GUIDE, "blocks.md"), "utf8").replaceAll("\r\n", "\n").matchAll(/```scl (\S+)\n([\s\S]*?)```/g)) fs.writeFileSync(path.join(made, name), code);
     assert.strictEqual(fs.readdirSync(made).length, 7);
     fs.writeFileSync(path.join(made, "tests", "motor.txt"), 'set "Cmd".start = true\nexpect "Motor_DB".running == false within 0\nexpect "Motor_DB".running == true\nset "Cmd".wanted.speed = 2000.0\nwait 0.1\nexpect "Cmd".wanted.speed ~ 1500 +- 0.1 within 0\n');
     await vscode.commands.executeCommand("tiaScl.setFolder", made);
     rpc = await connect();
     const own = await good("verify");
     assert.deepStrictEqual([own.passed, own.check.findings.items, own.tests.summary], [true, [], "1/1 scripts passed"], JSON.stringify(own));
-    const steps = /```\n([\s\S]*?)```/.exec(fs.readFileSync(path.join(GUIDE, "tests.md"), "utf8"))[1];
+    const steps = /```\n([\s\S]*?)```/.exec(fs.readFileSync(path.join(GUIDE, "tests.md"), "utf8").replaceAll("\r\n", "\n"))[1];
     fs.writeFileSync(path.join(made, "tests", "motor.txt"), steps);
     assert.ok(!(await good("run_tests")).scripts[0].error);  // it may fail here, but every line is understood
     // ---- the rules for a folder ----

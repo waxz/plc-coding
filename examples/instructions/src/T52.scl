@@ -1,0 +1,15 @@
+FUNCTION_BLOCK "T52"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      d : DWord;
+      x : Bool;
+      b : Byte;
+      w : Word;
+   END_VAR
+
+
+BEGIN
+	   #d := DW#16#01020304; #x := #d.%X2; #b := #d.%B1; #w := #d.%W1;
+END_FUNCTION_BLOCK
+

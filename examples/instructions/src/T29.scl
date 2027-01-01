@@ -1,0 +1,12 @@
+FUNCTION_BLOCK "T29"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      v : Real;
+   END_VAR
+
+
+BEGIN
+	   #v := ASIN(0.0);
+END_FUNCTION_BLOCK
+

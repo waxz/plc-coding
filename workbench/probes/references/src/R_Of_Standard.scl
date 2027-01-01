@@ -1,0 +1,8 @@
+FUNCTION "R_Of_Standard" : Void
+{ S7_Optimized_Access := 'TRUE' }
+VAR_TEMP
+    p : REF_TO Int; n : Int;
+END_VAR
+BEGIN
+    #p := REF("Std".n); #n := #p^;
+END_FUNCTION

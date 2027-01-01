@@ -1,0 +1,8 @@
+FUNCTION_BLOCK "R_FB_Static"
+{ S7_Optimized_Access := 'TRUE' }
+VAR
+    p : REF_TO Int; n : Int;
+END_VAR
+BEGIN
+    #p := REF("Data".n); #n := #p^;
+END_FUNCTION_BLOCK

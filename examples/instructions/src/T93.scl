@@ -1,0 +1,12 @@
+FUNCTION_BLOCK "T93"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      n : Int;
+   END_VAR
+
+
+BEGIN
+	   CASE 5 OF 1: #n := 1; 4..6: #n := 2; ELSE #n := 3; END_CASE;
+END_FUNCTION_BLOCK
+

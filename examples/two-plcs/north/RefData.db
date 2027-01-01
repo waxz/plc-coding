@@ -1,0 +1,18 @@
+DATA_BLOCK "RefData"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      n : Int;
+      read : Int;
+      isSet : Bool;
+      sum : Int;
+      element : Int;
+      recs : Array[0..2] of "RefRec";
+      copy : "RefRec";
+   END_VAR
+
+
+BEGIN
+
+END_DATA_BLOCK
+

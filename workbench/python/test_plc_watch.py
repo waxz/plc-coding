@@ -46,6 +46,29 @@ class Explain(unittest.TestCase):
         self.assertEqual("no route", plc_watch.explain(OSError("no route"), "opc.tcp://192.168.0.1:4840"))
 
 
+class ArrayElements(unittest.TestCase):
+    """The index behind a quoted name, which a bridge that runs since before the fix would lose."""
+
+    def test_the_bridge_is_asked_in_a_way_that_it_knows(self):
+        asked = []
+
+        class Remote:
+            def read(self, *names):
+                asked.extend(names)
+                return {n: 1 for n in names}
+
+            def read_each(self, *names):
+                asked.extend(names)
+                return {names[0]: True}, {n: "BadNodeIdUnknown" for n in names[1:]}
+
+        source = plc_watch.Bridged.__new__(plc_watch.Bridged)
+        source.plc, source.writer, source.old = Remote(), None, False
+        names = ['"Results"."ok"[1]', '"Gone"."a"[2]."b"']
+        self.assertEqual(({names[0]: True}, {names[1]: "BadNodeIdUnknown"}), source.read_all(names))  # under the page's own names
+        self.assertEqual(['"Results".ok[1]', '"Gone".a[2]."b"'], asked)
+        self.assertEqual({names[0]: 1}, source.read(names[:1]))
+
+
 class ReadEach(unittest.TestCase):
     def setUp(self):
         self.names = [f"n{i}" for i in range(144)]

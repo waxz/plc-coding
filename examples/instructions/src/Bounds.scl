@@ -1,0 +1,12 @@
+FUNCTION "Bounds" : DInt
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT 
+      data : Array[*] of Int;
+   END_VAR
+
+
+BEGIN
+	   #Bounds := LOWER_BOUND(ARR := #data, DIM := 1) + UPPER_BOUND(ARR := #data, DIM := 1);
+END_FUNCTION
+

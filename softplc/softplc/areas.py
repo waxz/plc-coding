@@ -6,8 +6,9 @@ from sclang.addresses import Address
 
 from .values import FORMATS, Array, Fault, Struct, Unsupported, copied, read_area, write_area
 
-BITS = {"SInt": 8, "USInt": 8, "Byte": 8, "Char": 8, "Int": 16, "UInt": 16, "Word": 16,
-        "DInt": 32, "UDInt": 32, "DWord": 32, "Real": 32, "Time": 32}
+BITS = {"SInt": 8, "USInt": 8, "Byte": 8, "Char": 8, "Int": 16, "UInt": 16, "Word": 16, "Date": 16,
+        "DInt": 32, "UDInt": 32, "DWord": 32, "Real": 32, "Time": 32, "Time_Of_Day": 32,
+        "LInt": 64, "ULInt": 64, "LWord": 64, "LReal": 64, "LTime": 64}
 
 
 class _View:
@@ -79,8 +80,12 @@ class AreaArray(_View, Array):
 
 def view(cpu, address, type_):
     """The view of a variable of this type that starts at the address."""
-    area = cpu.area(address)
-    at = address.first
+    return view_of(cpu, cpu.area(address), type_, address.first, address.area)
+
+
+def view_of(cpu, area, type_, first=0, letter="M"):
+    """The view of a variable of this type on any bytes (memory.Window too), from a bit on."""
+    at = first
 
     def word():
         nonlocal at
@@ -104,7 +109,7 @@ def view(cpu, address, type_):
             word()
             return made
         if type_ == "Bool":
-            found = Address(address.area, 0, at, 1)
+            found = Address(letter, 0, at, 1)
             at += 1
             return found
         if not isinstance(type_, str) or type_ not in BITS or type_ not in FORMATS:
@@ -112,7 +117,7 @@ def view(cpu, address, type_):
         at = (at + 7) // 8 * 8
         if BITS[type_] > 8:
             word()
-        found = Address(address.area, 0, at, BITS[type_])
+        found = Address(letter, 0, at, BITS[type_])
         at += BITS[type_]
         return found
 

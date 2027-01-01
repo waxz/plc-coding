@@ -1,0 +1,8 @@
+FUNCTION "R_FC_Result" : REF_TO Int
+{ S7_Optimized_Access := 'TRUE' }
+VAR_TEMP
+    n : Int;
+END_VAR
+BEGIN
+    #R_FC_Result := REF("Data".n);
+END_FUNCTION

@@ -1,0 +1,12 @@
+FUNCTION_BLOCK "T12"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      q : Bool;
+   END_VAR
+
+
+BEGIN
+	   #q := (1 = 1) AND (1 <> 2) AND (1 < 2) AND (2 <= 2) AND (3 > 2) AND (3 >= 3);
+END_FUNCTION_BLOCK
+

@@ -25,7 +25,7 @@ class Tree {
 
 // deps: {bridge, output, chosenProject, pickProject, askProject(title): any project, which does not become the current one}
 function register(context, deps) {
-  const { bridge, output, chosenProject, pickProject, askProject, targetChanged, projectChanged, plcChanged, choosePlc, device } = deps;
+  const { bridge, output, chosenProject, pickProject, askProject, targetChanged, projectChanged, plcChanged, choosePlc, beforeDownload, afterDownload, agreed, device } = deps;
   const testing = context.extensionMode === vscode.ExtensionMode.Test;
   const state = context.workspaceState;
   const folder = () => require("./project").folder();
@@ -171,8 +171,10 @@ function register(context, deps) {
   control("tiaScl.plcStop", "stop", "Stop");
   control("tiaScl.plcRestart", "restart", "Restart");
 
-  // "what" ("changes", "all", "hardware" or "first") instead of asking which; "plc": the PLC of a project with several
-  command("tiaScl.download", (what, plc) => alone(async () => {
+  // "what" ("changes", "all", "hardware" or "first") instead of asking which; "plc": the PLC of a project with several.
+  // "compared": true from Deploy, which has just compared the files with the project; "anyway" from the compare window,
+  // where the person saw what differs. Everyone else gets the comparison done here, and with differences waits in it.
+  command("tiaScl.download", (what, plc, compared) => alone(async () => {
     const project = chosenProject() || await pickProject();
     if (!project) return;
     const chosen = await choosePlc(plc);  // with several PLCs: named or asked for, never the first
@@ -188,15 +190,35 @@ function register(context, deps) {
     const how = kinds.find(k => k.id === what) || await vscode.window.showQuickPick(kinds, { title: "Download what?" });
     if (!how) return;
     const erases = how.id === "first";
+    let differ = [], lacking = 0;
+    const again = { label: "Try the download again", icon: "refresh", command: "tiaScl.download", args: [how.id, chosen.name] };
+    if (compared !== true && folder()) {  // without a folder there are no files to compare
+      jobs.phase("compare");
+      const found = await beforeDownload({ what: how.id, plc: chosen.name, name, ip: to.ip, anyway: compared === "anyway" });
+      if (found?.failed) {  // no comparison, no download
+        const failed = `Not compared, so nothing was downloaded: ${found.failed}`;
+        return { failed, fixes: [again] };
+      }
+      if (!found) return;
+      differ = found.differ;
+      lacking = found.lacking || 0;
+      if (found.waits) {
+        jobs.verdict(undefined, `Waiting: ${differ.length} object(s) differ. Resolve them in the compare window, then continue there.`);
+        return { waiting: true };
+      }
+    }
+    const ahead = (lacking ? `THE TIA PROJECT LACKS ${lacking} of your objects: the PLC will not have them after this download.\n\n` : "") + (differ.length ? `YOUR FILES DIFFER from the TIA project in ${differ.length} object(s): ${differ.slice(0, 10).join(", ")}${differ.length > 10 ? ", \u2026" : ""}.\n` +
+      "They are NOT downloaded as they are in your files. Cancel to push or pull first: the comparison is open.\n\n" : "");
     jobs.phase("ask");
-    if (!await confirm(erases ? `Erase the PLC at ${to.ip} and load ${name || "the project"}?` : `Download ${name ? `${name} ` : ""}to the PLC at ${to.ip}?`,
-      `${how.label} of ${name ? `${name} in ` : ""}${project}\nthrough ${to.interface}.\n\nThis sends what the TIA project holds: push changed files first (Deploy does both).\n\n` +
+    const allowed = compared === true && how.id === "changes" && agreed?.(to.ip, project);  // the same, in an AI's deploy
+    if (!allowed && !await confirm(erases ? `Erase the PLC at ${to.ip} and load ${name || "the project"}?` : `Download ${name ? `${name} ` : ""}to the PLC at ${to.ip}?`,
+      `${ahead}${how.label} of ${name ? `${name} in ` : ""}${project}\nthrough ${to.interface}.\n\nThis sends what the TIA project holds: push changed files first (Deploy does both).\n\n` +
       (erases ? "Everything on this PLC is DELETED first: its program, its data and its hardware configuration. This is for a new or empty PLC, not for one that runs a machine.\n\nThe CPU stops, and is started again afterwards."
         : how.id === "hardware" ? "The CPU STOPS for this, and is started again. Its device configuration (modules, addresses, CPU settings) and its program are replaced by those of the project."
         : "The CPU may stop and is started again. What it runs now is replaced.") +
-      ` If the project has another address than ${to.ip} for this PLC, nothing is sent.`, erases ? "Erase and load" : "Download")) return;
+      ` If the project has another address than ${to.ip} for this PLC, nothing is sent.`, erases ? (differ.length ? "Erase and load anyway" : "Erase and load") : differ.length ? "Download anyway" : "Download")) return;
     const words = ["download", "--project", project, "--interface", to.interface, "--address", to.ip, ...(name ? ["--device", name] : []), ...(folder() ? ["--root", folder()] : []), ...how.words];
-    return reports.run(context, `Download to the PLC at ${to.ip}`, async page => {
+    const loading = reports.run(context, `Download to the PLC at ${to.ip}`, async page => {
     const step = text => { jobs.phase(/^Compiling/.test(text) ? "compile" : /^Downloading/.test(text) ? "load" : ""); page.step(text); };
     // Two things TIA wants to know first. It says so in its messages about the download, or fails with it: then the
     // person is asked, and it is sent again with the answer.
@@ -239,10 +261,18 @@ function register(context, deps) {
       messages: [...result.messages, ...result.notes.map(text => ({ text }))] });
     page.verdict(!result.errors, result.errors ? `Download failed: ${result.state}` : `Downloaded to the PLC at ${to.ip}: ${result.state}`);
     await loaded(to, !result.errors, result.errors ? said_.find(r => r.severity === "error")?.message || result.state : result.state);
+    if (!result.errors && compared !== true && folder()) {  // Deploy compares for itself
+      jobs.phase("check");
+      page.step("Comparing files, project and PLC…");
+      result.checked = await afterDownload(to.ip);
+      const { ok, loaded: runs, text } = result.checked;  // a file that differs does not make the download a failure
+      page.verdict(ok || !!runs, `Downloaded to the PLC at ${to.ip}: ${result.state}. ${ok ? `Compared: ${text}` : runs ? `The PLC runs what the TIA project holds. Still open: ${text}. Compare and Synchronize them` : `But: ${text}`}.`);
+    }
     await runState().catch(() => {});
     online.refresh();
     return result;
     });
+    return loading.catch(error => ({ ...report(error), fixes: [again] }));
   }));
 
   // The PLC's program into a TIA project that exists: first what would change, then, after one question, the change.

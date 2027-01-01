@@ -60,10 +60,16 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(wanted, package.needed(keys=keys, shipped=none))  # remembered
             made = []
             with unittest.mock.patch.multiple(install, needed=lambda: package.needed(keys=keys, shipped=none), editors=lambda: [("one", "x")], install=lambda *_: (True, ""),
-                                              build=lambda needs: made.append(package.build(folder, needs=needs)) or made[-1]), unittest.mock.patch.object(sys, "argv", ["install.py", "--all"]):
+                                              libraries=lambda *_: "", cpp_backend=lambda: "",  # a test installs and compiles nothing
+                                              build=lambda needs, **inside: made.append(package.build(folder, needs=needs, **inside)) or made[-1]), unittest.mock.patch.object(sys, "argv", ["install.py", "--all"]):
                 install.main()
             with zipfile.ZipFile(made[0]) as package_file:
                 self.assertIn(f"const BUILD = {json.dumps(wanted)};", package_file.read("extension/license.js").decode("utf-8"))
+                there = set(package_file.namelist())  # softplc and the tools are inside, where the extension looks
+                self.assertEqual("tools/workbench", json.loads(package_file.read("extension/installed.json"))["tools"])
+                for name in ("workbench/python/vscode_bridge.py", "softplc/softplc/native.py", "softplc/softplc/cpp_runtime.hpp"):
+                    self.assertIn(f"extension/tools/{name}", there)
+                self.assertFalse([n for n in there if "__pycache__" in n or "/tests/" in n])
             self.assertIsNone(package.needed(none=True, keys=keys, shipped=none))
             self.assertIsNone(package.needed(keys=keys, shipped=none))
 

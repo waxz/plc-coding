@@ -37,6 +37,16 @@ function read(root) {
     station: p.tia || "" })) };  // its name in the TIA project, when that is another
 }
 
+// The PLC every job is about: the chosen one (tiaScl.device), "" when none is. The setting may be from another folder:
+// the folder's only PLC is the one, whatever it says (with another name its files are not seen, all that TIA holds would
+// look like something to delete, and a download would be for the other project's PLC); of several, only one of them is.
+function current(root, chosen = "") {
+  const { plcs } = read(root);
+  if (plcs.length > 1) return plcs.some(p => p.name === chosen) ? chosen : "";
+  if (plcs.length === 1 && (plcs[0].station || root && fs.existsSync(path.join(root, "plc-project.json")))) return plcs[0].name;
+  return chosen || "";
+}
+
 // Folders beside the PLCs' that hold a PLC's code (blocks/ or types/ in them) and are not in plc-project.json
 function strays(root) {
   if (!root || !fs.existsSync(path.join(root, "plc-project.json"))) return [];
@@ -151,4 +161,4 @@ function plcOf(root, file) {
   return plcs.find(p => inside(p.folder, file) || inside(real(p.folder), real(file)));
 }
 
-module.exports = { SOURCE, use, folder, read, strays, plcOf, inside, libraries, librariesOf, filesOf, usersOf, isOwn, setLibrary, real, respell };
+module.exports = { SOURCE, use, folder, read, current, strays, plcOf, inside, libraries, librariesOf, filesOf, usersOf, isOwn, setLibrary, real, respell };

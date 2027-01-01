@@ -17,6 +17,8 @@ def show(request, timeout, elsewhere=lambda: False):
     root.attributes("-topmost", True)
     verb = {"download": "Download to", "write": "Write to", "scan": "Scan"}.get(request.get("action"), "Act on")
     title = f"{verb} the {request.get('target', 'real PLC')} at {request['address']}?"
+    if request.get("action") == "opcua-auto":
+        title = f"Stop confirming OPC UA writes to {request['target']}?"
     tk.Label(root, text=title,
              font=("Segoe UI", 12, "bold")).pack(padx=16, pady=(16, 8), anchor="w")
     lines = request.get("command") or "\n".join(f"{k}: {v}" for k, v in request.items())

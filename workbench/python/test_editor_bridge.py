@@ -211,6 +211,12 @@ class EditorBridgeTests(unittest.TestCase):
         self.assertIn("you chose the PLC at 192.168.0.2, but PLC_1 is at 192.168.0.1", str(raised.exception))
         self.assertEqual([], self.sent())
 
+    def test_a_plc_the_project_does_not_have(self):
+        with self.assertRaises(ValueError) as raised:
+            self.send(address="192.168.0.1", device="north")
+        self.assertEqual("Not downloaded: the TIA project has no PLC north; it has: PLC_1", str(raised.exception))
+        self.assertEqual([], self.sent())
+
     def test_upload_makes_the_project_on_the_pc(self):
         result = vscode_bridge.upload(argparse.Namespace(address="192.168.0.1", interface="PLCSIM",
                                                          into="/home/me/somewhere", trust_plc=False), print)

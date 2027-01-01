@@ -1,0 +1,12 @@
+FUNCTION_BLOCK "T69"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      n : Int;
+   END_VAR
+
+
+BEGIN
+	   #n := MUX(K := 1, IN0 := 10, IN1 := 20, INELSE := -1);
+END_FUNCTION_BLOCK
+

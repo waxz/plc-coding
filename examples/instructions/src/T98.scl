@@ -1,0 +1,12 @@
+FUNCTION_BLOCK "T98"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR 
+      n : Int;
+   END_VAR
+
+
+BEGIN
+	   #n := "Twice"(in := 4);
+END_FUNCTION_BLOCK
+

@@ -1,0 +1,8 @@
+FUNCTION "R_To_Reference" : Void
+{ S7_Optimized_Access := 'TRUE' }
+VAR_TEMP
+    p : REF_TO Int; pp : REF_TO REF_TO Int; n : Int;
+END_VAR
+BEGIN
+    #p := REF("Data".n); #pp := REF(#p); #n := #pp^^;
+END_FUNCTION
