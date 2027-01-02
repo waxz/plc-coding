@@ -182,6 +182,9 @@
     return { count: gone.length, text: gone.length ? `S7 can't read ${gone.length} of ${names.length} variable${names.length > 1 ? "s" : ""}: ${reasons.slice(0, 2).join("; ")}${reasons.length > 2 ? "; \u2026" : ""}. OPC UA reads by name.` : "" };
   }
 
+  // the data blocks that S7 can't read because of their optimized access
+  const optimizedIn = errors => [...new Set(Object.values(errors).map(why => /^no S7 address: "([^"]+)" has optimized access/.exec(why)?.[1]).filter(Boolean))];
+
   // what of a history shows from one time to another: the points inside, and the last one before, whose value still
   // holds at the left edge. points: [[time, value]], in order
   function visible(points, from, to) {
@@ -197,5 +200,5 @@
     return [low - pad, high + pad];
   }
 
-  Object.assign(exports, { visible, room, endpoint, s7, notOverS7, same, typeOf, formats, show, parse, address });
+  Object.assign(exports, { visible, room, endpoint, s7, notOverS7, optimizedIn, same, typeOf, formats, show, parse, address });
 })(typeof module === "object" ? module.exports : (window.types = {}));

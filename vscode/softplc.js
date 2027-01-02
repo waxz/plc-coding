@@ -533,7 +533,12 @@ class SoftPlc {
   }
 
   async power(plc) {
-    if (!await portFree(plc.port)) throw new Error(portTaken(plc.name, plc.port));
+    // our own run of a moment ago may still be letting go of the port: on Windows its process outlives the one we ended
+    const until = (this.ended?.get(plc.name) || 0) + 10000;
+    while (!await portFree(plc.port)) {
+      if (Date.now() > until) throw new Error(portTaken(plc.name, plc.port));
+      await new Promise(done => setTimeout(done, 200));
+    }
     const compiled = this.backend() === "c++";
     const transfers = path.join(this.need(), IO_FILE);
     this.clearExceptions(plc.name);  // a new start: what the last run did is gone
@@ -606,6 +611,7 @@ class SoftPlc {
     const run = this.runs.get(name);
     this.runs.delete(name);
     run?.child.kill();
+    if (run) (this.ended ||= new Map()).set(name, Date.now());
     return !!run;
   }
 

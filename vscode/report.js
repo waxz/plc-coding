@@ -46,6 +46,7 @@ function page(view, key) {
   const verdict = view.verdict ? `<div class="card verdict ${view.ok ? "fine" : "wrong"}"><h2><b class="${view.ok ? "good" : "bad"}">${view.ok ? "\u2713" : "\u2717"}</b> ${escape(view.verdict)}</h2></div>`
     : view.done ? "" : `<h2 class="muted">Working\u2026</h2>`;
   return shell(key, "", `<h2><b>${escape(view.title)}</b></h2>${verdict}
+${view.done ? "" : `<div class="bar"><button id="jobs">Jobs: log, progress and stop\u2026</button></div>`}
 ${view.compare && view.done ? `<div class="bar"><button id="compare" class="primary">Show the comparison</button></div>` : ""}
 ${sections.join("")}
 <div class="card"><details ${view.done && view.ok ? "" : "open"}><summary>Steps</summary><ul>${steps.join("")}</ul></details></div>
@@ -53,6 +54,8 @@ ${sections.join("")}
 details { margin: 10px 0; } summary { cursor: pointer; } ul { padding-left: 18px; }</style>
 <script nonce="${key}">
 const host = acquireVsCodeApi(), compare = document.getElementById("compare");
+const jobs = document.getElementById("jobs");
+if (jobs) jobs.onclick = () => host.postMessage({ jobs: true });
 if (compare) compare.onclick = () => host.postMessage({ compare: true });
 for (const row of document.querySelectorAll("tr[data-open]")) row.onclick = () => host.postMessage({ open: row.dataset.open });
 </script>`);
@@ -64,6 +67,7 @@ function paint(context, reveal) {
     panel = vscode.window.createWebviewPanel("tiaScl.report", "TIA Result", vscode.ViewColumn.Active, { enableScripts: true });
     panel.onDidDispose(() => { panel = undefined; }, null, context.subscriptions);
     panel.webview.onDidReceiveMessage(async message => {
+      if (message.jobs) return vscode.commands.executeCommand("tiaScl.jobs");
       if (message.compare) return vscode.commands.executeCommand("tiaScl.compare");
       const [s, r] = message.open.split(".").map(Number), row = shown.sections[s].rows[r];
       const at = new vscode.Position(Math.max(0, (row.line || 1) - 1), 0);

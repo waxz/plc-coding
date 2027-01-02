@@ -46,17 +46,25 @@ function shown(item, values) {
   return types.show(/^W?Char$/i.test(item.type) && typeof value === "number" ? String.fromCharCode(value) : value, "Auto", item.type);
 }
 
+// why there is no value, in a few words for the end of a line; the status bar has the whole reason
+function missing(error, name = "PLC") {
+  if (!error) return "?";
+  if (/^no S7 address/.test(error)) return /optimized/.test(error) ? "not over S7 (optimized block)" : /deploy it/.test(error) ? "not over S7 (deploy it first)" : "not over S7";
+  return /BadNodeIdUnknown|is not in the PLC/.test(error) ? `not in the ${name}` : "?";
+}
+
 const DIFFERS = " ≠ ";
 // the names whose value is another one in the other source, of those that both have
 const differing = (plan, values, other) => [...new Set(plan.items.filter(i => i.name in values && i.name in other && shown(i, values) !== shown(i, other)).map(i => i.name))];
 
 // {line number from 1: text} of an SCL source's plan with these values. second: {values, name} of another source:
 // what differs there is written behind it, "#n = 5 ≠ PLC 7"
-function lineTexts(plan, values, second) {
+// errors: {name: why it has no value}, first: what the source is called
+function lineTexts(plan, values, second, errors = {}, first = "PLC") {
   const lines = {}, apart = second ? new Set(differing(plan, values, second.values)) : new Set();
   for (const item of plan.items) {
     const beside = apart.has(item.name) ? `${DIFFERS}${second.name} ${shown(item, second.values)}` : "";
-    (lines[item.line] ||= []).push(`${item.text} = ${shown(item, values)}${beside}`);
+    (lines[item.line] ||= []).push(item.name in values || !errors[item.name] ? `${item.text} = ${shown(item, values)}${beside}` : `${item.text}: ${missing(errors[item.name], first)}`);
   }
   for (const condition of plan.conditions) {
     const result = evaluate(condition.tree, values), there = second ? evaluate(condition.tree, second.values) : null;
@@ -189,6 +197,7 @@ class Sources {
 }
 
 // deps: {start(args) -> child, request(method, params) -> the language server's answer, memory: the workspace's state,
+//        here(file) -> whether the file is the work folder's; of another project's it asks, and may switch to that one,
 //        output, sources: a Sources}
 // Ends a helper. When its input closes it leaves by itself and ends its session with the PLC, which has only a few;
 // killed at once, the session would stay open there.
@@ -242,7 +251,7 @@ function register(context, deps) {
   function paintEditor(editor) {
     const entry = watched.get(editor.document.uri.fsPath);
     if (!entry || entry.kind !== "scl") return editor.setDecorations(colour, []);
-    const texts = entry.link.why ? {} : lineTexts(entry.plan, entry.link.values, both(entry) ? { values: entry.other.values, name: nameOf(entry.other) } : undefined);
+    const texts = entry.link.why ? {} : lineTexts(entry.plan, entry.link.values, both(entry) ? { values: entry.other.values, name: nameOf(entry.other) } : undefined, entry.link.errors, nameOf(entry.link));
     const column = 20;  // right behind the text, so that they are seen in a narrow editor too
     editor.setDecorations(colour, Object.entries(texts).filter(([n]) => n <= editor.document.lineCount).map(([n, text]) => {
       const line = editor.document.lineAt(n - 1), off = text.startsWith("▶ FALSE");
@@ -263,6 +272,19 @@ function register(context, deps) {
     one.child?.stdin.write(JSON.stringify({ watch: names }) + "\n");
   }
 
+  // S7 has no address for some of it, where OPC UA reads every name: offered once for each PLC
+  const offered = new Set();
+  async function offerNames(one) {
+    const name = one.plc?.name || "";
+    if (offered.has(name) || deps.sources.protocol(one.plc) !== "s7") return;
+    const { count, text } = types.notOverS7([...new Set(of(one).flatMap(e => e.names))], Object.fromEntries(Object.entries(one.errors).filter(([, why]) => /^no S7 address/.test(why))));
+    if (!count) return;
+    offered.add(name);
+    const button = "Read over OPC UA", off = "Turn off optimized access\u2026", names = types.optimizedIn(one.errors), uri = of(one)[0]?.uri;
+    const pressed = await vscode.window.showInformationMessage(`Monitor: ${text}`, button, ...(names.length && uri ? [off] : []));
+    if (pressed === button) await deps.sources.useProtocol(one.plc, "opcua");
+    if (pressed === off) await vscode.commands.executeCommand("tiaScl.optimizedAccess", uri, names, false);
+  }
   function startHelper(one) {
     if (one.child) return send(one);
     one.why = "connecting…";
@@ -272,7 +294,7 @@ function register(context, deps) {
       let said;
       try { said = JSON.parse(line); } catch { return deps.output.appendLine(line); }
       if (said.error) one.why = said.error;
-      else if (said.values) { one.values = said.values; one.errors = said.errors || {}; one.why = ""; }
+      else if (said.values) { one.values = said.values; one.errors = said.errors || {}; one.why = ""; offerNames(one); }
       else return;
       paint();
     });
@@ -378,6 +400,7 @@ function register(context, deps) {
   async function toggle(uri) {
     const file = uri.fsPath;
     if (watched.has(file)) return remove(file);
+    if (!await deps.here(file)) return;
     const plan = await planFor(uri, true);
     if (!plan) return;
     if (!plan.items.length && !plan.conditions.length)
@@ -389,6 +412,7 @@ function register(context, deps) {
 
   // the ladder view's side: names(plan) -> what it reads, update(values | null: no values | undefined: off, link)
   async function ladder(uri, wanted, update) {
+    if (!await deps.here(uri.fsPath)) return null;
     const plan = await planFor(uri, true);
     if (!plan) return null;
     const source = await deps.sources.resolve(uri.fsPath);

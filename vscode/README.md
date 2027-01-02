@@ -114,6 +114,13 @@ The bridge's token has one role, for everybody who uses it: commissioner, or wha
 
 ### Who did what
 
+**Jobs: progress, log and stop.** Click **Jobs** under **TIA PC** (or **PLC Proof: Show Jobs**, or the button on a result page while it works).
+
+- **This window:** each compare, push, compile, download and so on that runs or ran, with its last message, its time and its whole log. A deploy is one row, with its jobs below it.
+- **On the bridge:** what TIA Portal is doing for everybody, what waits its turn, and what ended in the last hour. It needs the bridge of this version: update it on the TIA PC and restart it. An older one is named as such, and the rest of the panel works.
+- **Stop** ends a job before its next request to TIA Portal; what it had not saved is dropped, and no further step of a deploy begins. While it saves the project or loads a PLC it goes on to its end, because stopping there could leave it half done. A single long step of TIA Portal (a large compile) can't be broken off either: the job ends after it.
+- **Cancel** takes a job that waits on the bridge out of its queue, and ends a test script before its next step. Your own jobs; those of others only as a commissioner, after a question.
+
 Click **Activity** under **TIA PC** (or **PLC Proof: Show Bridge Activity**, or `python -m bridge activity <url>`). The bridge logs each login, each change with its result, each confirmation and by whom, each refusal, and which projects were read. A file that was sent is logged as its SHA-256; passwords, tokens and codes are not logged. What cannot be logged is not done.
 
 **Checking the log:** each entry carries the SHA-256 of the one before, so a changed or removed entry shows. This machine also keeps the last entry it saw, and looks for it the next time: a log that was cut or written anew on the TIA PC shows here, from the first look on. On the TIA PC, in `workbench\python`: `py -m bridge.activity verify`. The files are `%LOCALAPPDATA%\plc-coding\activity\activity-<month>.jsonl`; they are not deleted by themselves.
@@ -446,9 +453,13 @@ The choice is the one the SCL editors and the ladder view have for this PLC: cha
 | | OPC UA | S7 |
 |---|---|---|
 | Needs on the PLC | the OPC UA server (**Enable OPC UA server**) | PUT/GET access (**PLC Settings**), port 102 |
-| Reads | every variable, by its name | tags (`%I`, `%Q`, `%M`), and the members of data blocks that are not optimized |
+| Reads | every variable, by its name | tags (`%I`, `%Q`, `%M`), and the members of data blocks that are not optimized; the line of another one says "not over S7", and a message offers OPC UA, or to turn the optimized access of the block off |
 | Writing over the bridge | confirmed, or freed for 8 hours | the same, freed by itself; no `String` |
 | Writing with **Direct IP** | no, read only | confirmed in the editor, or freed for 8 hours |
+
+**Optimized access of a data block.** Right-click a data block under **Project** in the side bar: **Turn Off Optimized Access…**, or **Turn On…** when it is off. It lists what it changes and asks first. An instance data block has this setting from its function block, so the function block and all its instance data blocks change together. Only your files change: the PLC has it after the next deploy, which rebuilds these data blocks, so their values start again from the start values. Off, any S7 client can read and write them where PUT/GET is enabled.
+
+The row of a data block says which it is: a green icon and **optimized**, or a purple one and **not optimized**. **New Data Block** asks for it; an instance data block gets the setting of its function block.
 
 S7 knows addresses, not names. The addresses come from your files, and the data blocks' numbers from TIA: each **Compare**, pull or push keeps them (`.tia-sync/numbers.json`). So the PLC must run the program of your files. A block, data type or tag that you changed and did not deploy is not read, because its addresses may have moved. A variable without an address says so, with the reason, and is never guessed. In the watch table an address can be typed as well: `%MW10`, `%DB1.DBD4:Real`.
 

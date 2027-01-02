@@ -37,6 +37,55 @@ class TiaError(Exception):
         self.data = data
 
 
+class Stopped(BaseException):
+    """A person stopped the job. Not an Exception: what goes on after one object failed must not go on after this."""
+
+
+class Stop:
+    """A person's wish that a job ends. It ends before its next request to TIA Portal; what is not saved is dropped.
+    Once it saves the project or loads a PLC it goes on to its end: stopped there, the files would not know what TIA has."""
+
+    TEXT = "stopped at your request, before this step changed the TIA project or a PLC"
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.wanted = self.final = self._told = False
+
+    def ask(self):
+        """Whether the job will stop."""
+        with self._lock:
+            self.wanted = self.wanted or not self.final
+            return self.wanted
+
+    def before(self, words):
+        with self._lock:
+            if self.wanted and not self._told:  # once: closing the project takes requests too
+                self._told = True
+                raise Stopped(self.TEXT)
+            if not self._told and (tuple(words[:2]) == ("project", "save") or words[:1] == ["download"]):
+                self.final = True
+
+
+_job = threading.local()
+
+
+@contextlib.contextmanager
+def stoppable(stop):
+    """What this thread does in here ends when stop.ask() was called."""
+    _job.stop = stop
+    try:
+        yield
+    finally:
+        _job.stop = None
+
+
+def next_step(words=()):
+    """Called before every request to TIA Portal, and while waiting for a turn."""
+    stop = getattr(_job, "stop", None)
+    if stop is not None:
+        stop.before([str(word) for word in words])
+
+
 class OldTool(TiaError):
     """tia.exe or the bridge is older than these tools and lacks the command."""
 
@@ -131,7 +180,9 @@ class SharedSession:
     @contextlib.contextmanager
     def open(self, project):
         """A session on the project (None: on no project yet, to create one)."""
-        with self._mutex:
+        while not self._mutex.acquire(timeout=0.5):  # another job of ours: this one can be stopped while it waits
+            next_step()
+        try:
             if self._timer:
                 self._timer.cancel()
             turn = self._turn = BridgeTurn(self._owner) if self._remote else None  # for this job only, not while idle
@@ -165,6 +216,8 @@ class SharedSession:
             self._timer = threading.Timer(self.idle, self._expire)
             self._timer.daemon = True
             self._timer.start()
+        finally:
+            self._mutex.release()
 
     def _leave(self):
         if self._tia is not None and self._project is not None:
@@ -259,6 +312,11 @@ class BridgeTurn:
                 if not said:
                     print("Waiting for another job on the bridge…", file=sys.stderr, flush=True)
                     said = True
+                try:
+                    next_step()
+                except Stopped:
+                    self._file.close()
+                    raise
                 time.sleep(0.2)
         self._file.seek(1)  # the first byte is the lock
         self.moved = self._file.read() != owner.encode()
@@ -370,6 +428,7 @@ class Tia:
             self._lock.release()
 
     def _request(self, words):
+        next_step(words)
         process = self._process
         try:
             process.stdin.write(json.dumps([str(word) for word in words]) + "\n")

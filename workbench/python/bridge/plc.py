@@ -580,6 +580,7 @@ class Connection:
     granted_until: float = 0.0
     log: list = field(default_factory=list)
     used: float = field(default_factory=time.monotonic)
+    halted: bool = False  # stop is set for the script that runs, not for the connection
     leased: bool = False  # made with the bridge's lease, and closed when that ends
     stop: threading.Event = field(default_factory=threading.Event)  # set: what still runs on it ends
 
@@ -940,8 +941,20 @@ class PlcService:
                                           "target": self._what(connection.kind),
                                           "values": "a test script writing " + ", ".join(sets), "command": command})
             self._granted(connection, decision)  # "once" covers this script and nothing after it
-        with self._writer(connection) if sets else contextlib.nullcontext():
-            return self._run_steps(connection, steps)
+        try:
+            with self._writer(connection) if sets else contextlib.nullcontext():
+                return self._run_steps(connection, steps)
+        finally:
+            if connection.halted and self.connections.get(key) is connection:  # only the script was stopped
+                connection.halted = False
+                connection.stop.clear()
+
+    def stop_script(self, key):
+        """Ends the script that runs on the connection, which stays open."""
+        connection = self.connections.get(key)
+        if connection and not connection.stop.is_set():
+            connection.halted = True
+            connection.stop.set()
 
     def _run_steps(self, connection, steps):
         results = []

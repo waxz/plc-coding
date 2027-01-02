@@ -26,7 +26,7 @@ const PAGE = (nonce, uri, csp) => `<!doctype html><html><head><meta charset="utf
   <button id="load">Load…</button><button id="save">Save…</button>
 </header>
 <div id="message" hidden></div>
-<div id="missing" hidden><b>\u26a0</b><span></span><button id="deploy" class="primary">Deploy\u2026</button></div>
+<div id="missing" hidden><b>\u26a0</b><span></span><button id="deploy" class="primary">Deploy\u2026</button><button id="optimized" hidden title="So that S7 can read them. It shows what it changes in your files first.">Turn off optimized access\u2026</button></div>
 <main>
   <aside>
     <div class="side-head"><b>Variables</b><button id="browse" title="read the list from the server">↻</button></div>
@@ -206,6 +206,9 @@ function open(context, plc, deps, show) {
       await follow(true);
     } else if (message.deploy) {
       await vscode.commands.executeCommand("tiaScl.plcDeploy", deps.plc ? { plc: deps.plc.name } : undefined);  // it compares, and asks before it loads
+    } else if (message.optimized) {
+      const folder = deps.plc?.folder || deps.root?.();
+      if (folder) await vscode.commands.executeCommand("tiaScl.optimizedAccess", vscode.Uri.file(path.join(folder, "x")), message.optimized, false);  // any file of the PLC
     } else if (message.disconnect) {
       stop();
       post({ disconnected: true });

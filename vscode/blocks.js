@@ -69,9 +69,10 @@ const lacksMain = blocks => blocks.some(b => b.kind === "FB" || b.kind === "FC")
 
 const escaped = text => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-// the text of a new block. language: "SCL" or "LAD"; event: one of EVENTS, for an OB; of: the FB or data type of a DB
-function source({ kind, name, language, event, number = 123, of: made }) {
-  if (kind === "DB") return `DATA_BLOCK "${name}"\n{ S7_Optimized_Access := 'TRUE' }\nVERSION : 0.1\n${made ? `"${made}"\n` : `   STRUCT\n      value : Int;   // one line for each value: name : type;\n   END_STRUCT;\n`}\nBEGIN\n\nEND_DATA_BLOCK\n`;
+// the text of a new block. language: "SCL" or "LAD"; event: one of EVENTS, for an OB; of: the FB or data type of a DB;
+// optimized: false for a DB whose members have addresses, for S7
+function source({ kind, name, language, event, number = 123, of: made, optimized = true }) {
+  if (kind === "DB") return `DATA_BLOCK "${name}"\n{ S7_Optimized_Access := '${optimized ? "TRUE" : "FALSE"}' }\nVERSION : 0.1\n${made ? `"${made}"\n` : `   STRUCT\n      value : Int;   // one line for each value: name : type;\n   END_STRUCT;\n`}\nBEGIN\n\nEND_DATA_BLOCK\n`;
   if (kind === "UDT") return `TYPE "${name}"\nVERSION : 0.1\n   STRUCT\n      value : Int;   // one line for each member: name : type;\n   END_STRUCT;\n\nEND_TYPE\n`;
   if (language === "SCL") {
     const head = (word, more = "") => `${word} "${name}"${more}\n{ S7_Optimized_Access := 'TRUE' }\nVERSION : 0.1\n`;
@@ -131,7 +132,8 @@ function create(folder, block, taken = []) {
 }
 
 // where: {plcs: [{name, folder}], folder, plc: of the clicked row, library: {name, path} to make it there, imported(plc) ->
-// blocks it has of libraries}; given: {kind: "OB", "FB", "FC"... to skip the first question, of: the FB or type of a DB}.
+// blocks it has of libraries}; given: {kind: "OB", "FB", "FC"... to skip the first question, of: the FB or type of a DB,
+// optimized: of a DB}.
 // Asks what the block is before anything else. -> {file, block} or undefined
 async function ask(vscode, where, given = {}) {
   const pick = (items, title, placeHolder) => vscode.window.showQuickPick(items, { title, placeHolder });
@@ -160,10 +162,20 @@ async function ask(vscode, where, given = {}) {
   let made = given.of;
   if (kind === "DB" && made === undefined) {
     const from = kinds => there.filter(b => b.kind === kinds).sort((a, b) => a.name.localeCompare(b.name)).map(b => ({ label: `$(${ICONS[b.kind]}) ${b.name}`,
-      description: b.kind === "FB" ? "instance DB of this FB" : "with the members of this data type", detail: taken.includes(b) ? "imported from a library" : undefined, of: b.name }));
+      description: b.kind === "FB" ? `instance DB of this FB, ${require("./optimized").of(b.file, b.name) ? "" : "not "}optimized as the FB` : "with the members of this data type", detail: taken.includes(b) ? "imported from a library" : undefined, of: b.name }));
     const picked = await pick([{ label: "$(database) Values of its own", description: "global DB: its members are written in it", of: "" }, ...from("FB"), ...from("UDT")], title, "What does the data block hold?");
     if (!picked) return undefined;
     made = picked.of;
+  }
+  // an instance DB has the setting of its FB; for the others it is asked
+  const owner = kind === "DB" && made && there.find(b => b.kind === "FB" && b.name === made);
+  let optimized = owner ? require("./optimized").of(owner.file, owner.name) : given.optimized;
+  if (kind === "DB" && optimized === undefined) {
+    const picked = await pick([
+      { label: "$(database) Optimized", description: "TIA's default", detail: "Members are reached by name: in the program and over OPC UA. S7 (PUT/GET) can't read them.", optimized: true },
+      { label: "$(database) Not optimized", description: "with addresses", detail: "Also for S7: an HMI, PUT/GET, %DB1.DBW0 and PEEK. Any S7 client can write it where PUT/GET is enabled.", optimized: false }], title, "How is the data block reached?");
+    if (!picked) return undefined;
+    optimized = picked.optimized;
   }
   const language = given.language || (kind === "UDT" || kind === "DB") && "SCL" || (await pick([
     { label: "SCL", detail: "Text, written in this editor", language: "SCL" },
@@ -173,11 +185,11 @@ async function ask(vscode, where, given = {}) {
   for (let n = 2; proposed && refuses(proposed, there); n++) proposed = `${made}_DB_${n}`;
   name ||= await vscode.window.showInputBox({ title: `Name of the new ${kind === "UDT" ? "data type (UDT)" : kind}`, value: proposed || `${{ OB: "Main", FB: "Block", FC: "Function", DB: "Data", UDT: "Type" }[kind]}_${there.length + 1}`, validateInput: t => refuses(t, there) });
   if (!name) return undefined;
-  const block = { kind, name: name.trim(), language, event, of: made };
+  const block = { kind, name: name.trim(), language, event, of: made, optimized };
   return { file: create(folder, block, taken), block };
 }
 
 // folders first, then OB, FB, FC, DB
 const inOrder = (a, b) => (b.folder - a.folder) || (a.block?.rank ?? 9) - (b.block?.rank ?? 9) || a.name.localeCompare(b.name);
 
-module.exports = { isDefault, DEFAULTS, ICONS, inOrder, read, of, about, under, lacksMain, source, refuses, create, ask, EVENTS };
+module.exports = { WORDS, isDefault, DEFAULTS, ICONS, inOrder, read, of, about, under, lacksMain, source, refuses, create, ask, EVENTS };

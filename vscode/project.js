@@ -147,6 +147,19 @@ function respell(value) {
   return walk(value);
 }
 
+// The folder of another project that a file belongs to, or undefined: it is the work folder's, one of its libraries', or
+// nobody's. That project has PLCs, addresses and blocks of its own, perhaps of the same names.
+function elsewhere(root, file) {
+  const real = name => { try { return fs.realpathSync(name); } catch { return name; } };
+  let at = path.dirname(file);
+  while (!fs.existsSync(path.join(at, "plc-project.json"))) {
+    if (path.dirname(at) === at) return;
+    at = path.dirname(at);
+  }
+  if (root && (!path.relative(real(at), real(root)) || inside(real(at), real(root)) || usersOf(root, file).length)) return;
+  return at;
+}
+
 const inside = (folder, file) => {
   const to = path.relative(folder, file);
   return !!to && !to.startsWith("..") && !path.isAbsolute(to);
@@ -161,4 +174,4 @@ function plcOf(root, file) {
   return plcs.find(p => inside(p.folder, file) || inside(real(p.folder), real(file)));
 }
 
-module.exports = { SOURCE, use, folder, read, current, strays, plcOf, inside, libraries, librariesOf, filesOf, usersOf, isOwn, setLibrary, real, respell };
+module.exports = { SOURCE, use, folder, read, current, strays, plcOf, elsewhere, inside, libraries, librariesOf, filesOf, usersOf, isOwn, setLibrary, real, respell };

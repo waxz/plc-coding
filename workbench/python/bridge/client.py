@@ -18,7 +18,7 @@ import urllib.request
 import uuid
 from pathlib import PurePosixPath
 
-from tia import TiaError
+from tia import TiaError, next_step
 
 from . import credentials, identity, kept
 from tia.remote import RemoteTia
@@ -171,12 +171,14 @@ class HttpTia(RemoteTia):
         raise TiaError(f"bridge: HTTP {status} {why}".strip(), 2 if status in (400, 403, 409) else 1)
 
     def _request(self, words):
+        next_step(words)
         return self._finished({"words": [str(w) for w in words]}, " ".join(map(str, words[:2])))
 
     def _requests(self, commands):
         """Several commands in as few requests as fit: each request is a round trip to the PC."""
         found, waiting = [], [[str(w) for w in words] for words in commands]
         while waiting:
+            next_step()
             size, count = 0, 0
             while count < min(len(waiting), 50) and (count == 0 or size + sum(map(len, waiting[count])) < 8_000_000):
                 size += sum(map(len, waiting[count]))
@@ -211,6 +213,7 @@ class HttpTia(RemoteTia):
 
     # ---- PLC access (bridge/plc.py): tags, scripts, download ----
     def _job(self, path, body=None, method="POST"):
+        next_step(["download"] if path == "/v1/plc/download" else ())
         # "wait": a quick answer comes with the first request; an older bridge gives only the job's number
         first = self._call(method, path, body if body is None else {**body, "wait": self.poll})
         job, found = first["id"], first
@@ -327,6 +330,14 @@ class HttpTia(RemoteTia):
     def approvals(self, wait=0):
         """{mode, pending: [{id, request, needs_code}], decided: [{id, allowed, by}]} of requests waiting for a person (404 when off)."""
         return self._call("GET", f"/v1/approvals?wait={wait}", retry=False)
+
+    def jobs(self):
+        """What the bridge does, did in the last hour and will do: {jobs: [{n, what, who, mine, state, can, ...}]}."""
+        return self._call("GET", "/v1/jobs", retry=False)
+
+    def cancel_job(self, number):
+        """{"cancelled": whether it will not run, or ends early, "why"}."""
+        return self._call("POST", f"/v1/jobs/{int(number)}/cancel", {}, retry=False)
 
     def answer(self, key, allow, scope="once", code=None):
         """Answers a waiting request. Allowing needs the authenticator code when the bridge says needs_code."""

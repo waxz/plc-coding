@@ -22,6 +22,10 @@ const here = { n: 5, m: 1, c: "d", gone: 3 }, there = { n: 7, m: 1, c: 100 };
 assert.deepStrictEqual(lineTexts(two, here, { values: there, name: "PLC" }),
   { 1: "#n = 5 ≠ PLC 7    #m = 1", 2: "#c = d", 3: "#gone = 3", 4: "▶ FALSE ≠ PLC TRUE    #n = 5 ≠ PLC 7" });
 assert.deepStrictEqual(differing(two, here, there), ["n"]);
+// no value: the line says why, where that is known
+const gone = error => lineTexts({ items: [{ line: 1, text: '"P".run', name: "p", type: "Bool" }], conditions: [{ line: 1, tree: ["VAR", "p"] }] }, {}, undefined, error ? { p: error } : {}, "simulation")[1];
+assert.deepStrictEqual([gone('no S7 address: "P" has optimized access, so S7 can\'t reach it'), gone("no S7 address: its number is not known"), gone("no such node.(BadNodeIdUnknown)"), gone()],
+  ['"P".run: not over S7 (optimized block)', '"P".run: not over S7', '"P".run: not in the simulation', '"P".run = ?']);
 assert.deepStrictEqual(lineTexts(two, here)[1], "#n = 5    #m = 1");
 
 const contact = (operand, kind = "NO") => ({ t: "contact", kind, operand });

@@ -8,7 +8,7 @@ let panel;
 
 const NAMES = { login: "logged in", logout: "logged out", "login refused": "login refused", refused: "not allowed", change: "TIA project", read: "looked",
   "turn taken": "took the turn", write: "wrote to a PLC", "test script": "test script", download: "download", simulator: "simulator", network: "network",
-  confirmed: "confirmed", "not confirmed": "not confirmed", "bridge started": "bridge started", backup: "backup" };
+  confirmed: "confirmed", "not confirmed": "not confirmed", "bridge started": "bridge started", backup: "backup", cancelled: "cancelled a job" };
 const plain = what => Array.isArray(what) ? what.join("\n") : what && typeof what === "object"
   ? Object.entries(what).map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`).join("\n") : String(what ?? "");
 

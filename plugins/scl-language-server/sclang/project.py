@@ -35,10 +35,24 @@ class Workspace:
         folder = self._real.get(path.parent) or self._real.setdefault(path.parent, path.parent.resolve())
         return self._open.get(folder / path.name)
 
-    def _files(self):
-        count, walked = 0, []
-        waiting = [(root, True) for root in self.roots]
-        for root in self.roots:
+    def _around(self, near):
+        """The folders to look in for a file. One that is open in the editor from another project, outside the folders
+        here, has that project's: its names are not these, and the other files here do not see them."""
+        if near is None:
+            return self.roots
+        real = Path(near).resolve()
+        if any(folder in real.parents for folder in (root.resolve() for root in self.roots)):
+            return self.roots
+        found = plcs.project_of(real.parent)
+        other = found[0] if found else next((p.parent for p in real.parents if p.name.lower() == plcs.SOURCE), None)
+        if other is None or any(Path(path).resolve() in real.parents for root in self.roots for path in plcs.libraries_under(root)):
+            return self.roots
+        return [other]
+
+    def _files(self, near=None):
+        count, walked, roots = 0, [], self._around(near)
+        waiting = [(root, True) for root in roots]
+        for root in roots:
             waiting += [(path, False) for path in plcs.libraries_under(root)]
         for root, asked in waiting:  # grows: a project further down has its libraries too
             real = Path(root).resolve()
@@ -58,7 +72,7 @@ class Workspace:
 
     def files(self, near=None):
         """The source files; with "near", only those its PLC sees."""
-        return list(self._files()) if near is None else plcs.visible(self._files(), near)
+        return list(self._files()) if near is None else plcs.visible(self._files(near), near)
 
     def _read(self, path):
         seen, shown = self._cache.get(path), self._shown(path)

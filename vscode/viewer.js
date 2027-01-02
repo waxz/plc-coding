@@ -1,6 +1,7 @@
 "use strict";
 // The project viewer: the web UI (python/webmon) and its server, in an editor tab.
 const vscode = require("vscode");
+const jobs = require("./jobs");
 
 let panel, server, address, wanted, url;
 
@@ -49,19 +50,61 @@ async function api(path, body, headers) {
   return reply;
 }
 
+// This window's TIA jobs, newest first, for the Jobs panel (jobspanel.js):
+// {n, args, row: the button it belongs to, state: "run" | "ok" | "bad" | "stopped", log: [{at, text}], began, ended, error, stopping, late}
+const ran = [], KEEP = 40;
+let count = 0;
+const heard = new Set();
+const changed = () => { for (const run of heard) run(); };
+const STOPPED = "stopped at your request, before this step changed the TIA project or a PLC";
+
 // A TIA job of the extension, run by the server so that it shares the viewer's TIA Portal.
 async function job(start, output, args, report) {
-  await serve(start, output);
-  const { id } = await api("api/job", { args }, { "X-Job-Token": token });
-  for (let shown = 0; ;) {
-    const now = await api(`api/job?id=${id}`);
-    for (; shown < now.log.length; shown++) { output.appendLine(now.log[shown]); report(now.log[shown]); }
-    if (now.done) {
-      if (now.error) throw new Error(now.error);
-      return now.result;
+  const parent = jobs.current(), entry = { n: ++count, args, row: parent?.row, state: "run", log: [], began: Date.now() };
+  ran.unshift(entry);
+  ran.splice(KEEP);
+  changed();
+  const halt = () => { if (parent?.stopping || entry.stopping) { entry.stopped = true; throw new Error(STOPPED); } };
+  try {
+    halt();
+    await serve(start, output);
+    halt();
+    const { id } = await api("api/job", { args }, { "X-Job-Token": token });
+    entry.id = id;
+    if (entry.stopping) await askStop(entry);  // pressed while it was being sent
+    for (;;) {
+      const now = await api(`api/job?id=${id}`), known = entry.log.length;
+      for (const text of now.log.slice(known)) { entry.log.push({ at: Date.now(), text }); output.appendLine(text); report(text); }
+      if (now.log.length > known) changed();
+      if (now.done) {
+        entry.stopped = now.stopped;
+        if (now.error) throw new Error(now.error);
+        entry.state = "ok";
+        return now.result;
+      }
+      await new Promise(r => setTimeout(r, 300));
     }
-    await new Promise(r => setTimeout(r, 300));
+  } catch (error) {
+    Object.assign(entry, { state: entry.stopped ? "stopped" : "bad", error: error.message });
+    throw error;
+  } finally {
+    entry.ended = Date.now();
+    changed();
   }
+}
+
+// It ends before its next request to TIA Portal. Once it saves the project or loads a PLC it goes on to its end ("late").
+async function askStop(entry) {
+  entry.late = !(await api("api/job/stop", { id: entry.id }, { "X-Job-Token": token })).stopping;
+  if (entry.late) entry.stopping = false;
+  changed();
+}
+async function stopJob(n) {
+  const entry = ran.find(e => e.n === n && e.state === "run");
+  if (!entry) return;
+  entry.stopping = true;
+  changed();
+  if (entry.id !== undefined) await askStop(entry);
 }
 
 // Closes TIA Portal, so that the project can be opened elsewhere.
@@ -123,4 +166,4 @@ async function open(context, start, projectFile, output, to, said, ip) {
   }
 }
 
-module.exports = { open, job, release, reload, tell, stop };
+module.exports = { ran, stopJob, onDidChange: listener => { heard.add(listener); return { dispose: () => heard.delete(listener) }; }, open, job, release, reload, tell, stop };

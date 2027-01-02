@@ -78,6 +78,10 @@ SESSIONS = "plc-coding"
 NO_LEASE = ("instances", "adapters", "scan", "connect", "read", "write", "run", "disconnect", "opcua-auto", "s7-auto")
 
 
+TITLES = {"run": "test script on", "write": "write to", "connect": "connect to", "scan": "look for devices", "netscan": "scan the network",
+          "netcapture": "record the network", "diagnose": "diagnose the connection of", "plcsim": "simulator"}  # of the list of jobs
+
+
 class Bridge:
     """The state behind the HTTP handler: one TIA session, one lease, a queue of jobs."""
 
@@ -106,6 +110,7 @@ class Bridge:
         self._used = 0.0
         self._tia_used = False  # whether the lease was used for TIA Portal, where it may have a project open
         self.jobs = {}
+        self._number = 0  # of the last job that is listed: its real id opens its result, so the list does not tell it
         self.free = set()  # jobs whose result is read without the lease
         self._swept = 0.0  # when old jobs were last looked for
         self._queue = queue.Queue()
@@ -209,22 +214,83 @@ class Bridge:
         if words and words[0] == "file":
             file_allowed(words)
 
-    def submit_all(self, commands, record=None):
+    def _listed(self, title, who, stop=None):
+        """What makes a job one of the list (GET /v1/jobs). Without a title it is not in it: values read every second."""
+        if not title:
+            return {}
+        with self._lock:
+            self._number += 1
+            return {"n": self._number, "title": title, "who": dict(who or {}), "stop": stop}
+
+    def list_jobs(self, who, role):
+        """Newest first; what waits and runs, and what ended in the last hour."""
+        found = []
+        for job in list(self.jobs.values()):
+            if "n" not in job:
+                continue
+            reply = job.get("reply") or {}
+            found.append({"n": job["n"], "what": job["title"], "who": identity.describe(job["who"]), "mine": self._owns(job, who),
+                          "window": job["who"].get("id", ""), "state": "running" if job["state"] == "cancelling" else job["state"],
+                          "created": job["created"], "started": job.get("started"), "finished": job.get("finished"),
+                          "can": self._may_cancel(job, who, role) and (job["state"] == "queued" or job["state"] == "running" and bool(job["stop"])),
+                          **({"code": reply.get("code", 0), "result": _outcome(reply)} if job["state"] == "done" else {})})
+        return sorted(found, key=lambda j: (j["state"] == "done", -j["n"]))[:100]
+
+    @staticmethod
+    def _owns(job, who):
+        return job["who"].get("user") == (who or {}).get("user")
+
+    def _may_cancel(self, job, who, role):
+        return self._owns(job, who) or role == "commissioner"
+
+    def cancel(self, number, who, role):
+        """A job that waits is taken out; a test script ends before its next step. What TIA Portal does is not broken off:
+        it has no way to, and ending it could leave a project or a PLC half written. None: no such job."""
+        with self._done:
+            key, job = next(((k, j) for k, j in list(self.jobs.items()) if j.get("n") == number), (None, None))
+            if job is None:
+                return None
+            if not self._may_cancel(job, who, role):
+                raise roles.NotAllowed("another user's job: only its user, or a commissioner, cancels it")
+            state, by = job["state"], identity.describe(who or {})
+            if state == "queued":
+                job["state"] = "cancelling"  # no worker begins it any more
+        if state == "queued":
+            self._finish(key, {"code": 4, "out": "", "err": f"cancelled before it began, by {by}", "data": None})
+            return {"cancelled": True, "why": "it had not begun"}
+        if state == "running" and job["stop"]:
+            job["stop"]()
+            return {"cancelled": True, "why": "it ends before its next step"}
+        return {"cancelled": False, "why": "it has ended" if state == "done" else "it ends already" if state == "cancelling"
+                else "TIA Portal is at it and cannot be interrupted: it ends by itself"}
+
+    def _begin(self, job):
+        """Whether it is still to be done."""
+        with self._done:
+            found = self.jobs.get(job)
+            if found is None:
+                return True
+            if found["state"] != "queued":
+                return False
+            found.update(state="running", started=time.time())
+            return True
+
+    def submit_all(self, commands, record=None, title="", who=None):
         """One job for several commands, each checked as a single one is; nothing runs if one is not allowed."""
         for words in commands:
             self.allowed(words)
-        return self.call(self.run_all, commands, tia=True, record=record)
+        return self.call(self.run_all, commands, tia=True, record=record, title=title, who=who)
 
     @staticmethod
     def run_all(request, commands):
         return {"code": 0, "out": "", "err": "", "data": [request(words) for words in commands]}
 
-    def submit(self, words, internal=False, record=None):
+    def submit(self, words, internal=False, record=None, title="", who=None):
         """record: (number in the activity log, who), when the result is to be logged too."""
         if not internal:
             self.allowed(words)
         job = uuid.uuid4().hex
-        self.jobs[job] = {"state": "queued", "words": words[:2], "created": time.time(), "record": record}
+        self.jobs[job] = {"state": "queued", "words": words[:2], "created": time.time(), "record": record, **self._listed(title, who)}
         self._queue.put((job, words))
         return job
 
@@ -238,12 +304,12 @@ class Bridge:
             return {"state": "done", "reply": found["reply"]}
         return found and {"state": found["state"]}
 
-    def call(self, function, *args, tia=False, on=None, record=None, **kwargs):
+    def call(self, function, *args, tia=False, on=None, record=None, title="", who=None, stop=None, **kwargs):
         """A job that runs a function: on the TIA worker (tia=True, it gets the request function first)
         or in the lane of the PLC address it is about (on). Its reply has the shape of a tia reply."""
         job = uuid.uuid4().hex
         self.jobs[job] = {"state": "queued", "words": [getattr(function, "__name__", "call")], "created": time.time(),
-                          "record": record}
+                          "record": record, **self._listed(title, who, stop)}
         if tia:
             self._queue.put((job, (function, args, kwargs)))
             return job
@@ -276,8 +342,8 @@ class Bridge:
                     del self._lanes[lane]
                     return
                 job, function, args, kwargs = self._lanes[lane].popleft()
-            if job in self.jobs:
-                self.jobs[job]["state"] = "running"
+            if not self._begin(job):
+                continue
             try:
                 reply = {"code": 0, "out": "", "err": "", "data": function(*args, **kwargs)}
             except (Denied, roles.NotAllowed) as error:
@@ -296,8 +362,8 @@ class Bridge:
     def _work(self):
         while True:
             job, words = self._queue.get()
-            if job in self.jobs:
-                self.jobs[job]["state"] = "running"
+            if not self._begin(job):
+                continue
             try:
                 if isinstance(words, tuple):  # a function job on the TIA worker (download)
                     function, args, kwargs = words
@@ -551,6 +617,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"ended": self.bridge.release(self.headers.get("X-Lease"), unused=True)})
         if parts == ["lease"] and self.command == "DELETE":
             return self.reply(200 if self.bridge.release(self.headers.get("X-Lease")) else 409, {})
+        if parts[:1] == ["jobs"]:  # looking and cancelling take nobody's turn: whoever has it may be what one waits for
+            if len(parts) == 1 and self.command == "GET":
+                return self.reply(200, {"jobs": self.bridge.list_jobs(self.who, self.role), "now": time.time()})
+            if len(parts) == 3 and parts[2] == "cancel" and parts[1].isdigit() and self.command == "POST":
+                self.body()
+                found = self.bridge.cancel(int(parts[1]), self.who, self.role)
+                if found and found["cancelled"]:
+                    self.record("cancelled", f"job {parts[1]}")
+                return self.reply(200, found) if found else self.reply(404, {"error": "no such job"})
+            return self.reply(404, {"error": "not found"})
         if parts[:1] == ["approvals"]:
             return self.approvals_route(parts[1:], url)
         if parts == ["plc", "state"] and self.command == "GET" and self.bridge.plc is not None:
@@ -579,7 +655,11 @@ class Handler(BaseHTTPRequestHandler):
                 for one in [words] if many is None else many:
                     self.bridge.allowed(one)  # before it is logged as begun
                 record = self.record_commands([words] if many is None else many)
-                job = self.bridge.submit(words, record=record) if many is None else self.bridge.submit_all(many, record=record)
+                first = words if many is None else many[0]
+                title = describe_command(first[:3] if first[0] == "file" else first) + (f" and {len(many) - 1} more" if many and len(many) > 1 else "")
+                listed = {"title": title[:400], "who": self.who}
+                job = (self.bridge.submit(words, record=record, **listed) if many is None else
+                       self.bridge.submit_all(many, record=record, **listed))
                 # a client that says "wait" gets a quick command's result here, without a second request
                 found = self.bridge.wait(job, float(body.get("wait") or 0)) or {}
                 return self.reply(202, {"id": job, **found})
@@ -589,12 +669,13 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["backup"] and self.command == "POST":
             self.need("engineer", "a backup")
             project = self.body().get("project", "")
-            return self.reply(202, {"id": self.bridge.call(self.bridge.backup, project, tia=True,
+            return self.reply(202, {"id": self.bridge.call(self.bridge.backup, project, tia=True, title=f"backup {project}", who=self.who,
                                                            record=self.began("backup", project))})
         if parts == ["checksum"] and self.command == "POST":
             body = self.body()
             self.record("read", f"checksum {body.get('project', '')}")
-            return self.reply(202, {"id": self.bridge.call(self.bridge.checksum, body.get("project", ""), body.get("device"), tia=True)})
+            return self.reply(202, {"id": self.bridge.call(self.bridge.checksum, body.get("project", ""), body.get("device"), tia=True,
+                                                           title=f"checksum {body.get('project', '')}", who=self.who)})
         if parts[:1] == ["plc"] and self.command in ("GET", "POST"):
             return self.plc_route(parts[1:])
         if len(parts) == 2 and parts[0] == "commands" and self.command == "GET":
@@ -755,7 +836,7 @@ class Handler(BaseHTTPRequestHandler):
             record = self.began("download", describe_command(
                 [body["device"], body["interface"], *[f"{k}={v}" for k, v in options.items()]]))
             return self.reply(202, {"id": bridge.call(bridge.download, body["device"], body["interface"], tia=True,
-                                                      record=record, may=may, by=self.asker(), **options)})
+                                                      title=f"download to {body['device']}", who=self.who, record=record, may=may, by=self.asker(), **options)})
         if action not in calls:
             return self.reply(404, {"error": "plc: instances, plcsim, adapters, scan, connect, read, write, run, disconnect, opcua-auto, s7-auto, download"})
         try:
@@ -789,7 +870,10 @@ class Handler(BaseHTTPRequestHandler):
             record = self.began("network", f"{action} {args[0]}")
         elif action == "connect":
             self.record("read", f"{body['protocol']} connection to {body['address']}")
-        job = bridge.call(function, *args, on=on and str(on).lower(), record=record, **kwargs)
+        listed = {} if action in ("read", "disconnect", "instances", "adapters") or body.get("action") == "list" else {
+            "title": f"{TITLES.get(action, action)} {where or body.get('address') or body.get('subnet') or body.get('plc') or body.get('name') or ''}".strip(),
+            "who": self.who, "stop": (lambda: service.stop_script(body["id"])) if action == "run" else None}
+        job = bridge.call(function, *args, on=on and str(on).lower(), record=record, **listed, **kwargs)
         if action in NO_LEASE:
             bridge.free.add(job)
         # a client that says "wait" gets a quick answer here, without a second request

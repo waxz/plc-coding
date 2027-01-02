@@ -20,6 +20,15 @@ try {
   assert.deepStrictEqual([project.current(root, "PLC_2"), project.current(root, "north"), project.current(root)], ["PLC_2", "", ""]);
   assert.deepStrictEqual([project.plcOf(root, path.join(root, "src", "two", "a.scl"))].map(p => [p.name, p.address]), [["PLC_2", ""]]);  // none of its own
   assert.strictEqual(project.plcOf(root, path.join(root, "library", "a.scl")), undefined);
+  // a file of another project, as a tab beside this one: theirs, not this project's PLC of the same name
+  const other = path.join(root, "other"), away = path.join(other, "src", "Main.scl");
+  fs.mkdirSync(path.join(other, "src"), { recursive: true });
+  assert.strictEqual(project.elsewhere(root, away), undefined);
+  write("other/plc-project.json", { sourceFolder: ".", plcs: [{ name: "PLC_1", folder: "src" }] });
+  assert.deepStrictEqual([project.elsewhere(root, away), project.elsewhere(undefined, away), project.elsewhere(root, one)], [other, other, undefined]);
+  assert.deepStrictEqual([other, path.join(other, "src")].map(at => project.elsewhere(at, away)), [undefined, undefined]);  // a folder inside it
+  write("plc-project.json", { sourceFolder: "src", libraries: ["other/src"], plcs: [{ name: "PLC_1" }] });
+  assert.strictEqual(project.elsewhere(root, away), undefined);  // a library of this project
   // a library of which a PLC has some blocks: what they need comes along, as in plcs.py (test_libraries.py has the same)
   project.setLibrary(() => path.join(__dirname, "../../workbench/library"));
   write("plc-project.json", { sourceFolder: "src", libraries: [{ path: "library:tcpstd", blocks: [] }, "library:mqtt"],

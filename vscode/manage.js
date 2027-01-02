@@ -366,4 +366,4 @@ function register(context, deps) {
   });
 }
 
-module.exports = { register, renamed, plan, refuses, uses, nameOf, testFolder, testFile, TEMPLATE };
+module.exports = { register, around, renamed, plan, refuses, uses, nameOf, testFolder, testFile, TEMPLATE };

@@ -230,6 +230,7 @@
     if (box.lastText !== text) { box.lastText = text; box.children[1].textContent = text; }
     box.hidden = !text;
     $("deploy").hidden = simulation || s7;
+    $("optimized").hidden = !s7 || !types.optimizedIn(errors).length;
   }
 
   // ---- trends ----
@@ -376,6 +377,7 @@
   for (const button of $("protocol").children) button.onclick = () => { unlist(); message(""); host.postMessage({ protocol: button.dataset.protocol }); };
   $("lock").onclick = () => host.postMessage({ lock: true });
   $("deploy").onclick = () => host.postMessage({ deploy: true });
+  $("optimized").onclick = () => host.postMessage({ optimized: types.optimizedIn(errors) });
   $("scan").onclick = () => {
     scans[way()] = { ...scans[way()], note: "", running: true };
     listing = true; showScan();

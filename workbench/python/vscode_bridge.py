@@ -5,6 +5,7 @@
     python -I vscode_bridge.py bridge-status                    (token set? bridge answering? who has the turn?; with PLC_BRIDGE_URL)
     python -I vscode_bridge.py bridge-login --url URL           (the bridge's token and the Cloudflare Access keys, as one line of JSON on stdin)
     python -I vscode_bridge.py bridge-logout
+    python -I vscode_bridge.py bridge-jobs [--cancel NUMBER]    (what the bridge does and has waiting, for everybody)
     python -I vscode_bridge.py bridge-activity                  (who did what, and whether that log is intact)
     python -I vscode_bridge.py projects                         (TIA projects on the bridge's PC; with PLC_BRIDGE_URL)
     python -I vscode_bridge.py monitor [--address IP]           (PLC state and confirmations, until stdin closes)
@@ -846,6 +847,7 @@ def parser():
     command.add_argument("--url", required=True)
     commands.add_parser("bridge-logout")
     commands.add_parser("bridge-activity")
+    commands.add_parser("bridge-jobs").add_argument("--cancel", type=int)
     commands.add_parser("bridge-status")  # is the token set, does the bridge answer (PLC_BRIDGE_URL)
     commands.add_parser("scan").add_argument("--interface", required=True)
     commands.add_parser("find-plcs")  # what the bridge's PC sees: [{address, label}] (PLC_BRIDGE_URL)
@@ -1072,6 +1074,20 @@ def main(argv):
                  client.activity(url) if arguments.command == "bridge-activity" else signed_in())
             return 0
         except (ValueError, OSError, client.credentials.CredentialsError) as error:
+            emit(error=str(error))
+            return 1
+
+    if arguments.command == "bridge-jobs":
+        from bridge.client import HttpTia
+        from tia import TiaError
+        try:
+            client = HttpTia(os.environ.get("PLC_BRIDGE_URL", ""), keep_lease=False, lease=False)
+            emit(result=client.jobs() if arguments.cancel is None else client.cancel_job(arguments.cancel))
+            return 0
+        except TiaError as error:
+            if arguments.cancel is None and ("HTTP 404" in str(error) or "take the lease first" in str(error)):
+                emit(result={"old": True, "jobs": []})  # a bridge from before the list
+                return 0
             emit(error=str(error))
             return 1
 

@@ -87,24 +87,37 @@ job_runner, JOB_TOKEN = None, ""
 class Jobs:
     def __init__(self, finished=lambda words, result: None):
         self.jobs, self.last, self.finished = {}, 0, finished
+        self.stops = {}  # number -> tia.Stop, while it runs
 
     def start(self, words):
         self.last += 1
-        job = self.jobs[self.last] = {"log": [], "done": False}
+        from tia import Stop, Stopped, stoppable
+        number = self.last
+        job, stop = {"log": [], "done": False}, Stop()
+        self.jobs[number], self.stops[number] = job, stop
 
         def work():
             try:
-                result = job_runner(words, job["log"].append)
+                with stoppable(stop):
+                    result = job_runner(words, job["log"].append)
                 if result is None:
                     raise ValueError(f"not a job: {words[0]}")
                 job["result"] = result
                 self.finished(words, result)
             except Exception as error:
                 job["error"] = str(error)
+            except Stopped as stopped:
+                job["error"], job["stopped"] = str(stopped), True
+            self.stops.pop(number, None)
             job["done"] = True
 
         threading.Thread(target=work, daemon=True).start()
-        return {"id": self.last}
+        return {"id": number}
+
+    def stop(self, number):
+        """{"stopping": whether it ends before it is through}: not once it saves the project or loads a PLC."""
+        stop = self.stops.get(number)
+        return {"stopping": bool(stop and stop.ask())}
 
 
 class App:
@@ -411,9 +424,11 @@ def make_server(app, port):
                 return self._send(403, {"error": "forbidden"})
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
-                if self.path == "/api/job":  # only whoever started this server knows the token
+                if self.path in ("/api/job", "/api/job/stop"):  # only whoever started this server knows the token
                     if not (job_runner and JOB_TOKEN and self.headers.get("X-Job-Token") == JOB_TOKEN):
                         return self._send(403, {"error": "forbidden"})
+                    if self.path == "/api/job/stop":
+                        return self._send(200, app.jobs.stop(int(body["id"])))
                     return self._send(200, app.jobs.start([str(word) for word in body["args"]]))
                 reply = app.post(self.path, body)
             except Exception as error:

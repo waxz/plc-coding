@@ -128,6 +128,25 @@ class Navigation(unittest.TestCase):
         items = self.ask("textDocument/prepareCallHierarchy", self.where("Line.scl", "#m(start", 1))
         self.assertEqual(["Motor"], [i["name"] for i in items])
 
+    def test_a_file_of_another_project_has_that_project_around_it(self):
+        """Open in a tab, outside the editor's folder: it finds its own blocks, and the files here do not see them."""
+        with tempfile.TemporaryDirectory() as folder:
+            other = Path(folder).resolve() / "other"
+            (other / "src").mkdir(parents=True)
+            for name in ("Motor.scl", "Telegram.udt", "Motor_DB.db", "Main.scl"):
+                (other / "src" / name).write_text(FILES[name], encoding="utf-8")
+            (other / "src" / "Extra.db").write_text('DATA_BLOCK "Extra"\n   VAR\n      on : Bool;\n   END_VAR\nBEGIN\nEND_DATA_BLOCK\n', encoding="utf-8")
+            main = other / "src" / "Main.scl"
+            main.write_text('ORGANIZATION_BLOCK "Main"\nBEGIN\n   "Motor_DB"(start := "Extra".on);\nEND_ORGANIZATION_BLOCK\n', encoding="utf-8")
+            at = {"textDocument": {"uri": main.as_uri()}, "position": {"line": 2, "character": 6}}
+            self.assertIsNone(self.server.workspace.symbols(main).blocks.get("EXTRA"))  # nothing says whose the folder is
+            (other / "plc-project.json").write_text('{"sourceFolder": ".", "plcs": [{"name": "PLC_1", "folder": "src"}]}', encoding="utf-8")
+            self.assertEqual((other / "src" / "Motor_DB.db").as_uri(), self.ask("textDocument/definition", at)["uri"])
+            watched = self.ask("sclang/monitor", {"textDocument": at["textDocument"]})
+            self.assertEqual(['"Extra"."on"'], [i["name"] for i in watched["items"]])
+            self.assertNotIn("EXTRA", self.server.workspace.symbols(self.root / "Main.scl").blocks)
+            self.assertEqual([], self.ask("workspace/symbol", {"query": "extra"}))
+
 
 if __name__ == "__main__":
     unittest.main()

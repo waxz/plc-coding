@@ -411,16 +411,19 @@ function register(context, deps) {
     if (result.errors) throw new Error(`Upload: ${result.state}, ${result.errors} error(s).`);
     const when = new Date().toLocaleString();
     await state.update("lastUpload", { project: result.project, ip: from.ip, when });
-    const next = take || !testing && await vscode.window.showInformationMessage(`The software of ${from.ip} is in the new TIA project ${path.win32.basename(String(result.project))}. The project you work on is as it was.`,
-      "Compare and Merge", "Work on the New Project");
-    if (next === "compare" || next === "Compare and Merge") {
-      const compared = await vscode.commands.executeCommand("tiaScl.compareOther", result.project, `PLC ${from.ip} (${when})`, "PLC");
-      return { ...result, compared };
-    }
-    if (next) {
-      await projectChanged(result.project);
-      await vscode.commands.executeCommand("tiaScl.refresh");
-    }
+    const go = async next => {
+      if (next === "compare" || next === "Compare and Merge")
+        return { ...result, compared: await vscode.commands.executeCommand("tiaScl.compareOther", result.project, `PLC ${from.ip} (${when})`, "PLC") };
+      if (next) {
+        await projectChanged(result.project);
+        await vscode.commands.executeCommand("tiaScl.refresh");
+      }
+      return result;
+    };
+    if (take) return go(take);
+    // not waited for: it may stay open for good, and no other TIA job could start until then
+    if (!testing) vscode.window.showInformationMessage(`The software of ${from.ip} is in the new TIA project ${path.win32.basename(String(result.project))}. The project you work on is as it was.`,
+      "Compare and Merge", "Work on the New Project").then(go).catch(report);
     return result;
   }));
 

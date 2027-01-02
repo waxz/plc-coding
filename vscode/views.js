@@ -9,6 +9,7 @@ const projectFiles = require("./project");
 const { icon } = require("./workflow");
 const failures = require("./failures");
 const blocks = require("./blocks");
+const optimized = require("./optimized");
 const monitorConfig = folder => require("./monitor").kept(folder);
 const SOURCE = projectFiles.SOURCE;
 const CODE = /\.(scl|udt|db|awl)$/i;
@@ -56,14 +57,19 @@ class Files {
     // an own icon and a highlighted name: git's colours would otherwise hide the change
     const mark = this.marks.get(node.path.toLowerCase());
     const block = node.folder ? undefined : node.block || blocks.about(node.path);
-    if (block) Object.assign(item, { iconPath: new vscode.ThemeIcon(block.icon), description: block.text });
+    // a data block says whether it is optimized: in words, and by the colour of its icon
+    const access = node.folder ? undefined : optimized.state(node.path), says = { on: "optimized", off: "not optimized" }[access];
+    const text = [block?.text, says].filter(Boolean).join(" · ");
+    if (block) Object.assign(item, { description: text,
+      iconPath: new vscode.ThemeIcon(block.icon, access && block.icon === blocks.ICONS.DB ? new vscode.ThemeColor(access === "on" ? "charts.green" : "charts.purple") : undefined) });
+    if (access) item.tooltip = `${node.path}\n${access === "on" ? "Optimized access: reached by name, not over S7" : "Not optimized: its members have addresses, S7 (PUT/GET) can read and write them"}`;
     if (mark) {
       const [icon, color, word] = { M: ["diff-modified", "charts.orange", "changed here"], T: ["cloud-download", "charts.blue", "changed in TIA"],
         C: ["warning", "charts.red", "conflict"] }[mark];
       const name = path.basename(node.path);
       item.label = { label: name, highlights: [[0, name.length]] };
       item.iconPath = new vscode.ThemeIcon(icon, new vscode.ThemeColor(color));
-      item.description = [word, block?.text].filter(Boolean).join(" · ");
+      item.description = [word, text].filter(Boolean).join(" · ");
     } else if (node.folder) {
       const inside = [...this.marks.keys()].filter(file => file.startsWith(node.path.toLowerCase() + path.sep)).length;
       if (inside) item.description = `${inside} changed`;
@@ -73,6 +79,7 @@ class Files {
     // a ladder block opens as its drawing; its XML is one right-click away
     const ladder = /\.xml$/i.test(node.path) && !!block;
     if (this.context !== "library" && (ladder || /\.scl$/i.test(node.path))) item.contextValue += ladder ? "-lad" : "-scl";
+    if (access && this.context !== "library" && !projectFiles.isOwn(node.path)) item.contextValue += `-db${access}`;
     item.command = ladder ? { command: "tiaScl.showLadder", title: "Ladder View", arguments: [item.resourceUri, true] } : { command: "vscode.open", title: "Open", arguments: [item.resourceUri] };
     return item;
   }
@@ -146,6 +153,7 @@ class Bridge {
         row("Change the token or the keys\u2026", "key", undefined, "", "tiaScl.bridgeSwitchUser", "Another token, or other Cloudflare Access keys. The ones of now stay until the bridge takes the new ones."),
         row("Forget the token", "sign-out", undefined, "", "tiaScl.bridgeLogout", "Removes it from this machine, for every editor of yours here. The Cloudflare Access keys stay.")] : s ? [this.form(s),
         ...(this.switching && inside ? [row("Keep them as they are", "close", undefined, "", "tiaScl.bridgeSwitchUser")] : [])] : []),
+      ...(inside ? [row("Jobs", "checklist", undefined, "progress, log, stop", "tiaScl.jobs", "What this window and the bridge are doing and have waiting, with the log of each job, and a button to stop it.")] : []),
       ...(["engineer", "commissioner"].includes(s?.role) ? [row("Activity", "history", undefined, "who did what", "tiaScl.bridgeActivity",
         "The bridge's log of logins, changes, confirmations and refusals, checked for later changes.")] : []),
       ...(inside ? this.confirmations() : []),

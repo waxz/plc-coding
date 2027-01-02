@@ -74,6 +74,13 @@ function view(row) {
     phases: at < 0 ? [] : phases.map(([, label], n) => [label, state === "ok" || n < at ? "ok" : n > at ? "todo" : state === "bad" ? "bad" : state === "off" ? "todo" : "now"]) };
 }
 
-module.exports = { run, step, verdict, phase, asking, confirming, view, rowOf,
+const ROWS = () => [...held.values()].filter(job => job.running);
+// Nothing more of it is begun: its next TIA job does not start (viewer.js)
+function stop(row) {
+  const job = held.get(row);
+  if (job?.running) { job.stopping = true; tell(); }
+}
+
+module.exports = { current: () => inside.getStore(), running: ROWS, stop, run, step, verdict, phase, asking, confirming, view, rowOf,
   dismiss: row => { if (!held.get(row)?.running) held.delete(row); tell(); }, clear: () => { held.clear(); tell(); },
   onDidChange: listener => { heard.add(listener); return { dispose: () => heard.delete(listener) }; } };
