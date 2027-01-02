@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Builds the PLC Proof extension and installs it into the VS Code-family editors on this machine. Windows and Ubuntu:
 
-    python3 scripts/install.py            build tia-scl-<version>.vsix, with the tools and softplc inside, and install it; asks which editor
-                                          when it finds more than one (Windows: py scripts\\install.py)
-    python3 scripts/install.py --all      install into every editor found, without asking
-    python3 scripts/install.py --list     only show the editors found
-    python3 scripts/install.py --only antigravity-ide-server
+    python3 scripts/install-extension.py            build tia-scl-<version>.vsix, with the tools and softplc inside, and install it; asks which editor
+                                          when it finds more than one (Windows: py scripts\\install-extension.py)
+    python3 scripts/install-extension.py --all      install into every editor found, without asking
+    python3 scripts/install-extension.py --list     only show the editors found
+    python3 scripts/install-extension.py --only antigravity-ide-server
 
-Each step is logged to dist/install.log.
+Each step is logged to dist/install-extension.log.
 
 Looked for, in this order:
 - editor servers that a remote (SSH) window started on this machine, which run the extension here:
@@ -196,7 +196,7 @@ def there(command, version, name="local.tia-scl"):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="python3 scripts/install.py", description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(prog="python3 scripts/install-extension.py", description=__doc__.split("\n\n")[0])
     parser.add_argument("--list", action="store_true", help="only show the editors found")
     parser.add_argument("--only", action="append", default=[], help="install into this editor only (a name from --list)")
     parser.add_argument("--all", action="store_true", help="install into every editor found, without asking")
@@ -219,7 +219,7 @@ def main(argv=None):
         if not found:
             print("nothing installed")
             return 1
-    log = steps.log_to("install.log")
+    log = steps.log_to("install-extension.log")
     say(f"log: {log}")
     say("building the extension...")
     needs = needed()  # activation, with the login server of PLC_LOGIN_SERVER or of the last time

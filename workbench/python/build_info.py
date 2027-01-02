@@ -10,7 +10,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SHARED = ("bridge", "tia", "netdiag")
-RELEASE = "release.json"  # beside this file in a release of the bridge (scripts/release.py)
+RELEASE = "release.json"  # beside this file in a release of the bridge (scripts/build-bridge.py)
 
 
 def version():

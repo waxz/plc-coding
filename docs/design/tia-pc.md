@@ -2,7 +2,7 @@
 
 For the first setup see the [deploy guide](deploy.md). With a [release](https://github.com/waxz/plc-coding/releases) instead of the repository: [unblock the zip](../../README.md#the-bridge), unpack it to a new folder and run its `install.exe` (or `install-bridge.cmd`); token, authenticator key, users and port stay.
 
-From the repository root, in PowerShell: pull, build `tia.exe`, start the bridge. It stops if the pull or the build fails; stop a running bridge (Ctrl+C) first.
+From the repository root, in PowerShell: pull, install the bridge (which compiles `tia.exe`), start it. It stops if the pull or the installation fails; stop a running bridge (Ctrl+C) first.
 
 ```powershell
 .\scripts\update.ps1
@@ -11,7 +11,7 @@ From the repository root, in PowerShell: pull, build `tia.exe`, start the bridge
 The same by hand (with `;`, later commands run even if an earlier one fails):
 
 ```powershell
-git pull; cd workbench; .\build-windows.ps1 -SkipTests; .\remote\start-bridge.ps1 -Downloads -RemoteApproval totp -Confirm all
+git pull; .\scripts\install-bridge.ps1; .\scripts\start-bridge.ps1
 ```
 
 | Bridge option | Does |
@@ -22,12 +22,23 @@ git pull; cd workbench; .\build-windows.ps1 -SkipTests; .\remote\start-bridge.ps
 | `-OpcUaWrites auto` | no OPC UA write is confirmed by anybody, at real PLCs either. Without it each user can switch that for the own login, in the editor |
 | `-S7Writes auto` | the same for S7 writes |
 
-| Script in [`scripts/`](https://github.com/waxz/plc-coding/tree/main/scripts) | Does |
+## Scripts
+
+In [`scripts/`](https://github.com/waxz/plc-coding/tree/main/scripts): a build and an install script for each of the three products. The `.py` files run on Windows (`py scripts\name.py`) and Ubuntu (`python3 scripts/name.py`), the `.ps1` files on the TIA PC.
+
+| Product | Build into `dist/`, and try it | Build and install |
+|---|---|---|
+| **1. softplc and the SCL language server**, without an editor | `build-softplc.py` | `install-softplc.py` |
+| **2. The VS Code extension**, with softplc and the language server inside | `build-extension.py` | `install-extension.py` |
+| **3. TIA Openness (`tia.exe`) and the bridge** | `build-bridge.py` | `install-bridge.ps1` |
+
+- `build-bridge.py` puts `tia.exe` into the package where TIA Portal and the .NET SDK are, its source elsewhere. A running bridge stays as it is.
+- `install-bridge.ps1` compiles and installs `tia.exe`, and makes the bridge's folders, token and settings. It starts nothing. `-Tests` also runs the tests. The bridge's package has it too.
+
+| Other script | Does |
 |---|---|
-| `update.ps1` | the steps above; `-Extension` also reinstalls the VS Code extension, `-NoBridge` only pulls and builds |
-| `update.sh` | Ubuntu: `git pull`, then reinstall the extension |
-| `start-bridge.ps1` | starts the bridge with the three options above; any option you give replaces all three |
-| `install.py` | builds the VS Code extension and installs it into the editors on this machine, on Windows and Ubuntu |
-| `build.py` | builds softplc, the extension and the bridge's package (into `dist/`), and tries each; `build.py bridge` for one of them. It installs and starts nothing, so a running bridge stays as it is |
-| `release.py`, `check-release.py`, `ci-run.py` | the files of a release, a trial of them, and what CI runs its tests with ([releases](releases.md)) |
-| `install-bridge.ps1` | part of a release's bridge package, not for use in the repository |
+| `pack-release.py` | all three products as the files of a [release](releases.md), with checksums |
+| `start-bridge.ps1` | starts the bridge with the first three options above; any option you give replaces all three |
+| `update.ps1` | on the TIA PC: pull, install the bridge, start it; `-Extension` also reinstalls the extension, `-NoBridge` does not start the bridge |
+| `update.sh` | Ubuntu: pull, then reinstall the extension |
+| `check-release.py`, `ci-run.py` | used by the build scripts and by CI: a trial of what was built, and a runner that shows failed tests |

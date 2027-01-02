@@ -13,13 +13,13 @@ Works in editors built on VS Code; tried in AX Code (1.101) and Antigravity IDE 
 Ubuntu (and other Linux, macOS):
 
 ```bash
-python3 scripts/install.py
+python3 scripts/install-extension.py
 ```
 
 Windows (PowerShell or Command Prompt):
 
 ```powershell
-py scripts\install.py
+py scripts\install-extension.py
 ```
 
 Then reload the editor window: **Developer: Reload Window**. The options:
@@ -42,9 +42,9 @@ Then reload the editor window: **Developer: Reload Window**. The options:
 
 **Again after any change:**
 - **Run it again after changing the extension or the tools.** The package has the Python tools and softplc inside, so the installed extension needs neither this repository nor a setting. `--linked` makes it use this repository's tools instead (for work on them).
-- **If it seems to hang:** each step is printed as it starts and logged to `dist/install.log`. On Windows an editor can't replace a version of the extension while processes run from it: close its windows and run the script again.
+- **If it seems to hang:** each step is printed as it starts and logged to `dist/install-extension.log`. On Windows an editor can't replace a version of the extension while processes run from it: close its windows and run the script again.
 - **Python libraries:** where the Python the extension runs lacks `asyncua` or `python-snap7`, the script installs them into `~/.plc-proof/venv`, which the extension then uses. `--no-libraries` only says so. On Ubuntu this needs `sudo apt install python3-venv`.
-- **To build only:** `python3 scripts/build.py extension` builds `dist/plc-proof-<version>.vsix` and tries the softplc inside it.
+- **To build only:** `python3 scripts/build-extension.py` builds `dist/plc-proof-<version>.vsix` and tries the softplc inside it.
 - **By hand,** for any editor: `python3 vscode/package.py` writes `vscode/tia-scl-<version>.vsix`, then `<editor command> --install-extension vscode/tia-scl-<version>.vsix --force`.
 
 ## Activation
@@ -402,7 +402,7 @@ Click a ladder block in the side bar, or right-click its `.xml` in the Explorer 
 - **Sanitizer:** a check, a test run and a running instance also report index errors, overflows, cut strings and values nothing wrote, in Problems on the line where they happened (source `PLC Proof sanitizer`). Setting `tiaScl.softplcSanitizer` turns it off for instances.
 - **Performance** (the flame, also on a test script): colours each SCL line by its share of the cycle, with how often it ran; blocks, variables and TCP connections go to the output. **PLC Proof: Clear the Heat Map** removes the colours, and so does an edit. The shares count, not the milliseconds: they are this PC's.
 
-**Backend:** the list under **Tests** chooses what runs the program in the simulations and the test runs (`tiaScl.softplcBackend`): **Python** (the default), or **C++**, which compiles the program and is much faster for long or heavy work. A running simulation changes at its next restart. C++ needs a compiler (Windows: Visual Studio's C++ tools; Ubuntu: `sudo apt install g++`), checks only what stops the CPU (array index, division by zero, endless loop), and refuses strings, TCP, extensions and CPU types by name. The check, the profile, **Verify** and the assistant's test runs stay on Python. `scripts/install.py` says whether C++ works on this machine.
+**Backend:** the list under **Tests** chooses what runs the program in the simulations and the test runs (`tiaScl.softplcBackend`): **Python** (the default), or **C++**, which compiles the program and is much faster for long or heavy work. A running simulation changes at its next restart. C++ needs a compiler (Windows: Visual Studio's C++ tools; Ubuntu: `sudo apt install g++`), checks only what stops the CPU (array index, division by zero, endless loop), and refuses strings, TCP, extensions and CPU types by name. The check, the profile, **Verify** and the assistant's test runs stay on Python. `scripts/install-extension.py` says whether C++ works on this machine.
 
 With the C++ backend, a PLC whose program C++ can't run (TCP, strings, extensions, a CPU type) runs on Python instead; its row and **Exceptions** say so.
 

@@ -646,5 +646,9 @@ class Server:
         return 0 if self.shut else 1
 
 
+def main():
+    return Server(sys.stdin.buffer, sys.stdout.buffer).run()
+
+
 if __name__ == "__main__":
-    sys.exit(Server(sys.stdin.buffer, sys.stdout.buffer).run())
+    sys.exit(main())

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Unpacks what release.py built, outside the repository, and tries it there:
+"""Unpacks what build-softplc.py, build-extension.py and build-bridge.py made, outside the repository, and tries it there. They run it themselves:
 
-    python scripts/check-release.py [dist, or one file of it]
+    python scripts/check-release.py [--cpp] [files; all in dist/ when left out]
 
-The extension's tools check, test and simulate an example, and the bridge passes its tests and starts. No TIA Portal, no PLC.
+softplc and its language server run as installed, the extension's tools check, test and simulate an example, and the bridge passes its tests and starts. No TIA Portal, no PLC.
+--cpp: softplc, alone and in the extension, also runs a test on its C++ backend, which needs a compiler here.
 """
+import argparse
 import json
 import os
 import shutil
@@ -31,7 +33,27 @@ def result(text):
     return json.loads(text.strip().splitlines()[-1])["result"]
 
 
-def extension(file, place):
+def softplc(file, place, cpp):
+    """Installed by pip, without its libraries, so that nothing is downloaded: a program's check and test, and the server."""
+    home = place / "installed"
+    run("-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--no-index", "--no-deps", "--target", home, file, cwd=place)
+    project = place / "motor"
+    shutil.copytree(ROOT / "examples" / "motor", project, ignore=shutil.ignore_patterns(".softplc"))
+    run("-m", "softplc", "check", project, cwd=home)
+    run("-m", "softplc", "test", project, *sorted((project / "tests").glob("*.txt")), cwd=home)
+    if cpp:
+        run("-m", "softplc", "native", project, project / "tests" / "motor.txt", cwd=home)
+    asked = b""
+    for number, method in enumerate(("initialize", "shutdown", "exit"), 1):
+        text = json.dumps({"jsonrpc": "2.0", "method": method, "params": {"rootUri": project.as_uri()} if number == 1 else {},
+                           **({} if method == "exit" else {"id": number})}).encode()
+        asked += b"Content-Length: %d\r\n\r\n%s" % (len(text), text)
+    server = subprocess.run([sys.executable, "-c", "import sys; from sclang.lsp import main; sys.exit(main())"], input=asked, cwd=home, capture_output=True, timeout=60)
+    assert server.returncode == 0 and b"definitionProvider" in server.stdout, (server.stdout[-500:], server.stderr[-1000:])
+    print(f"{file.name}: checks and tests an example{', also as C++' if cpp else ''}, and its language server answers")
+
+
+def extension(file, place, cpp):
     with zipfile.ZipFile(file) as packed:
         packed.extractall(place)
     home = place / "extension"
@@ -44,10 +66,13 @@ def extension(file, place):
     tests = sorted((project / "tests").glob("*.txt"))
     said = result(run(*editor, "softplc", "test", "--root", project, *tests, cwd=place))
     assert tests and all(s["passed"] for s in said["scripts"]), said
-    print(f"{file.name}: checks and tests an example ({len(tests)} scripts)")
+    if cpp:
+        said = result(run(*editor, "softplc", "test", "--root", project, "--backend", "cpp", project / "tests" / "motor.txt", cwd=place))
+        assert said["scripts"] and all(s["passed"] for s in said["scripts"]), said
+    print(f"{file.name}: checks and tests an example ({len(tests)} scripts{', one on the C++ backend' if cpp else ''})")
 
 
-def bridge(file, place):
+def bridge(file, place, cpp):
     with zipfile.ZipFile(file) as packed:
         packed.extractall(place)
     home = place / "plc-proof-bridge"
@@ -129,12 +154,16 @@ def running(home, place):
 
 
 def main():
-    folder = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "dist")
-    found = [folder] if folder.is_file() else sorted([*folder.glob("*.vsix"), *folder.glob("*.zip")])
-    assert found, f"nothing in {folder}: run scripts/release.py first"
+    options = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    options.add_argument("files", nargs="*", type=Path)
+    options.add_argument("--cpp", action="store_true", help="a test on the C++ backend too")
+    given = options.parse_args()
+    dist = ROOT / "dist"
+    found = given.files or sorted([*dist.glob("*.whl"), *dist.glob("*.vsix"), *dist.glob("*.zip")])
+    assert found, f"nothing in {dist}: run scripts/pack-release.py first"
     for file in found:
         with tempfile.TemporaryDirectory() as place:
-            (extension if file.suffix == ".vsix" else bridge)(file, Path(place).resolve())
+            {".whl": softplc, ".vsix": extension, ".zip": bridge}[file.suffix](file.resolve(), Path(place).resolve(), given.cpp)
 
 
 if __name__ == "__main__":

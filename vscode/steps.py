@@ -1,4 +1,4 @@
-"""What install.py and build.py say while they work: on the screen as each step begins, and in a log file. A command
+"""What the build and install scripts in scripts/ say while they work: on the screen as each step begins, and in a log file. A command
 that hangs is seen (it is said every while how long it has run) and ended, with everything it started."""
 import os
 import signal

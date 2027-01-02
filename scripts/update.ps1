@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Updates this checkout on the TIA PC: git pull, build tia.exe, start the bridge.
+  Updates this checkout on the TIA PC: git pull, install the bridge (install-bridge.ps1), start it.
 .DESCRIPTION
   Stops at the first step that fails, except the extension: the bridge does not need it. Stop a running bridge (Ctrl+C) first.
   The bridge starts with scripts\start-bridge.ps1's defaults.
@@ -9,7 +9,7 @@
 .EXAMPLE
   .\scripts\update.ps1 -Extension      # also reinstall the VS Code extension
 .EXAMPLE
-  .\scripts\update.ps1 -NoBridge       # pull and build only
+  .\scripts\update.ps1 -NoBridge       # pull and install only
 #>
 param(
     [switch] $Extension,
@@ -31,15 +31,15 @@ Write-Host "`n== git pull" -ForegroundColor Cyan
 if ($LASTEXITCODE -ne 0) { Write-Host "git pull failed: stopped here." -ForegroundColor Red; exit 1 }
 
 $build = @()
-if (-not $Tests) { $build += '-SkipTests' }
-Run 'build tia.exe' (Join-Path $root 'workbench\build-windows.ps1') $build
+if ($Tests) { $build += '-Tests' }
+Run 'install the bridge' (Join-Path $PSScriptRoot 'install-bridge.ps1') $build
 
 if ($Extension) {
     Write-Host "`n== install the VS Code extension" -ForegroundColor Cyan
     # py first: a bare "python" may be the Microsoft Store's stub
     $python = if (Get-Command py -ErrorAction SilentlyContinue) { 'py' } else { 'python' }
     $installed = $false
-    try { & $python (Join-Path $PSScriptRoot 'install.py'); $installed = $LASTEXITCODE -eq 0 } catch { Write-Host $_ }
+    try { & $python (Join-Path $PSScriptRoot 'install-extension.py'); $installed = $LASTEXITCODE -eq 0 } catch { Write-Host $_ }
     if (-not $installed) { Write-Host 'The extension was not installed. The bridge does not need it and starts anyway.' -ForegroundColor Red }
 }
 

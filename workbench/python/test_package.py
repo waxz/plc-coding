@@ -2,6 +2,7 @@
 
     python -m unittest test_package
 """
+import importlib.util
 import json
 import os
 import re
@@ -33,15 +34,15 @@ class PackageTests(unittest.TestCase):
             self.assertFalse([n for n in there if "/test/" in n or n.endswith(".vsix")])
 
     def test_activation_reaches_the_package(self):
-        """Both scripts that build it: package.py and install.py."""
-        folders = [str(VSCODE), str(VSCODE.parent / "scripts")]
-        sys.path[:0] = folders
+        """Both scripts that build it: package.py and install-extension.py."""
+        sys.path.insert(0, str(VSCODE))
         try:
-            import install
             import package
+            found = importlib.util.spec_from_file_location("install_extension", VSCODE.parent / "scripts" / "install-extension.py")
+            install = importlib.util.module_from_spec(found)
+            found.loader.exec_module(install)
         finally:
-            for folder in folders:
-                sys.path.remove(folder)
+            sys.path.remove(str(VSCODE))
         self.assertIs(package.needed, install.needed)
         with tempfile.TemporaryDirectory() as folder, unittest.mock.patch.dict(os.environ, {"PLC_LOGIN_SERVER": ""}):
             keys, none, shipped = Path(folder), Path(folder) / "none.json", Path(folder) / "shipped.json"
@@ -63,7 +64,7 @@ class PackageTests(unittest.TestCase):
             made = []
             with unittest.mock.patch.multiple(install, needed=lambda: package.needed(keys=keys, shipped=none), editors=lambda: [("one", "x")], install=lambda *_: (True, ""),
                                               libraries=lambda *_: "", cpp_backend=lambda: "", there=lambda *_: (True, ""), next_version=lambda: "9.8.7", keep_version=lambda *_: None,  # a test installs and compiles nothing
-                                              build=lambda needs, **inside: made.append(package.build(folder, needs=needs, **inside)) or made[-1]), unittest.mock.patch.object(sys, "argv", ["install.py", "--all"]):
+                                              build=lambda needs, **inside: made.append(package.build(folder, needs=needs, **inside)) or made[-1]), unittest.mock.patch.object(sys, "argv", ["install-extension.py", "--all"]):
                 install.main()
             with zipfile.ZipFile(made[0]) as package_file:
                 self.assertIn(f"const BUILD = {json.dumps(wanted)};", package_file.read("extension/license.js").decode("utf-8"))

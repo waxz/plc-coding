@@ -10,6 +10,8 @@ Status: proof of concept, 2026-12-29. A project of its own inside plc-coding (`p
 
 ## Setup: Windows and Ubuntu
 
+To use it: `python3 scripts/install-softplc.py` from the repository's root installs the commands `softplc` and `scl-lsp` (the language server). To work on it, in this folder:
+
 ```
 python build.py                 (Ubuntu: python3 build.py)   environment, C++ compiler, all tests
 python build.py --no-tests      the environment only
@@ -342,6 +344,6 @@ The side bar's **softplc (this machine)** section has:
 
 ## Before a release
 
-- Publish sclang (parser, ladder reader, lad2scl) as its own package, then list it in `dependencies`.
+- `scripts/build-softplc.py` packs sclang (parser, ladder reader, lad2scl, language server) into softplc's wheel. To publish on PyPI, make sclang a package of its own and list it in `dependencies`.
 - Choose a licence.
 - Decide the name.

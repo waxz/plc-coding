@@ -9,7 +9,7 @@ package has them. --no-login-server: a package without activation, for everybody
 
 The package has the Python tools inside (tools/workbench and tools/softplc), so the installed extension needs neither
 this repository nor a setting. --linked: without them, using this repository's, for work on the tools. A release is
-built by scripts/release.py, for each platform, with package.json's version; every other build counts one on. Install it with:  <editor>/bin/<editor>.cmd --install-extension tia-scl-<version>.vsix
+built by scripts/build-extension.py, for each platform, with package.json's version; every other build counts one on. Install it with:  <editor>/bin/<editor>.cmd --install-extension tia-scl-<version>.vsix
 """
 import argparse
 import json
@@ -33,14 +33,17 @@ TOOLS = ("workbench/python", "workbench/library", "softplc/softplc")  # they go 
 LEFT_OUT = re.compile(r"(^|/)(__pycache__/.*|[^/]*\.pyc|test_[^/]*|fake_[^/]*|testdata/.*|tests/.*|workflow_[^/]*|agent_probe\.py|example\.py)$")
 
 
-def tools():
+def tools(release=False):
     """{path in the package: file} of the tools as they are here: what git knows and what is new and not ignored.
-    Without git (a downloaded copy of the repository), every file of their folders. (A release takes git's only.)"""
+    Without git (a downloaded copy of the repository), every file of their folders.
+    release: only what git knows."""
     try:
-        said = subprocess.run(["git", "-C", str(REPOSITORY), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *TOOLS],
+        said = subprocess.run(["git", "-C", str(REPOSITORY), "ls-files", "-z", "--cached", *([] if release else ["--others", "--exclude-standard"]), "--", *TOOLS],
                               capture_output=True, check=True).stdout.decode("utf-8")
         names = [name for name in said.split("\0") if name]
     except (OSError, subprocess.CalledProcessError):
+        if release:
+            raise SystemExit("a release is built from a git repository")
         names = [f.relative_to(REPOSITORY).as_posix() for folder in TOOLS for f in (REPOSITORY / folder).rglob("*") if f.is_file()]
     found = {f"tools/{name}": REPOSITORY / name for name in names if not LEFT_OUT.search(name) and (REPOSITORY / name).is_file()}
     for needed in ("tools/workbench/python/vscode_bridge.py", "tools/softplc/softplc/cpu.py"):

@@ -1,23 +1,16 @@
 #!/usr/bin/env python3
-"""Builds the files of a release into dist/:
+"""Builds the bridge's package for the TIA PC, and tries it: dist/plc-proof-bridge-<version>-windows.zip.
 
-    python scripts/release.py                 everything
-    python scripts/release.py extension [--platform linux-x64 | win32-x64]
-    python scripts/release.py bridge
+    py scripts\\build-bridge.py                  (Ubuntu: python3 scripts/build-bridge.py, without install.exe)
 
-plc-proof-<version>-linux-x64.vsix, plc-proof-<version>-win32-x64.vsix
-    The VS Code extension with its Python tools inside: no repository needed beside it, only Python 3.9 or newer.
-plc-proof-bridge-<version>-windows.zip
-    The bridge for the TIA PC, with its setup window install.exe, and the same without a window: install-bridge.cmd.
-    tia.exe is in it only when it was built on this machine
-    (workbench\\build-windows.ps1, on a PC with TIA Portal): it is compiled against Siemens' Openness libraries, which
-    nobody else may pass on. Without it, install-bridge.cmd compiles it on the TIA PC, which then needs the .NET SDK.
-SHA256SUMS.txt
+It holds the bridge, its setup window install.exe (made with the .NET SDK), and the same without a window: install-bridge.cmd.
+tia.exe is compiled for it where TIA Portal V21 and the .NET SDK are: against Siemens' Openness libraries, which nobody
+else may pass on. Elsewhere its source is packed, and the TIA PC compiles it, which then needs the .NET SDK.
 
-Only files that git knows go in. .github/workflows/release.yml runs this for every push, and publishes a release for a tag.
+Only files that git knows go in. Nothing is installed or started, and a running bridge stays as it is: installing is
+scripts\\install-bridge.ps1. Logged to dist/build-bridge.log.
 """
 import argparse
-import hashlib
 import json
 import os
 import subprocess
@@ -27,10 +20,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "vscode"))
-import package  # noqa: E402
+import steps  # noqa: E402
 from package import LEFT_OUT  # noqa: E402
+from steps import say  # noqa: E402
 
-PLATFORMS = ("linux-x64", "win32-x64")
 SETUP = "workbench/setup/Setup.csproj"  # install.exe, the bridge's setup window: it needs the .NET SDK, and nothing of TIA
 BUILT = ("tia.exe", "tia.core.dll")
 # What the bridge loads on the TIA PC, and nothing else of the tools. These three folders are whole: the editor compares
@@ -73,35 +66,50 @@ def tracked(*folders):
     return found
 
 
-def check_cpp():
-    """The extension's C++ test backend compiles the user's program on their machine, so nothing of it is built into
-    the package: it is checked here instead. Without a compiler on this machine that is said, not an error."""
-    done = subprocess.run([sys.executable, str(ROOT / "softplc" / "build.py"), "--check-cpp"])
-    if done.returncode not in (0, 2):
-        raise SystemExit("the extension is not built: its C++ test backend does not work")
+def openness():
+    """Where TIA Portal V21's Openness libraries are on this PC, or None."""
+    if os.name != "nt":
+        return None
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Siemens\Automation\_InstalledSW\TIAP21\Global", 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
+            folder = Path(winreg.QueryValueEx(key, "Path")[0]) / "PublicAPI" / "V21" / "net48"
+    except OSError:
+        return None
+    return folder if (folder / "Siemens.Engineering.Base.dll").is_file() else None
 
 
-def extension(platform, folder, needs):
-    """The .vsix with the tools inside: tools/workbench and tools/softplc, beside each other as in the repository."""
-    bundle = {f"tools/{name}": file for name, file in tracked("workbench/python", "workbench/library", "softplc/softplc").items()}
-    made = package.build(folder, tools="tools/workbench", needs=needs, bundle=bundle, platform=platform)
-    return made.replace(folder / f"plc-proof-{VERSION}-{platform}.vsix")
+def sdk():
+    """Whether the .NET SDK is here."""
+    try:
+        return bool(subprocess.run(["dotnet", "--list-sdks"], capture_output=True, text=True).stdout.strip())
+    except OSError:
+        return False
+
+
+def compile_tia():
+    """tia.exe, in workbench/bin, where it can be compiled. The one that is installed on this PC stays as it is."""
+    if not (openness() and sdk()):
+        say(f"tia.exe is not compiled here ({'no .NET SDK' if openness() else 'no TIA Portal V21 with Openness'})")
+        return
+    say("compiling tia.exe...")
+    code, said = steps.run(["dotnet", "build", ROOT / "workbench" / "OpennessCli.csproj", "-c", "Release", "-nologo", "-v:minimal"], "dotnet build")
+    if code:
+        sys.exit(f"tia.exe was not compiled:\n{said[-2000:]}")
 
 
 def setup():
     """install.exe, compiled. None where there is no .NET SDK, except in CI."""
-    try:
-        there = subprocess.run(["dotnet", "--list-sdks"], capture_output=True, text=True).stdout.strip()
-    except OSError:
-        there = ""
-    if not there and not os.environ.get("CI"):
+    if not sdk() and not os.environ.get("CI"):
         return None
     output = ROOT / "workbench" / "setup" / "bin" / "release"
-    subprocess.run(["dotnet", "build", str(ROOT / SETUP), "-c", "Release", "-o", str(output), "-nologo", "-v:minimal", f"-p:Version={VERSION}"], check=True)
+    code, said = steps.run(["dotnet", "build", ROOT / SETUP, "-c", "Release", "-o", output, "-nologo", "-v:minimal", f"-p:Version={VERSION}"], "dotnet build")
+    if code:
+        sys.exit(f"install.exe was not compiled:\n{said[-2000:]}")
     return output / "install.exe"
 
 
-def bridge(folder):
+def pack(folder):
     files, source = tracked(*BRIDGE), tracked(*TIA_SOURCE)
     gone = [name for name in BRIDGE if not any(f == name or f.startswith(name + "/") for f in files)]
     if gone:
@@ -126,31 +134,22 @@ def bridge(folder):
         out.writestr("plc-proof-bridge/workbench/python/release.json", json.dumps({"version": VERSION}))
         for name, script in STARTERS.items():
             out.writestr(f"plc-proof-bridge/{name}", STARTER.replace("{script}", script).replace("\n", "\r\n"))
-    print(f"{target.name}: {'with tia.exe' if built else 'without tia.exe: install-bridge.cmd compiles it on the TIA PC'}, "
-          f"{'with install.exe' if window else 'WITHOUT install.exe: no .NET SDK here'}")
+    say(f"{target.name}: {'with tia.exe' if built else 'without tia.exe: install-bridge.cmd compiles it on the TIA PC'}, "
+        f"{'with install.exe' if window else 'WITHOUT install.exe: no .NET SDK here'}")
     return target
 
 
 def main():
-    options = argparse.ArgumentParser(description="Builds the files of a release into dist/.")
-    options.add_argument("what", nargs="?", choices=("extension", "bridge", "all"), default="all")
-    options.add_argument("--platform", choices=PLATFORMS, action="append", help="of the extension; both when left out")
-    options.add_argument("--no-login-server", action="store_true", help="an extension without activation")
-    options.add_argument("--output", type=Path, default=ROOT / "dist")
-    given = options.parse_args()
-    given.output.mkdir(parents=True, exist_ok=True)
-    made = []
-    if given.what != "bridge":
-        check_cpp()
-        # the server that is in the repository, whatever this machine used last
-        needs = None if given.no_login_server else package.activation(json.loads(package.SHIPPED.read_text(encoding="utf-8"))["server"])
-        made += [extension(platform, given.output, needs) for platform in given.platform or PLATFORMS]
-    if given.what != "extension":
-        made.append(bridge(given.output))
-    sums = "".join(f"{hashlib.sha256(file.read_bytes()).hexdigest()}  {file.name}\n" for file in made)
-    (given.output / "SHA256SUMS.txt").write_text(sums, encoding="ascii", newline="\n")
-    for file in made:
-        print(f"{file}  {file.stat().st_size // 1024} KB")
+    argparse.ArgumentParser(description=__doc__.split("\n\n")[0]).parse_args()
+    say(f"log: {steps.log_to('build-bridge.log')}")
+    compile_tia()
+    say("packing...")
+    made = pack(ROOT / "dist")
+    say("trying it, unpacked" + (": its window opens for a moment..." if os.name == "nt" else "..."))
+    code, said = steps.run([sys.executable, ROOT / "scripts" / "check-release.py", made], "the packed bridge")
+    if code:
+        sys.exit(f"the packed bridge does not work:\n{said[-2000:]}")
+    say(f"built {made}  ({made.stat().st_size // 1024} KB, unpacked and tried)")
 
 
 if __name__ == "__main__":

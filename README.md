@@ -32,6 +32,14 @@ What works in TIA Portal, and how far it was tested: [coverage](docs/design/tia-
 
 ## Install
 
+There are three products. Most people need only the extension.
+
+| Product | For |
+|---|---|
+| [The extension](#the-extension), with softplc and the language server inside | writing, checking and testing in VS Code and editors like it |
+| [softplc and the language server](#softplc-and-the-language-server-alone) alone | a terminal, CI or another editor |
+| [The bridge](#the-bridge), with `tia.exe` | the PC with TIA Portal |
+
 ### The extension
 
 On the machine where you program. It needs Python 3.9 or newer.
@@ -52,18 +60,28 @@ git clone https://github.com/waxz/plc-coding.git
 Then from its root, on Ubuntu:
 
 ```bash
-python3 scripts/install.py
+python3 scripts/install-extension.py
 ```
 
 On Windows:
 
 ```powershell
-py scripts\install.py
+py scripts\install-extension.py
 ```
 
-Both ways give an extension for our [login server](login-server/README.md): log in with the user name and password from your administrator. For one without a login, build it with `python3 scripts/release.py extension --no-login-server`.
+Both ways give an extension for our [login server](login-server/README.md): log in with the user name and password from your administrator. For one without a login, build it with `python3 scripts/build-extension.py --no-login-server`.
 
-To build without installing: `python3 scripts/build.py` makes softplc's environment, the extension and the bridge's package, and tries each. Name `softplc`, `extension` or `bridge` for only that one. The packages are in `dist/`.
+To build without installing, run `scripts/build-extension.py`. [All scripts](docs/design/tia-pc.md#scripts).
+
+### softplc and the language server alone
+
+It needs Python 3.10 or newer and no editor. From the repository, on Ubuntu (Windows: `py scripts\install-softplc.py`):
+
+```bash
+python3 scripts/install-softplc.py
+```
+
+This makes `~/.plc-proof/softplc` with two commands, and prints where they are: `softplc` checks, tests and runs a project folder ([manual](softplc/README.md#use)), and `scl-lsp` is the language server over stdio, for an editor to start.
 
 ### The bridge
 
@@ -94,7 +112,7 @@ Already unpacked without that? Unblock `install.exe` itself in the same way; ins
 
 Run it again to change the port, or to see the token or the QR code. Without a window, `install-bridge.cmd` does the same (`.\install-bridge.cmd -Port 8765`). Windows says that `install-bridge.ps1` "is not digitally signed" when you run that file itself; the `.cmd` files start the scripts without changing any setting of Windows.
 
-If the package has no `tia.exe`, this compiles it, which needs the .NET SDK ([why](docs/design/releases.md#tiaexe)). In the repository, run `workbench\build-windows.ps1` instead.
+If the package has no `tia.exe`, this compiles it, which needs the .NET SDK ([why](docs/design/releases.md#tiaexe)). In the repository, run `scripts\install-bridge.ps1` instead.
 
 To start it without this window, in PowerShell:
 
@@ -132,6 +150,6 @@ Loading a PLC or writing a value waits for a person, for PLCSIM as for a real on
 | [`plugins/`](plugins/scl-language-server/README.md) | the language server as a Claude Code plugin |
 | [`login-server/`](login-server/README.md) | users and licenses, on Cloudflare |
 | [`examples/`](examples/README.md) | small PLC projects to try |
-| [`scripts/`](scripts/) | install, update, start the bridge, build a release |
+| [`scripts/`](scripts/) | [build, install, update, start the bridge, pack a release](docs/design/tia-pc.md#scripts) |
 | [`docs/design/`](docs/design/README.md) | design documents, and [how releases are built](docs/design/releases.md) |
 | [`docs/`](docs/index.md) | [the research](docs/research.md): market survey, competitor analyses, business plan; also as [web pages](https://waxz.github.io/plc-coding/) |

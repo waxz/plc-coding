@@ -2,7 +2,7 @@
 // The packaged extension in an editor window without a folder: it starts, and the start page's buttons work.
 //   python package.py --linked (start.js needs a stand-in of the repository); unpack the .vsix into <dir>, copy this file to <dir>/extension/start-test.js (from anywhere else
 //   it would get an editor API of its own, and its answers to the dialogs would not reach the extension)
-//   a release: build it with scripts/release.py extension --no-login-server; it has no stand-ins inside: SCL_TEST_TOOLS=<repository>/workbench
+//   a release: build it with scripts/build-extension.py --no-login-server; it has no stand-ins inside: SCL_TEST_TOOLS=<repository>/workbench
 //   SCL_TEST_REPORT=<file> code --extensionDevelopmentPath=<dir>/extension --extensionTestsPath=<that copy>     (no folder)
 const assert = require("assert");
 const { spawn } = require("child_process");

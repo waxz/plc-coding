@@ -1,5 +1,7 @@
-# Tests on Ubuntu and Windows, then the files of a release (scripts/release.py): the extension for each, and the
-# bridge for Windows. Every push keeps them as artifacts of the run; a tag v<version> publishes them as a release.
+# Tests on Ubuntu and Windows, then the files of a release: softplc with the language server (scripts/build-softplc.py),
+# the extension for each (scripts/build-extension.py), and the bridge for Windows (scripts/build-bridge.py).
+# Each script also unpacks its file outside the repository and tries it.
+# Every push keeps them as artifacts of the run; a tag v<version> publishes them as a release.
 name: Build and release
 on:
   push:
@@ -57,9 +59,10 @@ jobs:
     strategy:
       matrix:
         include:
-          - { os: ubuntu-latest, what: extension --platform linux-x64, name: extension-linux-x64 }
-          - { os: windows-latest, what: extension --platform win32-x64, name: extension-win32-x64 }
-          - { os: windows-latest, what: bridge, name: bridge-windows }
+          - { os: ubuntu-latest, what: build-softplc.py, name: softplc }
+          - { os: ubuntu-latest, what: build-extension.py --platform linux-x64, name: extension-linux-x64 }
+          - { os: windows-latest, what: build-extension.py --platform win32-x64, name: extension-win32-x64 }
+          - { os: windows-latest, what: build-bridge.py, name: bridge-windows }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
@@ -80,13 +83,12 @@ jobs:
             foreach ($e in $errors) { "$($file.Name):$($e.Extent.StartLineNumber): $($e.Message)"; $bad++ }
           }
           if ($bad) { exit 1 }
-      - run: python scripts/release.py ${{ matrix.what }}
-      - name: Try it, unpacked outside the repository
-        run: python scripts/check-release.py
+      - run: python scripts/${{ matrix.what }}
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.name }}
           path: |
+            dist/*.whl
             dist/*.vsix
             dist/*.zip
             dist/install-window*.png
@@ -113,5 +115,5 @@ jobs:
         run: |
           version=$(python3 -c "import json; print(json.load(open('vscode/package.json'))['version'])")
           test "$TAG" = "v$version" || { echo "the tag $TAG is not v$version of vscode/package.json"; exit 1; }
-          cd dist && sha256sum *.vsix *.zip > SHA256SUMS.txt
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "PLC Proof $version" --generate-notes --notes "$NOTES" *.vsix *.zip SHA256SUMS.txt
+          cd dist && sha256sum *.whl *.vsix *.zip > SHA256SUMS.txt
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "PLC Proof $version" --generate-notes --notes "$NOTES" *.whl *.vsix *.zip SHA256SUMS.txt

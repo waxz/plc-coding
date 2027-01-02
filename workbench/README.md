@@ -26,7 +26,7 @@ py -m bridge login http://localhost:8765
 The full update and start, from the repository root (or `.\scripts\update.ps1`, which stops at a failure; see [the TIA PC](../docs/design/tia-pc.md)):
 
 ```powershell
-git pull; cd workbench; .\build-windows.ps1 -SkipTests; .\remote\start-bridge.ps1 -Downloads -RemoteApproval totp -Confirm all
+git pull; .\scripts\install-bridge.ps1; .\scripts\start-bridge.ps1
 ```
 
 Build only:
@@ -43,7 +43,7 @@ and prepare the HTTP bridge's folders and token (see [docs/design/deploy.md](../
 .\remote\start-bridge.ps1               # then: the bridge on 127.0.0.1:8765, in this desktop session
 ```
 
-The VS Code extension (any VS Code-family editor, also over SSH): `python3 scripts/install.py` (Windows: `py scripts\install.py`) from the repository root, then reload the window; see [vscode/README.md](../vscode/README.md#install-it).
+The VS Code extension (any VS Code-family editor, also over SSH): `python3 scripts/install-extension.py` (Windows: `py scripts\install-extension.py`) from the repository root, then reload the window; see [vscode/README.md](../vscode/README.md#install-it).
 
 The result is `bin\Release\net48\tia.exe` and, with the code, `tia.core.dll`. Siemens assemblies are not copied; they are
 loaded from the TIA installation (`TIA_OPENNESS_API` overrides the folder).
@@ -414,7 +414,7 @@ the files an edit breaks too. Install it once (see its README):
 /plugin install scl-language-server@plc-coding
 ```
 
-`python` must be on `PATH`. Other editors: run `python -m sclang.lsp` from `python/`. Set
+`python` must be on `PATH`. Other editors: start `scl-lsp`, which [`scripts/install-softplc.py`](../docs/design/tia-pc.md#scripts) installs, or run `python -m sclang.lsp` from `python/`. Set
 `SCLANG_LOG` to a file to see what the server is asked.
 
 ## VS Code extension

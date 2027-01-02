@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- install.exe: the bridge's setup window. It needs nothing of TIA Portal, so CI builds it (scripts/release.py). -->
+  <!-- install.exe: the bridge's setup window. It needs nothing of TIA Portal, so CI builds it (scripts/build-bridge.py). -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net48</TargetFramework>
