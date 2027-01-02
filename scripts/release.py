@@ -33,6 +33,18 @@ from package import LEFT_OUT  # noqa: E402
 PLATFORMS = ("linux-x64", "win32-x64")
 SETUP = "workbench/setup/Setup.csproj"  # install.exe, the bridge's setup window: it needs the .NET SDK, and nothing of TIA
 BUILT = ("tia.exe", "tia.core.dll")
+# What the bridge loads on the TIA PC, and nothing else of the tools. These three folders are whole: the editor compares
+# their fingerprint (build_info.py) with its own. check-release.py runs the bridge's tests with what is packed.
+BRIDGE = ["workbench/python/bridge", "workbench/python/tia", "workbench/python/netdiag",
+          *(f"workbench/python/{name}" for name in (
+              "build_info.py", "human_only.py", "backups.py", "vscode_bridge.py", "plcsim.ps1", "diagnose_tcp.ps1",
+              "webmon/__init__.py", "webmon/cache.py", "webmon/scan.py",  # a project's signature, and the PROFINET scan
+              "checksum.py", "project_sync.py", "tia_project.py", "s7_names.py", "tagtable.py")),  # checksums of projects
+          *(f"workbench/python/sclang/{name}" for name in (
+              "__init__.py", "addresses.py", "check.py", "flow.py", "ladder.py", "order.py", "organization.py", "parser.py",
+              "plcs.py", "semantics.py", "symbols.py", "tia_rules.json", "writes.py", "xmltree.py")),
+          "workbench/remote", "workbench/build-windows.ps1", "workbench/install.ps1", "scripts/start-bridge.ps1"]
+TIA_SOURCE = ("workbench/src", "workbench/launcher", "workbench/OpennessCli.csproj")  # only where tia.exe is still to be compiled
 # Windows refuses unsigned .ps1 files from the internet; these start them all the same, for this one run only
 STARTERS = {"install-bridge.cmd": "install-bridge.ps1", "start-bridge.cmd": "scripts\\start-bridge.ps1"}
 STARTER = r"""@echo off
@@ -90,17 +102,20 @@ def setup():
 
 
 def bridge(folder):
-    files = tracked("workbench/python", "workbench/library", "workbench/remote", "workbench/powershell", "workbench/src", "workbench/launcher",
-                    "workbench/OpennessCli.csproj", "workbench/build-windows.ps1", "workbench/install.ps1", "workbench/README.md",
-                    "scripts/start-bridge.ps1", "docs/design/deploy.md", "docs/design/siemens-adapter.md")
+    files, source = tracked(*BRIDGE), tracked(*TIA_SOURCE)
+    gone = [name for name in BRIDGE if not any(f == name or f.startswith(name + "/") for f in files)]
+    if gone:
+        raise SystemExit(f"git does not know {', '.join(gone)}, which the bridge needs")
     files["install-bridge.ps1"] = ROOT / "scripts" / "install-bridge.ps1"
     output = ROOT / "workbench" / "bin" / "Release" / "net48"
     built = all((output / name).is_file() for name in BUILT)
     if built:
-        newest = max(f.stat().st_mtime for name, f in files.items() if name.startswith("workbench/src/"))
+        newest = max(f.stat().st_mtime for name, f in source.items() if name.startswith("workbench/src/"))
         if (output / "tia.core.dll").stat().st_mtime < newest:
             raise SystemExit("tia.core.dll is older than its source: run workbench\\build-windows.ps1 first")
         files.update({f"workbench/bin/Release/net48/{name}": output / name for name in BUILT})
+    else:
+        files.update(source)
     window = setup()
     if window:
         files["install.exe"] = window

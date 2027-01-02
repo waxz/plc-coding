@@ -3,7 +3,7 @@
 
     python scripts/check-release.py [dist, or one file of it]
 
-The extension's tools check, test and simulate an example, and the bridge's server starts. No TIA Portal, no PLC.
+The extension's tools check, test and simulate an example, and the bridge passes its tests and starts. No TIA Portal, no PLC.
 """
 import json
 import os
@@ -12,13 +12,15 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+BRIDGE_TESTS = ("bridge", "checksum", "netdiag", "diagnose", "login", "kept")
 
 
 def run(*words, cwd):
-    done = subprocess.run([sys.executable, *map(str, words)], cwd=cwd, capture_output=True, text=True, encoding="utf-8", timeout=120,
+    done = subprocess.run([sys.executable, *map(str, words)], cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
                           env={k: v for k, v in os.environ.items() if not k.startswith(("PLC_", "PYTHON", "SOFTPLC", "SCLANG"))})
     if done.returncode:
         raise SystemExit(f"{' '.join(map(str, words))}: exit code {done.returncode}\n{done.stdout[-2000:]}\n{done.stderr[-2000:]}")
@@ -49,8 +51,11 @@ def bridge(file, place):
     with zipfile.ZipFile(file) as packed:
         packed.extractall(place)
     home = place / "plc-proof-bridge"
-    for name in ("install-bridge.cmd", "start-bridge.cmd", "install-bridge.ps1", "scripts/start-bridge.ps1", "workbench/build-windows.ps1", "workbench/OpennessCli.csproj"):
+    for name in ("install-bridge.cmd", "start-bridge.cmd", "install-bridge.ps1", "scripts/start-bridge.ps1", "workbench/build-windows.ps1"):
         assert (home / name).is_file(), name
+    built, source = (home / "workbench" / "bin" / "Release" / "net48" / "tia.core.dll").is_file(), (home / "workbench" / "OpennessCli.csproj").is_file()
+    assert built != source, "tia.exe, or what it is compiled from"
+    bridge_tests(home / "workbench" / "python", place / "tests")
     assert "--token-file" in run("-m", "bridge.server", "--help", cwd=home / "workbench" / "python")
     if os.name == "nt":
         window(home, place)
@@ -62,7 +67,21 @@ def bridge(file, place):
         started = start("cmd", "/c", str(home / "install-bridge.cmd"), "-TiaVersion", "20")  # an option reaches the script
         said = " ".join((started.stdout + started.stderr).split())
         assert started.returncode and "TIA Portal V20 is not installed" in said, started  # it ran, and this PC has no TIA Portal
-    print(f"{file.name}: complete, and its server starts")
+    print(f"{file.name}: its tests pass, and its server starts")
+
+
+def bridge_tests(tools, place):
+    """The bridge's tests, with the package's files instead of the repository's: one that is missing fails here."""
+    shutil.copytree(tools, place)
+    for name in (*(f"test_{one}.py" for one in BRIDGE_TESTS), "test_multiplc.py", "test_editor_bridge.py", "fake_serve.py"):
+        shutil.copy(ROOT / "workbench" / "python" / name, place / name)
+    shutil.copytree(ROOT / "workbench" / "python" / "webmon", place / "webmon", dirs_exist_ok=True)  # a test helper loads more of it
+    names = [".".join(file.relative_to(tools).with_suffix("").parts) for file in tools.rglob("*.py")]
+    loads = [("-B", "-c", f"import {name.replace('.__init__', '')}") for name in names if not name.endswith(("__main__", "approve_window"))]
+    with ThreadPoolExecutor(4) as several:  # what no test reaches loads at least
+        tested = several.map(lambda one: run("-m", "unittest", f"test_{one}", cwd=place), BRIDGE_TESTS)
+        loaded = several.map(lambda words: run(*words, cwd=tools), loads)
+        list(tested), list(loaded)
 
 
 def window(home, place):
