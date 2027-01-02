@@ -16,7 +16,6 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
-from unittest import mock
 
 from bridge import __main__ as command
 from bridge import roles
@@ -260,15 +259,10 @@ class OverTheBridge(unittest.TestCase):
     def window(self, name, window, program="PLC Proof 9.9.9", account=None):
         """Another window of the editor, with its own id."""
         made = self.as_(name, lease=False)
-        call = made._call
+        headers = made._headers
         header = json.dumps({"id": window, "program": program, "host": "pc", "pid": 1, "account": account})
-
-        def as_window(*args, **kwargs):
-            with self.one_header, mock.patch("bridge.client.identity.header", lambda: header):
-                return call(*args, **kwargs)
-        made._call = as_window
+        made._headers = lambda: {**headers(), "X-Client": header}
         return made
-    one_header = threading.RLock()
 
     def writing(self, client, address="10.0.0.9", value=5, protocol="opcua"):
         """A write that may wait for a person -> its job."""
